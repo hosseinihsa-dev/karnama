@@ -49,7 +49,7 @@ function importTaskGraph(data){
   }
   for(const record of data.tasks){const t=mapping.get(record.sourceId),ids=record.prerequisiteSourceIds.map(x=>mapping.get(x).id).filter(x=>x!==t.id);t.meta.prerequisiteTaskIds=[...new Set([...(t.meta.prerequisiteTaskIds||[]),...ids])];}
   // Commit storage before in-memory state: failed writes must not leave a partial import.
-  localStorage.setItem(KEY,JSON.stringify({tasks:copy}));S.tasks=copy;
+  localStorage.setItem(KEY,JSON.stringify({tasks:copy,projects:S.projects}));S.tasks=copy;
   return {added:added.length,matched:updates.length,total:data.tasks.length};
 }
 function resolveGraphWait(id){const t=byId(id);if(!t?.meta?.waiting)return;t.meta.waiting.resolvedAt=new Date().toISOString();save();render();toast('مانع رفع شد؛ وابستگی‌ها و موعد همچنان بررسی می‌شوند.',3000)}

@@ -143,8 +143,20 @@ function dailyPlan(list,fromMin){
 /* ================= state ================= */
 const KEY='karnama.v1';
 let S={tab:0,space:'home',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
+function projectNames(names){
+  return Array.isArray(names)?[...new Set(names.filter(name=>typeof name==='string').map(name=>name.trim()).filter(Boolean))]:[];
+}
+function taskProject(task){
+  return taskSpace(task)==='work'&&typeof task.meta?.project==='string'?task.meta.project.trim():'';
+}
+function workProjects(){
+  return projectNames([...(S.projects||[]),...S.tasks.map(taskProject)]).sort((a,b)=>a.localeCompare(b,'fa'));
+}
+function rememberProject(name){
+  if(name)S.projects=projectNames([...(S.projects||[]),name]);
+}
 function load(){
-  try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.tasks))return r.tasks}catch(e){}
+  try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.tasks)){S.projects=projectNames(r.projects);return r.tasks}}catch(e){}
   const t=TODAY();
   return [
     {id:1,title:'یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند',c:11,p:1,s:0,date:t,done:false},
@@ -179,7 +191,7 @@ function mergeSeries(tasks){
   const seen={},out=[];
   (tasks||[]).map(restoreMeetingTime).forEach(t=>{
     if(!t.rep){out.push(t);return}
-    const k=[taskSpace(t),t.title,t.rep,t.c,t.s,t.p,t.time||'',t.until||''].join('|');
+    const k=[taskSpace(t),taskProject(t),t.title,t.rep,t.c,t.s,t.p,t.time||'',t.until||''].join('|');
     if(!seen[k]){
       const m=Object.assign({},t);
       m.doneOn=Object.assign({},t.doneOn||{});
@@ -197,8 +209,8 @@ function mergeSeries(tasks){
 }
 S.tasks=load();
 {const before=S.tasks.length;S.tasks=mergeSeries(S.tasks);
- if(S.tasks.length!==before)try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks}))}catch(e){}}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks}))}catch(e){}};
+ if(S.tasks.length!==before)try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks,projects:S.projects}))}catch(e){}}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks,projects:S.projects}))}catch(e){}};
 const PLAN_KEY='karnama.plan.v1';
 const planSignature=list=>list.map(t=>[t.id,t.title,t.date,t.time||'',t.s,t.p].join(':')).sort().join('|');
 function approvedPlan(list){
@@ -410,6 +422,6 @@ function removeWithUndo(id){
 }
 const norm=s=>String(s||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim().toLowerCase();
 function duplicateOf(task,exceptId=null){
-  return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&norm(t.title)===norm(task.title)&&t.date===task.date&&
+  return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&taskProject(t)===taskProject(task)&&norm(t.title)===norm(task.title)&&t.date===task.date&&
     (t.time||null)===(task.time||null)&&(t.rep||null)===(task.rep||null));
 }
