@@ -946,31 +946,45 @@ function userMemoryPicker(){
 
 function pickWorkProject(current,onConfirm){
   const dialog=document.getElementById('project-picker');
-  const select=document.getElementById('project-select');
+  const form=dialog.querySelector('form');
+  const options=form.querySelector('.project-options');
+  const field=document.getElementById('project-new-field');
   const input=document.getElementById('project-name');
-  const label=document.getElementById('project-name-label');
+  const error=document.getElementById('project-error');
+  const submit=form.querySelector('[type="submit"]');
   const names=workProjects();
-  select.replaceChildren(new Option('یک پروژه انتخاب کن',''),...names.map((name,i)=>new Option(name,String(i))),new Option('ایجاد پروژهٔ جدید','new'));
-  select.value=names.includes(current)?String(names.indexOf(current)):names.length?'':'new';
-  input.value='';
+  const currentIndex=names.indexOf(current);
+  options.innerHTML=names.map((name,i)=>`<label class="project-option"><input type="radio" name="project" value="${i}" ${i===currentIndex?'checked':''}><span>${esc(name)}</span></label>`).join('')+
+    `<label class="project-option"><input type="radio" name="project" value="new" ${names.length?'':'checked'}><span>ایجاد پروژهٔ جدید</span></label>`;
+  const choice=()=>form.elements.project.value;
   const update=()=>{
-    input.required=select.value==='new';
-    input.hidden=label.hidden=!input.required;
-    input.setCustomValidity('');
+    field.hidden=choice()!=='new';
+    submit.disabled=choice()==='';
+    error.hidden=true;
+    input.removeAttribute('aria-invalid');
   };
-  select.onchange=()=>{update();if(input.required)input.focus()};
-  input.oninput=()=>input.setCustomValidity('');
+  input.value='';
+  options.onchange=()=>{update();if(!field.hidden)input.focus()};
+  input.oninput=update;
   dialog.querySelector('#project-cancel').onclick=()=>dialog.close();
-  dialog.querySelector('form').onsubmit=event=>{
+  form.onsubmit=event=>{
     event.preventDefault();
-    const name=select.value==='new'?input.value.trim():names[Number(select.value)];
-    if(!name){input.setCustomValidity('نام پروژه را وارد کن.');input.reportValidity();return}
+    const selected=choice();
+    if(!selected)return;
+    const name=selected==='new'?input.value.trim():names[Number(selected)];
+    if(!name){
+      error.textContent='نام پروژه را وارد کن.';
+      error.hidden=false;
+      input.setAttribute('aria-invalid','true');
+      input.focus();
+      return;
+    }
     dialog.close();
     onConfirm(names.find(existing=>norm(existing)===norm(name))||name);
   };
   update();
   dialog.showModal();
-  if(input.required)input.focus();
+  (field.hidden?(options.querySelector(':checked')||options.querySelector('input')):input).focus();
 }
 
 sb.onclick=()=>saveTaskFromSheet();
@@ -1112,7 +1126,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v86');
+    const cache = await caches.open('karnama-v87');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
