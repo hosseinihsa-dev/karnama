@@ -639,6 +639,7 @@ const ov=document.getElementById('ov'),dr=document.getElementById('draft'),
 function openSheet(id){
   const t=id?byId(id):null;
   S.edit=t?t.id:null;
+  S.sheetProject=t?taskProject(t):'';
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
   document.getElementById('sh-del').style.display=t?'block':'none';
@@ -669,8 +670,13 @@ function updatePv(){
   const parts=(g.time||':').split(':');document.getElementById('task-hour').value=parts[0]?fa(parts[0]):'';document.getElementById('task-minute').value=parts[1]?fa(parts[1]):'';
   document.getElementById('task-no-time').setAttribute('aria-pressed',String(!g.time));
   const scheduleIcon=path=>`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${path}"/></svg>`;
+  const project=(S.projects||[]).find(item=>item.id===S.sheetProject);
+  const projectIcon=project
+    ? `<i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i>`
+    : scheduleIcon('M3 7V5h6l2 2h10v12H3z');
   pc.innerHTML=
     `<button class="chip c-nu" data-f="date">${scheduleIcon('M5 5h14v16H5zM8 3v4m8-4v4M5 10h14')}<span>${dl}</span></button>`+
+    `<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name):'انتخاب پروژه'}</span></button>`+
     `<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`;
   document.getElementById('schedule-extra').innerHTML=g.rep?`<button class="chip c-inf" data-f="until">${g.until?'تا '+fa(jdate(g.until)):'بدون پایان'}</button>`:'';
   document.querySelectorAll('#schedule-extra [data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
@@ -798,6 +804,7 @@ function askFollowupTask(task){
 }
 pk.querySelector('.bd').onclick=()=>{if(typeof pk._onDismiss==='function')pk._onDismiss();pk._onDismiss=null;pk.classList.remove('show');pkbx.classList.remove('memory-box')};
 function picker(f){
+  if(f==='project'){chooseSheetProject();return}
   pk._onDismiss=null;
   pkbx.classList.remove('memory-box');
   const g=S.pv,today=TODAY();
@@ -1016,14 +1023,23 @@ function pickWorkProject(current,onConfirm){
   (field.hidden?(children.querySelector(':checked')||roots.querySelector(':checked')||roots.querySelector('input')):input).focus();
 }
 
-sb.onclick=()=>saveTaskFromSheet();
-function saveTaskFromSheet(project){
+function chooseSheetProject(onSelect){
+  const before=S.projects?.length||0;
+  pickWorkProject(S.sheetProject,id=>{
+    S.sheetProject=id;
+    if(S.projects.length!==before)save();
+    updatePv();
+    if(onSelect)onSelect();
+    else pc.querySelector('[data-f="project"]').focus();
+  });
+}
+
+sb.onclick=saveTaskFromSheet;
+function saveTaskFromSheet(){
   const txt=dr.value.trim();if(!txt)return;
   const g=S.pv||Object.assign({titleManual:false},classify(txt));
-  if(project===undefined){
-    pickWorkProject(taskProject(byId(S.edit)||{}),saveTaskFromSheet);
-    return;
-  }
+  const project=S.sheetProject;
+  if(!project){chooseSheetProject(saveTaskFromSheet);return}
   const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt);
   const today=TODAY();
   const dl=g.date===today?'امروز':g.date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(g.date)]} ${jdate(g.date)}`);
@@ -1139,7 +1155,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v94');
+    const cache = await caches.open('karnama-v95');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

@@ -403,3 +403,4 @@ body.advisor-mode main{padding-bottom:38px}
 .settings-actions button:disabled{opacity:.5}
 .settings-actions button:focus-visible{outline:2px solid #f5d97d;outline-offset:2px}
 .settings-actions #settings-clear-tasks{color:#ff9999;border:1px solid #744343}
+#prev .sheet-project span{min-inline-size:0;overflow-wrap:anywhere}
