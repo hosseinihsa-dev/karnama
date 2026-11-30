@@ -1067,14 +1067,8 @@ document.getElementById('menu-close').onclick=closeMenu;
 sideMenu.querySelector('.side-scrim').onclick=closeMenu;
 document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();render()};
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();render()};
-document.getElementById('menu-new-task').onclick=()=>{closeMenu();openSheet()};
-document.getElementById('menu-study').onclick=()=>{S.tab=5;closeMenu();render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();render()};
-document.getElementById('menu-week').onclick=()=>{S.tab=7;S.taskMode='dates';S.day=TODAY();S.month=TODAY();closeMenu();render()};
-document.getElementById('menu-planner').onclick=()=>{S.tab=6;S.planPreview=true;closeMenu();render()};
-document.getElementById('menu-memory').onclick=()=>{closeMenu();userMemoryPicker()};
 document.getElementById('side-backup').onclick=()=>{closeMenu();doBackup()};
-document.getElementById('menu-graph').onclick=()=>{closeMenu();S.tab=8;render()};
 document.getElementById('side-restore').onclick=()=>{closeMenu();if(impEl)impEl.click()};
 document.getElementById('side-clear-tasks').onclick=()=>{closeMenu();clearAllTasks()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sideMenu.classList.contains('show'))closeMenu()});
@@ -1137,7 +1131,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v92');
+    const cache = await caches.open('karnama-v93');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
