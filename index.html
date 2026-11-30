@@ -7,10 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="manifest.json?v=93">
-<link rel="apple-touch-icon" href="icon-192.png?v=93">
+<link rel="manifest" href="manifest.json?v=94">
+<link rel="apple-touch-icon" href="icon-192.png?v=94">
 <title>کارنما</title>
-<link rel="stylesheet" href="style.css?v=93">
+<link rel="stylesheet" href="style.css?v=94">
 </head>
 <body>
 
@@ -20,7 +20,32 @@
   </button>
 </header>
 
-<main><div id="view" class="col"></div></main>
+<main>
+  <div id="view" class="col"></div>
+  <section id="settings-view" class="col" aria-labelledby="settings-title" hidden>
+    <h1 id="settings-title" tabindex="-1">تنظیمات</h1>
+    <section class="settings-card" aria-labelledby="backup-title">
+      <h2 id="backup-title">پشتیبان‌گیری</h2>
+      <p>از کارها، پروژه‌ها و برنامه‌های مطالعه نسخهٔ پشتیبان بگیر یا آن‌ها را از فایل بازیابی کن.</p>
+      <div class="settings-actions">
+        <button id="settings-backup">گرفتن فایل پشتیبان</button>
+        <button id="settings-restore">بازیابی از فایل</button>
+      </div>
+    </section>
+    <section class="settings-card" aria-labelledby="reminders-title">
+      <h2 id="reminders-title">یادآورها</h2>
+      <div class="settings-actions">
+        <button id="push-reminders" hidden>فعال کردن یادآور اندروید</button>
+        <button id="push-reminder-test" hidden>آزمون یک‌دقیقه‌ای اعلان</button>
+      </div>
+      <p id="push-reminder-status" role="status">اعلان پس‌زمینه در مرورگرهای پشتیبانی‌شدهٔ اندروید در دسترس است.</p>
+    </section>
+    <section class="settings-card" aria-labelledby="clear-tasks-title">
+      <h2 id="clear-tasks-title">مدیریت داده‌ها</h2>
+      <div class="settings-actions"><button id="settings-clear-tasks">پاک کردن همهٔ کارها</button></div>
+    </section>
+  </section>
+</main>
 
 <nav>
   <button data-tab="0" class="on"><i></i><span>مشاور</span></button>
@@ -32,13 +57,12 @@
 <div id="side-menu" aria-hidden="true">
   <button class="side-scrim" aria-label="بستن منو"></button>
   <aside class="side-panel" aria-label="منوی کارنما">
-    <div class="side-head"><div class="side-brand"><img src="logo-karnama.png?v=93" alt=""><span><b>کارنما</b><small>نسخه ۹۳</small></span></div><button id="menu-close" aria-label="بستن منو">×</button></div>
+    <div class="side-head"><div class="side-brand"><img src="logo-karnama.png?v=94" alt=""><span><b>کارنما</b><small>نسخه ۹۴</small></span></div><button id="menu-close" aria-label="بستن منو">×</button></div>
     <div class="side-title">مسیرهای اصلی</div>
     <button class="side-link" id="menu-advisor"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span><b>مشاور</b><small>گفت‌وگو و انتخاب قدم بعدی</small></span><i>‹</i></button>
     <button class="side-link" id="menu-tasks"><svg viewBox="0 0 24 24" fill="none"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span><b>کارها</b><small>دیدن و مدیریت همه کارها</small></span><i>‹</i></button>
     <button class="side-link" id="menu-categories"><svg viewBox="0 0 24 24" fill="none"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span><b id="project-menu-label">دسته‌ها</b><small id="project-menu-description">دیدن کارها بر اساس موضوع</small></span><i>‹</i></button>
-    <div class="side-section"><div class="side-title">پشتیبان‌گیری</div><p>یک نسخه از کارها و برنامه‌های مطالعه‌ات نگه دار.</p><div class="side-actions"><button id="side-backup">گرفتن فایل پشتیبان</button><button id="side-restore">بازیابی از فایل</button></div><button id="side-clear-tasks" style="margin-top:16px;min-height:44px;width:100%;color:#ff9999;background:transparent;border:1px solid #744343;border-radius:12px">پاک‌کردن همه کارها</button></div>
-    <div class="side-section"><div class="side-actions"><button id="push-reminders" hidden>فعال کردن یادآور اندروید</button><button id="push-reminder-test" hidden>آزمون یک‌دقیقه‌ای اعلان</button></div><p id="push-reminder-status" role="status"></p></div>
+    <button class="side-link" id="menu-settings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h5m4 0h7M4 12h10m4 0h2M4 17h3m4 0h9"/><circle cx="11" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="17" r="2"/></svg><span><b>تنظیمات</b></span><i>‹</i></button>
   </aside>
 </div>
 
@@ -118,13 +142,13 @@
 </dialog>
 <div id="toast"></div>
 
-<script src="core.js?v=93"></script>
-<script src="memory.js?v=93"></script>
-<script src="behavior.js?v=93"></script>
-<script src="study.js?v=93"></script>
-<script src="graph.js?v=93"></script>
-<script src="decision.js?v=93"></script>
-<script src="clarify.js?v=93"></script>
-<script src="views.js?v=93"></script>
+<script src="core.js?v=94"></script>
+<script src="memory.js?v=94"></script>
+<script src="behavior.js?v=94"></script>
+<script src="study.js?v=94"></script>
+<script src="graph.js?v=94"></script>
+<script src="decision.js?v=94"></script>
+<script src="clarify.js?v=94"></script>
+<script src="views.js?v=94"></script>
 </body>
 </html>

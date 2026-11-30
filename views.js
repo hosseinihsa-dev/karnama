@@ -40,6 +40,10 @@ function render(){
   const greetEl=document.getElementById('greet'),subEl=document.getElementById('sub');if(greetEl)greetEl.textContent=S.tab===0?'کارنما':S.tab===7?'کارها':'سلام! امروز مال توست';if(subEl)subEl.textContent=S.tab===0?fa(`${WD[wdIndex(today)]} ${jdate(today)}`):fa(`${list.length} کار برای امروز · ${doneN} انجام شده`);
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',+b.dataset.tab===S.tab));
   const v=document.getElementById('view');
+  const showSettings=S.tab===9;
+  document.getElementById('settings-view').hidden=!showSettings;
+  v.hidden=showSettings;
+  if(showSettings){v.replaceChildren();return}
   const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
@@ -1068,9 +1072,13 @@ sideMenu.querySelector('.side-scrim').onclick=closeMenu;
 document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();render()};
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();render()};
-document.getElementById('side-backup').onclick=()=>{closeMenu();doBackup()};
-document.getElementById('side-restore').onclick=()=>{closeMenu();if(impEl)impEl.click()};
-document.getElementById('side-clear-tasks').onclick=()=>{closeMenu();clearAllTasks()};
+document.getElementById('menu-settings').onclick=()=>{
+  S.tab=9;closeMenu();render();
+  document.getElementById('settings-title').focus();
+};
+document.getElementById('settings-backup').onclick=doBackup;
+document.getElementById('settings-restore').onclick=()=>impEl?.click();
+document.getElementById('settings-clear-tasks').onclick=clearAllTasks;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sideMenu.classList.contains('show'))closeMenu()});
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
@@ -1131,7 +1139,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v93');
+    const cache = await caches.open('karnama-v94');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
@@ -1175,6 +1183,7 @@ function syncAndroidReminders() {
 }
 
 if (androidReminders && REMINDER_SERVICE_URL) {
+  reminderStatus.textContent = '';
   reminderButton.hidden = false;
   if (localStorage.getItem(reminderKey)) reminderButton.textContent = 'خاموش کردن یادآور';
   reminderTest.onclick = async () => {
