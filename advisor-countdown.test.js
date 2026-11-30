@@ -53,3 +53,9 @@ assert.equal(check(`
   advisorFollowingTasks(today,instOn(today,tasksInSpace()),[],meeting).map(task=>task.id).join(',')
 `), '52,53');
 assert.equal(check("advisorFollowingTasks(today,instOn(today,tasksInSpace()),[],null,new Set([decisionKey(meeting)])).map(task=>task.id).join(',')"),'52,53');
+
+check("S.projects=[{id:'site',name:'سایت اولترافل',color:PROJECT_COLORS[0]}]; meeting.meta={domain:'work',project:'site'}");
+const upcomingMarkup = check("advisorWaitingCard(today,945)");
+assert.match(upcomingMarkup, /project-chip.*سایت اولترافل/);
+assert.ok(upcomingMarkup.includes(check('PROJECT_COLORS[0]')));
+assert.doesNotMatch(upcomingMarkup, />محل کار</);
