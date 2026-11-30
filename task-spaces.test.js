@@ -26,7 +26,8 @@ vm.runInContext(`
 `, context);
 const evaluate = code => vm.runInContext(code, context);
 
-assert.equal(evaluate('ids(spaceInstancesOn(date))'), '11,12');
+assert.equal(evaluate('S.space'), 'work');
+assert.equal(evaluate("S.space='home'; ids(spaceInstancesOn(date))"), '11,12');
 assert.equal(evaluate('ids(advisorTaskPool(date))'), '11,12');
 assert.equal(evaluate("S.space='work'; ids(spaceInstancesOn(date))"), '10');
 assert.equal(evaluate('ids(advisorTaskPool(date))'), '10');

@@ -142,7 +142,7 @@ function dailyPlan(list,fromMin){
 
 /* ================= state ================= */
 const KEY='karnama.v1';
-let S={tab:0,space:'home',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
+let S={tab:0,space:'work',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
 const PROJECT_COLORS=[
   '#ffb3ba','#ffc1cc','#f7a8b8','#eab1c4','#f8c8dc',
   '#ffb7a5','#ffcab0','#ffd2b2','#f6c6aa','#eec4a0',

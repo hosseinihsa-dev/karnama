@@ -12,7 +12,7 @@ test('Android schedule contains future task times without task text', () => {
     localStorage:{getItem:()=>null},
     TODAY:()=> '2026-11-23', addDays:(_, offset)=>offset,
     fromIso:()=>new Date(now),
-    instOn:offset=>offset ? [] : [
+    spaceInstancesOn:offset=>offset ? [] : [
       {title:'Private', time:'16:00'}, {time:'4:00'}, {time:'16:00',done:true},
       {time:'17:00',blocked:true},
     ],
