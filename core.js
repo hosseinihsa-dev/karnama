@@ -143,8 +143,22 @@ function dailyPlan(list,fromMin){
 /* ================= state ================= */
 const KEY='karnama.v1';
 let S={tab:0,space:'home',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
-const DEFAULT_PROJECT_COLOR='#c9a227';
-const projectColor=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:DEFAULT_PROJECT_COLOR;
+const PROJECT_COLORS=[
+  '#ffb3ba','#ffc1cc','#f7a8b8','#eab1c4','#f8c8dc',
+  '#ffb7a5','#ffcab0','#ffd2b2','#f6c6aa','#eec4a0',
+  '#ffe0a3','#f9e39b','#fff0b3','#eadf9c','#dedca1',
+  '#d9e8a6','#c5e3ad','#b8dfa4','#a9dcb4','#bce7cb',
+  '#a8e1cb','#a1ddd7','#b5e8e4','#9fdcde','#b3e0ed',
+  '#a8d8f0','#b8d5fa','#aec6ed','#bfcafa','#c9ccf8',
+  '#c9b9ef','#d7bdf5','#e5cef8','#dbb0e4','#e9bde5',
+  '#efd0e2','#dabed0','#e6c8bf','#d0c4de','#c2d2dd',
+];
+const projectColor=value=>PROJECT_COLORS.includes(value)?value:PROJECT_COLORS[0];
+function randomProjectColor(used){
+  const available=PROJECT_COLORS.filter(color=>!used.has(color));
+  const palette=available.length?available:PROJECT_COLORS;
+  return palette[Math.floor(Math.random()*palette.length)];
+}
 function taskProject(task){
   return taskSpace(task)==='work'&&typeof task.meta?.project==='string'?task.meta.project.trim():'';
 }
@@ -153,7 +167,7 @@ function restoreProjects(entries,tasks){
   const legacy=new Map();
   for(const entry of Array.isArray(entries)?entries:[]){
     if(!entry||typeof entry.id!=='string'||!entry.id||typeof entry.name!=='string'||!entry.name.trim())continue;
-    projects.set(entry.id,{id:entry.id,name:entry.name.trim(),parentId:entry.parentId||null,color:projectColor(entry.color)});
+    projects.set(entry.id,{id:entry.id,name:entry.name.trim(),parentId:entry.parentId||null,color:typeof entry.color==='string'?entry.color.toLowerCase():null});
   }
   const roots=new Set([...projects.values()].filter(project=>!project.parentId).map(project=>project.id));
   for(const project of projects.values())if(!roots.has(project.parentId))project.parentId=null;
@@ -161,7 +175,7 @@ function restoreProjects(entries,tasks){
     if(legacy.has(name))return legacy.get(name);
     let id='legacy-'+(projects.size+1);
     while(projects.has(id))id+='-';
-    projects.set(id,{id,name,parentId:null,color:DEFAULT_PROJECT_COLOR});
+    projects.set(id,{id,name,parentId:null,color:null});
     legacy.set(name,id);
     return id;
   }
@@ -171,20 +185,36 @@ function restoreProjects(entries,tasks){
     const value=taskProject(task);
     if(value&&!storedIds.has(value))task.meta.project=addLegacy(value);
   }
+  const used=new Set([...projects.values()].map(project=>project.color).filter(color=>PROJECT_COLORS.includes(color)));
+  for(const project of projects.values()){
+    if(PROJECT_COLORS.includes(project.color))continue;
+    project.color=randomProjectColor(used);
+    used.add(project.color);
+  }
   return [...projects.values()];
 }
 function workProjects(parentId=null){
   return (S.projects||[]).filter(project=>project.parentId===parentId).sort((a,b)=>a.name.localeCompare(b.name,'fa'));
 }
-function createWorkProject(name,parentId,color){
+function createWorkProject(name,parentId){
   const existing=workProjects(parentId).find(project=>norm(project.name)===norm(name));
   if(existing)return existing;
-  const project={id:crypto.randomUUID(),name,parentId,color:projectColor(color)};
+  const used=new Set((S.projects||[]).map(project=>project.color));
+  const project={id:crypto.randomUUID(),name,parentId,color:randomProjectColor(used)};
   S.projects=[...(S.projects||[]),project];
   return project;
 }
 function load(){
-  try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.tasks)){S.projects=restoreProjects(r.projects,r.tasks);return r.tasks}}catch(e){}
+  try{
+    const r=JSON.parse(localStorage.getItem(KEY));
+    if(r&&Array.isArray(r.tasks)){
+      S.projects=restoreProjects(r.projects,r.tasks);
+      if(JSON.stringify(r.projects||[])!==JSON.stringify(S.projects)){
+        try{localStorage.setItem(KEY,JSON.stringify({...r,projects:S.projects}))}catch(e){}
+      }
+      return r.tasks;
+    }
+  }catch(e){}
   const t=TODAY();
   return [
     {id:1,title:'یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند',c:11,p:1,s:0,date:t,done:false},

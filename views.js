@@ -46,15 +46,6 @@ function render(){
   const v=document.getElementById('view');
   const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
-  v.querySelectorAll('[data-project-color]').forEach(input=>{
-    input.onchange=()=>{
-      const project=S.projects.find(item=>item.id===input.dataset.projectColor);
-      if(!project)return;
-      project.color=projectColor(input.value);
-      input.closest('.project-group').style.setProperty('--project-color',project.color);
-      save();
-    };
-  });
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
   if(upcomingDetails)upcomingDetails.addEventListener('toggle',()=>{
     try{localStorage.setItem('karnama.advisor-next-tasks',String(upcomingDetails.open))}catch{}
@@ -580,7 +571,6 @@ function projectView(){
     const direct=tasks.filter(task=>taskProject(task)===project.id);
     const all=direct.concat(tasks.filter(task=>children.some(child=>child.id===taskProject(task))));
     return `<details class="project-group" style="--project-color:${projectColor(project.color)}"><summary><b>${esc(project.name)}</b><span>${count(all)}</span></summary>
-      <label class="project-color-field">رنگ پروژه <input type="color" value="${projectColor(project.color)}" data-project-color="${esc(project.id)}"></label>
       ${children.length?`<div class="project-list project-children">${children.map(group).join('')}</div><h3>کارهای ${esc(project.name)}</h3>`:''}
       ${taskList(direct)}</details>`;
   }
@@ -971,7 +961,6 @@ function pickWorkProject(current,onConfirm){
   const path=form.querySelector('#project-path');
   const field=form.querySelector('#project-new-field');
   const input=form.querySelector('#project-name');
-  const color=form.querySelector('#project-color');
   const error=form.querySelector('#project-error');
   const submit=form.querySelector('[type="submit"]');
   const projects=workProjects();
@@ -1003,7 +992,6 @@ function pickWorkProject(current,onConfirm){
     path.hidden=!path.textContent;
   }
   input.value='';
-  color.value=DEFAULT_PROJECT_COLOR;
   roots.onchange=()=>{showChildren();update();if(!field.hidden)input.focus()};
   children.onchange=()=>{update();if(!field.hidden)input.focus()};
   input.oninput=update;
@@ -1021,7 +1009,7 @@ function pickWorkProject(current,onConfirm){
         input.focus();
         return;
       }
-      destination=createWorkProject(input.value.trim(),parent?.id||null,color.value);
+      destination=createWorkProject(input.value.trim(),parent?.id||null);
     }else if(selected(children)!=='direct'){
       destination=workProjects(parent.id)[Number(selected(children))];
     }
@@ -1174,7 +1162,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v88');
+    const cache = await caches.open('karnama-v89');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

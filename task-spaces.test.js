@@ -46,15 +46,16 @@ assert.equal(evaluate(`
   S.tasks[0].meta={domain:'work',project:'اولترافل'};
   S.projects=restoreProjects(['اولترافل','خالی'],S.tasks);
   const root=workProjects().find(item=>item.name==='اولترافل');
-  const child=createWorkProject('سایت اولترافل',root.id,'#336699');
-  const same=createWorkProject('سایت اولترافل',root.id,'#ffffff');
+  const child=createWorkProject('سایت اولترافل',root.id);
+  const same=createWorkProject('سایت اولترافل',root.id);
   save();
   S.tasks=load();
   [
     taskProject(S.tasks[0])===root.id,
     workProjects().length,
-    workProjects(root.id)[0].color,
+    workProjects(root.id)[0].color===child.color && child.color!==root.color,
     child.id===same.id,
-    restoreProjects([{...child,color:'invalid'}],[])[0].color
+    PROJECT_COLORS.includes(restoreProjects([{...child,color:'invalid'}],[])[0].color),
+    new Set(PROJECT_COLORS).size
   ].join(',')
-`), 'true,2,#336699,true,#c9a227');
+`), 'true,2,true,true,true,40');

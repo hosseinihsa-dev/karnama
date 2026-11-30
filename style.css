@@ -391,9 +391,6 @@ body.work-space nav button[data-tab="5"],body.work-space #menu-study{display:non
 .project-children{margin-block:10px;padding-inline-start:10px}
 .project-group h3{font-size:var(--text-section)}
 .project-color-dot{width:10px;height:10px;flex:none;border-radius:50%;background:var(--project-color);border:1px solid #9a9da5}
-.project-color-field{display:flex;align-items:center;gap:8px;min-height:44px;font-size:var(--text-body)}
-.project-color-field input[type="color"]{width:44px;height:44px;padding:4px;border:1px solid #2a2c34;border-radius:13px;background:#1b1d23;cursor:pointer}
-#project-new-field .project-color-field{display:flex;margin:8px 0 0}
 #project-children[hidden]{display:none}
 #project-children{padding-inline-start:10px;border-inline-start:1px solid #2a2c34}
 #project-path{color:#f5d97d;font-size:var(--text-secondary);margin:4px 0;overflow-wrap:anywhere}
