@@ -640,6 +640,7 @@ function openSheet(id){
   const t=id?byId(id):null;
   S.edit=t?t.id:null;
   S.sheetProject=t?taskProject(t):'';
+  S.sheetProjectManual=Boolean(S.sheetProject);
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
   document.getElementById('sh-del').style.display=t?'block':'none';
@@ -670,6 +671,7 @@ function updatePv(){
   const parts=(g.time||':').split(':');document.getElementById('task-hour').value=parts[0]?fa(parts[0]):'';document.getElementById('task-minute').value=parts[1]?fa(parts[1]):'';
   document.getElementById('task-no-time').setAttribute('aria-pressed',String(!g.time));
   const scheduleIcon=path=>`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${path}"/></svg>`;
+  if(!S.sheetProjectManual)S.sheetProject=projectMention(txt);
   const project=(S.projects||[]).find(item=>item.id===S.sheetProject);
   const projectIcon=project
     ? `<i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i>`
@@ -1027,6 +1029,7 @@ function chooseSheetProject(onSelect){
   const before=S.projects?.length||0;
   pickWorkProject(S.sheetProject,id=>{
     S.sheetProject=id;
+    S.sheetProjectManual=true;
     if(S.projects.length!==before)save();
     updatePv();
     if(onSelect)onSelect();
@@ -1155,7 +1158,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v95');
+    const cache = await caches.open('karnama-v96');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

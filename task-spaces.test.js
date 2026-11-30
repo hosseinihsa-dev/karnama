@@ -67,3 +67,11 @@ assert.ok(projectChip.includes(evaluate('child.color')));
 assert.doesNotMatch(projectChip, /محل کار/);
 assert.match(evaluate("catChip({...S.tasks[0],meta:{domain:'work'}})"), /بدون پروژه/);
 assert.equal(evaluate("catChip({...task,meta:{domain:'home',project:child.id}})===domainChip({...task,meta:{domain:'home'}})"), true);
+
+assert.equal(evaluate("projectMention('فردا ساعت ۴ توی پروژهٔ سایت اولترافل لی‌اوت را طراحی کن')"), evaluate('child.id'));
+assert.equal(evaluate("projectMention('ذیل اولترافل طراحی کن')"), evaluate('root.id'));
+assert.equal(evaluate("projectMention('برای پروژه اولترافل / سایت اولترافل اصلاحش کن')"), evaluate('child.id'));
+assert.equal(evaluate("projectMention('سایت اولترافل را بررسی کن')"), '');
+assert.equal(evaluate("projectMention('برای پروژه اولترافل و برای پروژه خالی هماهنگ کن')"), '');
+assert.equal(evaluate("projectMention('در پروژه اولترافلستان کار کن')"), '');
+assert.equal(evaluate("projectMention('توی سایت اولترافل کار کن',[...S.projects,{...child,id:'duplicate'}])"), '');

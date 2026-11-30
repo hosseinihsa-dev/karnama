@@ -196,6 +196,32 @@ function restoreProjects(entries,tasks){
 function workProjects(parentId=null){
   return (S.projects||[]).filter(project=>project.parentId===parentId).sort((a,b)=>a.name.localeCompare(b.name,'fa'));
 }
+function projectMention(text,projects=S.projects||[]){
+  const clean=value=>norm(String(value||'').replace(/[\u0640\u064B-\u065F]/g,'').replace(/ۀ/g,'ه'));
+  const source=clean(text);
+  const matches=new Set();
+  const mentions=source.matchAll(/(?:^|[^\p{L}\p{N}])(?:زیر پروژه|زیرپروژه|زیرمجموعه(?: ی)?|ذیل|مربوط به|توی|تو|داخل|برای|در|زیر|پروژه) +(?:پروژه(?: ی)? +)?[«"“]?/gu);
+  const startsWithName=(fragment,name)=>fragment.startsWith(name)&&!/[\p{L}\p{N}]/u.test(fragment.charAt(name.length));
+  for(const mention of mentions){
+    const fragment=source.slice(mention.index+mention[0].length);
+    const candidates=[];
+    for(const project of projects){
+      const name=clean(project.name);
+      if(name&&startsWithName(fragment,name))candidates.push({id:project.id,length:name.length});
+      const parent=project.parentId&&projects.find(item=>item.id===project.parentId);
+      if(!parent)continue;
+      const root=clean(parent.name);
+      if(!startsWithName(fragment,root))continue;
+      const tail=fragment.slice(root.length).match(/^ *[»"”]? *(?:[←→>›/]|(?:، *)?زیر ?پروژه) *[«"“]?/u);
+      if(tail&&startsWithName(fragment.slice(root.length+tail[0].length),name)){
+        candidates.push({id:project.id,length:root.length+tail[0].length+name.length});
+      }
+    }
+    const longest=Math.max(0,...candidates.map(candidate=>candidate.length));
+    for(const candidate of candidates)if(candidate.length===longest)matches.add(candidate.id);
+  }
+  return matches.size===1?[...matches][0]:'';
+}
 function createWorkProject(name,parentId){
   const existing=workProjects(parentId).find(project=>norm(project.name)===norm(name));
   if(existing)return existing;
