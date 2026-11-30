@@ -59,3 +59,10 @@ assert.equal(evaluate(`
     new Set(PROJECT_COLORS).size
   ].join(',')
 `), 'true,2,true,true,true,40');
+
+const projectChip = evaluate("catChip({...S.tasks[0],meta:{domain:'work',project:child.id}})");
+assert.match(projectChip, /سایت اولترافل/);
+assert.ok(projectChip.includes(evaluate('child.color')));
+assert.doesNotMatch(projectChip, /محل کار/);
+assert.match(evaluate("catChip({...S.tasks[0],meta:{domain:'work'}})"), /بدون پروژه/);
+assert.equal(evaluate("catChip({...task,meta:{domain:'home',project:child.id}})===domainChip({...task,meta:{domain:'home'}})"), true);

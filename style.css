@@ -394,3 +394,4 @@ body.work-space nav button[data-tab="5"],body.work-space #menu-study{display:non
 #project-children[hidden]{display:none}
 #project-children{padding-inline-start:10px;border-inline-start:1px solid #2a2c34}
 #project-path{color:#f5d97d;font-size:var(--text-secondary);margin:4px 0;overflow-wrap:anywhere}
+.project-chip{max-inline-size:100%;color:#f2f0eb;overflow-wrap:anywhere}

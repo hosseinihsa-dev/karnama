@@ -442,7 +442,12 @@ function titleFrom(text){
 }
 
 /* ================= helpers ================= */
-const catChip=t=>typeof domainChip==='function'?domainChip(t):'';
+function catChip(task){
+  if(taskSpace(task)!=='work')return typeof domainChip==='function'?domainChip(task):'';
+  const project=(S.projects||[]).find(item=>item.id===taskProject(task));
+  if(!project)return '<span class="chip c-nu">بدون پروژه</span>';
+  return `<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
+}
 function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
   
