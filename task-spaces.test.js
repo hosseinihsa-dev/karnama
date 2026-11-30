@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 
 const storage = {};
 const context = vm.createContext({
-  console, Date, Intl,
+  console, Date, Intl, crypto: require('node:crypto').webcrypto,
   localStorage: {
     getItem: key => storage[key] ?? null,
     setItem: (key, value) => { storage[key] = value; },
@@ -41,3 +41,20 @@ assert.equal(evaluate(`importTaskGraph({
 }).added`), 1);
 assert.equal(evaluate("S.space='home'; ids(tasksInSpace())"), '11,12');
 assert.equal(evaluate("S.space='work'; tasksInSpace().length"), 2);
+
+assert.equal(evaluate(`
+  S.tasks[0].meta={domain:'work',project:'اولترافل'};
+  S.projects=restoreProjects(['اولترافل','خالی'],S.tasks);
+  const root=workProjects().find(item=>item.name==='اولترافل');
+  const child=createWorkProject('سایت اولترافل',root.id,'#336699');
+  const same=createWorkProject('سایت اولترافل',root.id,'#ffffff');
+  save();
+  S.tasks=load();
+  [
+    taskProject(S.tasks[0])===root.id,
+    workProjects().length,
+    workProjects(root.id)[0].color,
+    child.id===same.id,
+    restoreProjects([{...child,color:'invalid'}],[])[0].color
+  ].join(',')
+`), 'true,2,#336699,true,#c9a227');

@@ -143,20 +143,48 @@ function dailyPlan(list,fromMin){
 /* ================= state ================= */
 const KEY='karnama.v1';
 let S={tab:0,space:'home',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
-function projectNames(names){
-  return Array.isArray(names)?[...new Set(names.filter(name=>typeof name==='string').map(name=>name.trim()).filter(Boolean))]:[];
-}
+const DEFAULT_PROJECT_COLOR='#c9a227';
+const projectColor=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:DEFAULT_PROJECT_COLOR;
 function taskProject(task){
   return taskSpace(task)==='work'&&typeof task.meta?.project==='string'?task.meta.project.trim():'';
 }
-function workProjects(){
-  return projectNames([...(S.projects||[]),...S.tasks.map(taskProject)]).sort((a,b)=>a.localeCompare(b,'fa'));
+function restoreProjects(entries,tasks){
+  const projects=new Map();
+  const legacy=new Map();
+  for(const entry of Array.isArray(entries)?entries:[]){
+    if(!entry||typeof entry.id!=='string'||!entry.id||typeof entry.name!=='string'||!entry.name.trim())continue;
+    projects.set(entry.id,{id:entry.id,name:entry.name.trim(),parentId:entry.parentId||null,color:projectColor(entry.color)});
+  }
+  const roots=new Set([...projects.values()].filter(project=>!project.parentId).map(project=>project.id));
+  for(const project of projects.values())if(!roots.has(project.parentId))project.parentId=null;
+  function addLegacy(name){
+    if(legacy.has(name))return legacy.get(name);
+    let id='legacy-'+(projects.size+1);
+    while(projects.has(id))id+='-';
+    projects.set(id,{id,name,parentId:null,color:DEFAULT_PROJECT_COLOR});
+    legacy.set(name,id);
+    return id;
+  }
+  const storedIds=new Set(projects.keys());
+  for(const entry of Array.isArray(entries)?entries:[])if(typeof entry==='string'&&entry.trim())addLegacy(entry.trim());
+  for(const task of tasks){
+    const value=taskProject(task);
+    if(value&&!storedIds.has(value))task.meta.project=addLegacy(value);
+  }
+  return [...projects.values()];
 }
-function rememberProject(name){
-  if(name)S.projects=projectNames([...(S.projects||[]),name]);
+function workProjects(parentId=null){
+  return (S.projects||[]).filter(project=>project.parentId===parentId).sort((a,b)=>a.name.localeCompare(b.name,'fa'));
+}
+function createWorkProject(name,parentId,color){
+  const existing=workProjects(parentId).find(project=>norm(project.name)===norm(name));
+  if(existing)return existing;
+  const project={id:crypto.randomUUID(),name,parentId,color:projectColor(color)};
+  S.projects=[...(S.projects||[]),project];
+  return project;
 }
 function load(){
-  try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.tasks)){S.projects=projectNames(r.projects);return r.tasks}}catch(e){}
+  try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.tasks)){S.projects=restoreProjects(r.projects,r.tasks);return r.tasks}}catch(e){}
   const t=TODAY();
   return [
     {id:1,title:'یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند',c:11,p:1,s:0,date:t,done:false},

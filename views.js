@@ -46,6 +46,15 @@ function render(){
   const v=document.getElementById('view');
   const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
+  v.querySelectorAll('[data-project-color]').forEach(input=>{
+    input.onchange=()=>{
+      const project=S.projects.find(item=>item.id===input.dataset.projectColor);
+      if(!project)return;
+      project.color=projectColor(input.value);
+      input.closest('.project-group').style.setProperty('--project-color',project.color);
+      save();
+    };
+  });
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
   if(upcomingDetails)upcomingDetails.addEventListener('toggle',()=>{
     try{localStorage.setItem('karnama.advisor-next-tasks',String(upcomingDetails.open))}catch{}
@@ -322,7 +331,7 @@ function decisionRejectPicker(id,key){
   };
   const prerequisite=()=>{
     pkbx.innerHTML='<h4>اول چه کاری باید انجام شود؟</h4><div class="decision-custom"><label for="prerequisite-text">پیش‌نیاز را طبیعی توضیح بده</label><textarea id="prerequisite-text" placeholder="مثلاً اول باید فایل‌ها را از مرتضی بگیرم"></textarea><button id="prerequisite-save">ساخت پیش‌نیاز و تغییر پیشنهاد</button></div>';
-    pkbx.querySelector('#prerequisite-save').onclick=()=>{const text=pkbx.querySelector('#prerequisite-text').value.trim();if(text.length<3){toast('پیش‌نیاز را بنویس.',2500);return}const base=byId(t.id);if(!base){toast('پیش‌نیاز برای کارهای عادی قابل ثبت است.',3000);return}const parsed=classify(text),title=titleFrom(text.replace(/^اول\s+(?:باید\s+)?/,''));const add=project=>{let task=tasksInSpace().find(x=>!x.done&&x.id!==base.id&&taskProject(x)===(project||'')&&norm(x.title)===norm(title));if(!task){task={id:Date.now(),title,note:text,c:parsed.c===11?12:parsed.c,p:0,s:parsed.s,date:TODAY(),time:parsed.time,done:false,rep:null,meta:{...parsed.meta,domain:S.space}};if(task.meta.context)task.meta.context.prerequisite=null;if(project)task.meta.project=project;rememberProject(project);S.tasks.push(task)}setExplicitTaskPriority(task,'پیش‌نیاز کار «'+base.title+'»');base.meta=Object.assign({},base.meta||{},{prerequisiteTaskId:task.id});recordDecisionEvent('reject',t,{code:'blocked',text,prerequisiteTaskId:task.id});finish();toast('پیش‌نیاز ساخته شد؛ کار اصلی تا انجام آن کنار گذاشته شد.',4000)};if(S.space==='work')pickWorkProject(taskProject(base),add);else add()};
+    pkbx.querySelector('#prerequisite-save').onclick=()=>{const text=pkbx.querySelector('#prerequisite-text').value.trim();if(text.length<3){toast('پیش‌نیاز را بنویس.',2500);return}const base=byId(t.id);if(!base){toast('پیش‌نیاز برای کارهای عادی قابل ثبت است.',3000);return}const parsed=classify(text),title=titleFrom(text.replace(/^اول\s+(?:باید\s+)?/,''));const add=project=>{let task=tasksInSpace().find(x=>!x.done&&x.id!==base.id&&taskProject(x)===(project||'')&&norm(x.title)===norm(title));if(!task){task={id:Date.now(),title,note:text,c:parsed.c===11?12:parsed.c,p:0,s:parsed.s,date:TODAY(),time:parsed.time,done:false,rep:null,meta:{...parsed.meta,domain:S.space}};if(task.meta.context)task.meta.context.prerequisite=null;if(project)task.meta.project=project;S.tasks.push(task)}setExplicitTaskPriority(task,'پیش‌نیاز کار «'+base.title+'»');base.meta=Object.assign({},base.meta||{},{prerequisiteTaskId:task.id});recordDecisionEvent('reject',t,{code:'blocked',text,prerequisiteTaskId:task.id});finish();toast('پیش‌نیاز ساخته شد؛ کار اصلی تا انجام آن کنار گذاشته شد.',4000)};if(S.space==='work')pickWorkProject(taskProject(base),add);else add()};
   };
   pkbx.innerHTML='<h4>چرا الآن نمی‌تونی؟</h4><button class="op" id="reject-time">زمان دیگری انجام می‌دهم</button><button class="op" id="reject-prerequisite">اول یک کار دیگر لازم است</button><button class="op" id="reject-energy">انرژی ندارم؛ فردا</button>';
   pkbx.querySelector('#reject-time').onclick=()=>schedule();pkbx.querySelector('#reject-prerequisite').onclick=prerequisite;
@@ -360,7 +369,7 @@ function addTaskFromAdvisor(text,project){
   const task={id:Date.now(),title,note:text.trim(),c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:{...g.meta,domain:S.space}};
   if(project)task.meta.project=project;
   if(duplicateOf(task))return {duplicate:true,task};
-  rememberProject(project);
+
   S.tasks.push(task);const question=detectImportantAmbiguity(task),entry=question?registerClarificationQuestion(task,question):null;save();return {task,question,entry};
 }
 function setChatPrerequisite(t,text){
@@ -561,13 +570,23 @@ const dlabel=d=>{const t=TODAY();
 
 function projectView(){
   const tasks=tasksInSpace();
-  const groups=workProjects().map(name=>({name,items:tasks.filter(task=>taskProject(task)===name)}));
-  const unassigned=tasks.filter(task=>!taskProject(task));
-  if(unassigned.length)groups.push({name:'',items:unassigned});
-  return `<div class="mhead"><b>پروژه‌ها</b></div><div class="project-list">${groups.map(({name,items})=>{
+  const taskList=items=>`<div class="list">${items.map(taskCard).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div>`;
+  const count=items=>{
     const done=items.filter(task=>task.done).length;
-    return `<details class="project-group"><summary><b>${esc(name||'بدون پروژه')}</b><span>${fa(items.length)} تعریف‌شده · ${fa(done)} انجام‌شده · ${fa(items.length-done)} باقی‌مانده</span></summary><div class="list">${items.map(taskCard).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div></details>`;
-  }).join('')||'<div class="empty">با ثبت اولین کار محل کار، پروژه‌اش را انتخاب کن.</div>'}</div>`;
+    return `${fa(items.length)} تعریف‌شده · ${fa(done)} انجام‌شده · ${fa(items.length-done)} باقی‌مانده`;
+  };
+  function group(project){
+    const children=workProjects(project.id);
+    const direct=tasks.filter(task=>taskProject(task)===project.id);
+    const all=direct.concat(tasks.filter(task=>children.some(child=>child.id===taskProject(task))));
+    return `<details class="project-group" style="--project-color:${projectColor(project.color)}"><summary><b>${esc(project.name)}</b><span>${count(all)}</span></summary>
+      <label class="project-color-field">رنگ پروژه <input type="color" value="${projectColor(project.color)}" data-project-color="${esc(project.id)}"></label>
+      ${children.length?`<div class="project-list project-children">${children.map(group).join('')}</div><h3>کارهای ${esc(project.name)}</h3>`:''}
+      ${taskList(direct)}</details>`;
+  }
+  const unassigned=tasks.filter(task=>!taskProject(task));
+  const groups=workProjects().map(group).join('')+(unassigned.length?`<details class="project-group"><summary><b>بدون پروژه</b><span>${count(unassigned)}</span></summary>${taskList(unassigned)}</details>`:'');
+  return `<div class="mhead"><b>پروژه‌ها</b></div><div class="project-list">${groups||'<div class="empty">با ثبت اولین کار محل کار، پروژه‌اش را انتخاب کن.</div>'}</div>`;
 }
 function catView(){
   if(S.space==='work')return projectView();
@@ -609,8 +628,8 @@ function doRestore(file){
       const d=JSON.parse(r.result);
       if(!d||!Array.isArray(d.tasks))throw 0;
       if(!confirm(`این فایل ${d.tasks.length} کار دارد. جایگزین کارهای فعلی شود؟`))return;
+      S.projects=restoreProjects(d.projects,d.tasks);
       S.tasks=mergeSeries(d.tasks);
-      S.projects=projectNames(d.projects);
       if(d.learn&&typeof d.learn==='object'){LEARN=d.learn;saveLearn()}
       if(Array.isArray(d.study)){STUDY=d.study;saveStudy()}
       if(d.decision&&typeof d.decision==='object')restoreDecision(d.decision);
@@ -651,7 +670,7 @@ document.getElementById('scrim').onclick=closeSheet;
 function updatePv(){
   const txt=dr.value.trim();
   sb.classList.toggle('on',txt.length>0);
-  
+
   if(!S.pv)S.pv=Object.assign({touched:false,titleManual:false},classify(txt));
   else if(!S.pv.touched&&!S.edit){
     const keep=S.pv.titleManual?S.pv.title:null;
@@ -947,44 +966,73 @@ function userMemoryPicker(){
 function pickWorkProject(current,onConfirm){
   const dialog=document.getElementById('project-picker');
   const form=dialog.querySelector('form');
-  const options=form.querySelector('.project-options');
-  const field=document.getElementById('project-new-field');
-  const input=document.getElementById('project-name');
-  const error=document.getElementById('project-error');
+  const roots=form.querySelector('.project-options');
+  const children=form.querySelector('#project-children');
+  const path=form.querySelector('#project-path');
+  const field=form.querySelector('#project-new-field');
+  const input=form.querySelector('#project-name');
+  const color=form.querySelector('#project-color');
+  const error=form.querySelector('#project-error');
   const submit=form.querySelector('[type="submit"]');
-  const names=workProjects();
-  const currentIndex=names.indexOf(current);
-  options.innerHTML=names.map((name,i)=>`<label class="project-option"><input type="radio" name="project" value="${i}" ${i===currentIndex?'checked':''}><span>${esc(name)}</span></label>`).join('')+
-    `<label class="project-option"><input type="radio" name="project" value="new" ${names.length?'':'checked'}><span>ایجاد پروژهٔ جدید</span></label>`;
-  const choice=()=>form.elements.project.value;
-  const update=()=>{
-    field.hidden=choice()!=='new';
-    submit.disabled=choice()==='';
+  const projects=workProjects();
+  const previous=(S.projects||[]).find(project=>project.id===current);
+  const selected=group=>group.querySelector(':checked')?.value||'';
+  const root=()=>selected(roots)?projects[Number(selected(roots))]||null:null;
+  const option=(group,value,name,checked=false,tint='')=>`<label class="project-option"><input type="radio" name="${group}" value="${value}" ${checked?'checked':''}>${tint?`<i class="project-color-dot" style="--project-color:${projectColor(tint)}" aria-hidden="true"></i>`:''}<span>${esc(name)}</span></label>`;
+  roots.innerHTML=projects.map((project,i)=>option('project-root',i,project.name,project.id===(previous?.parentId||current),project.color)).join('')+
+    option('project-root','new','ایجاد پروژهٔ اصلی',!projects.length);
+  function showChildren(currentChild=''){
+    const parent=root();
+    children.hidden=!parent;
+    const items=parent?workProjects(parent.id):[];
+    children.innerHTML=parent?option('project-child','direct','مستقیم زیر '+parent.name,!currentChild)+
+      items.map((project,i)=>option('project-child',i,project.name,project.id===currentChild,project.color)).join('')+
+      option('project-child','new','ایجاد زیرپروژه'):'';
+  }
+  function update(){
+    const parent=root();
+    const child=selected(children);
+    field.hidden=selected(roots)!=='new'&&child!=='new';
+    field.querySelector('label').textContent=parent?'نام زیرپروژهٔ جدید':'نام پروژهٔ جدید';
+    submit.disabled=!selected(roots);
     error.hidden=true;
     input.removeAttribute('aria-invalid');
-  };
+    const destination=parent&&child!=='direct'&&child!=='new'?workProjects(parent.id)[Number(child)]:null;
+    const suffix=destination?.name||(!field.hidden?input.value.trim():'');
+    path.textContent=[parent?.name,suffix].filter(Boolean).join(' ← ');
+    path.hidden=!path.textContent;
+  }
   input.value='';
-  options.onchange=()=>{update();if(!field.hidden)input.focus()};
+  color.value=DEFAULT_PROJECT_COLOR;
+  roots.onchange=()=>{showChildren();update();if(!field.hidden)input.focus()};
+  children.onchange=()=>{update();if(!field.hidden)input.focus()};
   input.oninput=update;
   dialog.querySelector('#project-cancel').onclick=()=>dialog.close();
   form.onsubmit=event=>{
     event.preventDefault();
-    const selected=choice();
-    if(!selected)return;
-    const name=selected==='new'?input.value.trim():names[Number(selected)];
-    if(!name){
-      error.textContent='نام پروژه را وارد کن.';
-      error.hidden=false;
-      input.setAttribute('aria-invalid','true');
-      input.focus();
-      return;
+    if(!selected(roots))return;
+    const parent=root();
+    let destination=parent;
+    if(!field.hidden){
+      if(!input.value.trim()){
+        error.textContent='نام پروژه را وارد کن.';
+        error.hidden=false;
+        input.setAttribute('aria-invalid','true');
+        input.focus();
+        return;
+      }
+      destination=createWorkProject(input.value.trim(),parent?.id||null,color.value);
+    }else if(selected(children)!=='direct'){
+      destination=workProjects(parent.id)[Number(selected(children))];
     }
+    if(!destination)return;
     dialog.close();
-    onConfirm(names.find(existing=>norm(existing)===norm(name))||name);
+    onConfirm(destination.id);
   };
+  showChildren(previous?.parentId?previous.id:'');
   update();
   dialog.showModal();
-  (field.hidden?(options.querySelector(':checked')||options.querySelector('input')):input).focus();
+  (field.hidden?(children.querySelector(':checked')||roots.querySelector(':checked')||roots.querySelector('input')):input).focus();
 }
 
 sb.onclick=()=>saveTaskFromSheet();
@@ -1006,7 +1054,7 @@ function saveTaskFromSheet(project){
     changes.meta.domain=g.domain;
     if(project)changes.meta.project=project;else delete changes.meta.project;
     if(duplicateOf(changes,S.edit)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
-    rememberProject(project);
+
     const oldDate=t&&t.date;if(t){Object.assign(t,changes);if(t.meta.graphSource&&oldDate!==t.date)t.meta.notBefore=t.date;}
     if(t&&oldDate!==t.date)recordTaskPostponedBehavior(t,oldDate,t.date,t.date>oldDate?'postponed':'rescheduled');
     const question=t?detectImportantAmbiguity(t):null,entry=t&&question?registerClarificationQuestion(t,question):null;
@@ -1019,7 +1067,7 @@ function saveTaskFromSheet(project){
   if(project)newTask.meta.project=project;
   if(duplicateOf(newTask)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
   if(S.followupParent){const parent=byId(S.followupParent);if(parent)newTask.meta.prerequisiteTaskIds=[...new Set([...(newTask.meta.prerequisiteTaskIds||[]),parent.id])]}
-  rememberProject(project);
+
   S.tasks.push(newTask);
   S.space=taskSpace(newTask);
   const question=detectImportantAmbiguity(newTask),entry=question?registerClarificationQuestion(newTask,question):null;
@@ -1126,7 +1174,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v87');
+    const cache = await caches.open('karnama-v88');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
