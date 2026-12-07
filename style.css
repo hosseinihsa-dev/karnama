@@ -289,7 +289,8 @@ body.advisor-mode main{padding:0 18px 178px;position:relative;z-index:1}
 .coach-glow{position:absolute;top:-92px;width:320px;height:250px;border-radius:50%;background:radial-gradient(circle,rgba(179,238,38,.19),transparent 65%);filter:blur(8px);pointer-events:none}
 .coach-orb{width:74px;height:74px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 32% 28%,#efffb7 0,#d3f069 22%,#b5da32 44%,#47650d 72%,#111708 100%);box-shadow:0 0 32px rgba(186,235,45,.27),inset 0 -8px 18px rgba(0,0,0,.28);position:relative}
 .coach-orb svg{width:42px;height:42px;fill:#111708}
-.coach-question{text-align:center;margin:22px 0 18px;font:750 24px/1.55 inherit;letter-spacing:-.45px;color:#f4f5f0}
+.coach-question{text-align:center;margin:22px 0 4px;font:750 24px/1.55 inherit;letter-spacing:-.45px;color:#f4f5f0}
+.coach-date{margin:0 0 14px;text-align:center;font:500 12.5px/1.5 inherit;color:#9fa49d}
 .coach-hints{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;max-width:340px}
 .coach-hints button{min-height:42px;padding:9px 14px;border-radius:99px;background:rgba(38,41,39,.92);border:1px solid #414541;color:#d8dad5;font:550 11px inherit;transition:border-color .18s,background .18s}
 .coach-hints button:active,.coach-hints button:focus-visible{border-color:#b9e633;background:#29301e;outline:none}

@@ -188,7 +188,7 @@ function advisorFollowingList(today,list,overdue,featured,passed){
   const cards=tasks.map((task,index)=>{
     const date=task.date;
     const heading=date!==previousDate
-      ?`<h3>${date===today?'امروز':fa(jdate(date))}</h3>`:'';
+      ?`<h3>${date===today?'امروز':fa(WD[wdIndex(date)]+' '+jdate(date))}</h3>`:'';
     previousDate=date;
     return heading+taskCard(task,index);
   }).join('');
@@ -198,12 +198,16 @@ function advisorFollowingList(today,list,overdue,featured,passed){
   </details>`;
 }
 
+function advisorLateTasks(tasks,now=Date.now()){
+  return tasks.filter(task=>advisorTimePassed(task,now))
+    .sort((a,b)=>advisorScheduledAt(a)-advisorScheduledAt(b)||bySlot(a,b));
+}
+
 function advisorHome(overdue,list,doneN,today){
   const now=Date.now();
   const x=chooseAdvisorTask(today,now);
   const active=[...overdue,...list.filter(task=>!task.done)];
-  const late=active.filter(task=>advisorTimePassed(task,now))
-    .sort((a,b)=>advisorScheduledAt(b)-advisorScheduledAt(a));
+  const late=advisorLateTasks(active,now);
   const passed=new Set(late.map(decisionKey));
   const lateList=late.length?`<section class="advisor-late-tasks"><h3>ساعت انجام گذشته</h3><div class="list">${late.map(taskCard).join('')}</div></section>`:'';
   const nextTransition=Math.min(...active.map(advisorScheduledAt).filter(at=>at!==null&&at>=now));
@@ -213,7 +217,7 @@ function advisorHome(overdue,list,doneN,today){
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
   const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${catChip(x.task)} ${x.task.time?`<time class="chip c-nu" datetime="${esc(x.task.time)}">ساعت <bdi>${esc(fa(x.task.time))}</bdi></time>`:''}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
-  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2>${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
+  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
 
 function tasksView(overdue,list,doneN,today){

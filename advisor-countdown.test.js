@@ -63,3 +63,20 @@ const upcomingMarkup = check("advisorWaitingCard(today,945)");
 assert.match(upcomingMarkup, /project-chip.*سایت اولترافل/);
 assert.ok(upcomingMarkup.includes(check('PROJECT_COLORS[0]')));
 assert.doesNotMatch(upcomingMarkup, />محل کار</);
+
+assert.equal(check(`
+  advisorLateTasks([
+    {id:1,title:'کار ۲۲',c:4,p:1,s:2,date:today,time:'22:00',done:false},
+    {id:2,title:'کار ۱۵',c:4,p:1,s:1,date:today,time:'15:00',done:false},
+    {id:3,title:'کار ۱۹:۳۰',c:4,p:1,s:2,date:today,time:'19:30',done:false},
+    {id:4,title:'کار ۱۷',c:4,p:1,s:1,date:today,time:'17:00',done:false}
+  ], +new Date(2026,10,23,22,15)).map(task=>task.time).join(',')
+`), '15:00,17:00,19:30,22:00');
+
+const followingHtml = check(`
+  taskCard = (t) => '<div>' + t.title + '</div>';
+  advisorFollowingList(today, [], [], null, new Set());
+`);
+const futureDate = check("addDays(today, 2)");
+const expectedHeading = check(`fa(WD[wdIndex('${futureDate}')]+' '+jdate('${futureDate}'))`);
+assert.ok(followingHtml.includes('<h3>' + expectedHeading + '</h3>'));
