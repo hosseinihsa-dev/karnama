@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const ctx = vm.createContext({localStorage:{getItem:()=>null}});
+vm.runInContext(fs.readFileSync('core.js','utf8'),ctx);
+const times=['09:00','09:30','09:35','10:30','12:00','12:15'];
+const tasks=times.map((time,i)=>({time,note:[180,30,5,20,15,10][i]+' دقیقه',p:1}));
+const plan=Array.from(ctx.dailyPlan(tasks,null));
+assert.deepEqual(plan.map(x=>!!x.collision),[true,true,true,true,false,false]);
+assert.deepEqual(plan.map(x=>x.start),[540,570,575,630,720,735]);

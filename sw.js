@@ -1,5 +1,5 @@
-const C = 'karnama-v96';
-const FILES = ['./', './index.html', './core.js?v=96', './memory.js?v=96', './behavior.js?v=96', './study.js?v=96', './graph.js?v=96', './decision.js?v=96', './clarify.js?v=96', './views.js?v=96', './style.css?v=96', './manifest.json?v=96', './icon-192.png?v=96', './icon-512.png?v=96', './icon-maskable.png?v=96', './logo-karnama.png?v=96'];
+const C = 'karnama-v97';
+const FILES = ['./', './index.html', './core.js?v=97', './memory.js?v=97', './behavior.js?v=97', './study.js?v=97', './graph.js?v=97', './decision.js?v=97', './clarify.js?v=97', './views.js?v=97', './style.css?v=97', './manifest.json?v=97', './icon-192.png?v=97', './icon-512.png?v=97', './icon-maskable.png?v=97', './logo-karnama.png?v=97'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -33,9 +33,10 @@ async function showReminder(event) {
     const cached = await cache.match(new URL('./__push-titles', self.registration.scope));
     titles = cached && (await cached.json())[due];
   } catch {}
+  // A rescheduled, completed or deleted task can still have a push in flight.
+  if (!Array.isArray(titles) || !titles.length) return;
   try {
-    const names = titles?.length ? titles : ['کارنما'];
-    await Promise.all(names.map((title, index) => self.registration.showNotification(title, {
+    await Promise.all(titles.map((title, index) => self.registration.showNotification(title, {
       body: `${label} دقیقه تا زمان انجام کار`,
       icon: new URL('./icon-192.png', self.registration.scope).href,
       tag: `karnama-upcoming-${due}-${stage || 'legacy'}-${index}`,

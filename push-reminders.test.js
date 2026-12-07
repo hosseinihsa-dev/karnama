@@ -5,6 +5,7 @@ const test = require('node:test');
 
 test('Android schedule contains future task times without task text', () => {
   const now = new Date(2026, 10, 23, 15, 45);
+  const tasks = [{title:'Private',time:'16:00'}];
   const context = vm.createContext({
     navigator:{userAgent:'Android', serviceWorker:{}},
     window:{PushManager:{}, Notification:{}, addEventListener() {}},
@@ -13,24 +14,32 @@ test('Android schedule contains future task times without task text', () => {
     TODAY:()=> '2026-11-23', addDays:(_, offset)=>offset,
     fromIso:()=>new Date(now),
     spaceInstancesOn:offset=>offset ? [] : [
-      {title:'Private', time:'16:00'}, {time:'4:00'}, {time:'16:00',done:true},
+      ...tasks, {time:'4:00'}, {time:'16:00',done:true},
       {time:'17:00',blocked:true},
     ],
     graphReadiness:task=>({blocked:task.blocked}),
   });
   const source = fs.readFileSync('views.js','utf8').split('/* Android background reminders */')[1];
   vm.runInContext(source.replace(/\nrender\(\);\s*$/, ''), context);
-  assert.deepEqual(Array.from(context.reminderTasks(+now).keys()), [+now + 15 * 60_000]);
+  const dueTimes = () => Array.from(context.reminderTasks(+now).keys());
+  assert.deepEqual(dueTimes(), [+now + 15 * 60_000]);
+  tasks[0].time='16:30';
+  assert.deepEqual(dueTimes(), [+now + 45 * 60_000]);
+  tasks[0].done=true;
+  assert.deepEqual(dueTimes(), []);
+  tasks.length=0;
+  assert.deepEqual(dueTimes(), []);
 });
 
 test('the service worker can display the reminder without an open page', async () => {
   const handlers = {};
   let notification, completion, receipt;
   const due = Date.now()+899_000;
+  const titles = {[due]:['جلسه انبارداری']};
   const context = vm.createContext({
     URL, Intl, Date, Response,
     caches:{open:async()=>({
-      match:async()=>Response.json({[due]:['جلسه انبارداری']}),
+      match:async()=>Response.json(titles),
       put:async (_, response)=>{ receipt = await response.json(); },
     })},
     self:{
@@ -48,4 +57,12 @@ test('the service worker can display the reminder without an open page', async (
   assert.match(notification[1].body, /۱۵ دقیقه/);
   assert.equal(notification[1].data.page, 'https://example.com/karnama/index.html');
   assert.equal(receipt.displayed, true);
+  delete titles[due];
+  notification=undefined;
+  await context.showReminder({data:{json:()=>({due,minutes:5})}});
+  assert.equal(notification, undefined);
+  const testDue=due+60_000;
+  titles[testDue]=['آزمون یادآور کارنما'];
+  await context.showReminder({data:{json:()=>({due:testDue,minutes:15})}});
+  assert.equal(notification[0],titles[testDue][0]);
 });

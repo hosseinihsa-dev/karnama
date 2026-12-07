@@ -41,6 +41,10 @@ test('a Cloudflare alarm sends once and advances to the next reminder', async ()
   }));
   assert.equal((await put()).status, 200);
   assert.equal(alarmAt, now + 5 * 60_000);
+  // The test button schedules a due time 16 minutes away for a push in one minute.
+  times[0]=now+16*60_000;
+  await put();
+  assert.equal(alarmAt,now+60_000);
   now = alarmAt;
   await device.alarm();
   assert.equal(delivered, 1);

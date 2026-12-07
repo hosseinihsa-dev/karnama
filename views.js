@@ -351,13 +351,22 @@ function advisorTaskIntent(text){
   const schedule=/(امروز|فردا|پس.?فردا|امشب|صبح|ظهر|عصر|شب|شنبه|یک.?شنبه|دوشنبه|سه.?شنبه|چهار.?شنبه|پنج.?شنبه|جمعه|ساعت\s*[\d۰-۹]+)/;
   return action.test(t)||(schedule.test(t)&&/(جلسه|قرار|کلاس|دکتر|خرید|تماس|تحویل|ارسال|پرداخت|قبض|کتاب|مطالعه)/.test(t));
 }
+const storageError='ذخیره انجام نشد. فضای ذخیره‌سازی مرورگر را بررسی کن و دوباره تلاش کن.';
+function persistTask(task,editing=false){
+  const tasks=editing?S.tasks.map(old=>old.id===task.id?task:old):[...S.tasks,task];
+  if(!save(tasks)){toast(storageError,4500);return false}
+  S.tasks=tasks;
+  return true;
+}
 function addTaskFromAdvisor(text,project){
   const g=Object.assign({titleManual:false},classify(text)),title=titleFrom(text)||text.trim();if(g.c===11&&!/(ایده|فکر|شاید|یادداشت)/.test(text))g.c=12;
   const task={id:Date.now(),title,note:text.trim(),c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:{...g.meta,domain:S.space}};
   if(project)task.meta.project=project;
   if(duplicateOf(task))return {duplicate:true,task};
 
-  S.tasks.push(task);const question=detectImportantAmbiguity(task),entry=question?registerClarificationQuestion(task,question):null;save();return {task,question,entry};
+  const question=detectImportantAmbiguity(task),entry=question?registerClarificationQuestion(task,question):null;
+  if(!persistTask(task))return null;
+  return {task,question,entry};
 }
 function setChatPrerequisite(t,text){
   const base=byId(t.id);if(!base)return;const m=text.match(/(?:بدون|اول\s+باید)\s+(.+?)(?:\s+(?:نمی|نمیشه|نمی‌شه|انجام|باشه|بشه)|$)/),value=(m&&m[1]||text).trim();
@@ -375,7 +384,8 @@ function handleAdvisorMessage(raw){
   if(/(?:این|همین).*(?:مهم نیست|کم.?اهمیت)|(?:مهم نیست|کم.?اهمیت).*(?:این|همین)/.test(text)&&current){setExplicitTaskPriority(current,text,'low');advisorSay('assistant',`اهمیت «${current.title}» را پایین‌تر ثبت کردم. ${advisorNextText()}`);render();return}
   if(advisorTaskIntent(text)){
     const add=project=>{
-    const made=addTaskFromAdvisor(text,project);if(made.duplicate)advisorSay('assistant',`«${made.task.title}» از قبل در کارهایت هست.`);else{const t=made.task,when=t.date===TODAY()?'امروز':t.date===addDays(TODAY(),1)?'فردا':fa(jdate(t.date));advisorSay('assistant',`فهمیدم که این یک کار است؛ «${t.title}» را برای ${when}${t.time?' ساعت '+fa(t.time):''} در «${taskDomainLabel(t)}» ثبت کردم.`)}render();
+    const made=addTaskFromAdvisor(text,project);if(!made)return;
+    if(made.duplicate)advisorSay('assistant',`«${made.task.title}» از قبل در کارهایت هست.`);else{const t=made.task,when=t.date===TODAY()?'امروز':t.date===addDays(TODAY(),1)?'فردا':fa(jdate(t.date));advisorSay('assistant',`فهمیدم که این یک کار است؛ «${t.title}» را برای ${when}${t.time?' ساعت '+fa(t.time):''} در «${taskDomainLabel(t)}» ثبت کردم.`)}render();
     };
     if(S.space==='work')pickWorkProject('',add);else add();
     return
@@ -458,7 +468,7 @@ function plannerView(list,d){
   if(!plan.length)return '';
   const overflow=plan.filter(x=>x.overflow).length,collision=plan.filter(x=>x.collision).length;
   let h=`<section class="planner ${approved?'approved':''}"><div class="planner-head"><div><b>${approved?'برنامه تأییدشده':'پیش‌نمایش'}</b><span>کارهای ساعت‌دار ثابت‌اند؛ بقیه در زمان‌های خالی چیده شده‌اند.</span></div><em>${fa(plan.length)} بخش</em></div>`;
-  if(overflow||collision)h+=`<div class="planner-warn">${collision?fa(collision)+' تداخل زمانی':''}${collision&&overflow?' · ':''}${overflow?fa(overflow)+' کار بیرون از بازه معمول':''} — برای سبک‌تر شدن روز، زمان یا روز یکی از کارها را تغییر بده.</div>`;
+  if(overflow||collision)h+=`<div class="planner-warn">${collision?fa(collision)+' کار با تداخل زمانی':''}${collision&&overflow?' · ':''}${overflow?fa(overflow)+' کار بیرون از بازه معمول':''} — برای سبک‌تر شدن روز، زمان یا روز یکی از کارها را تغییر بده.</div>`;
   h+='<div class="timeline">';
   plan.forEach(x=>{
     const live=d===TODAY()&&nowMin>=x.start&&nowMin<x.end;
@@ -466,7 +476,7 @@ function plannerView(list,d){
       <div class="plan-time"><b>${clock(x.start)}</b><span>${fa(x.duration)} دقیقه</span></div>
       <i class="plan-line"><u></u></i>
       <div class="plan-item"><button class="box" data-act="toggle" data-id="${x.t.id}" data-date="${x.t.key||d}" aria-label="انجام شد"></button>
-        <div data-act="edit" data-id="${x.t.id}"><b>${esc(x.t.title)}</b><span>${taskDomainLabel(x.t)} · ${x.fixed?'ساعت ثابت':'زمان پیشنهادی'}${live?' · اکنون':''}</span></div></div></div>`;
+        <div data-act="edit" data-id="${x.t.id}"><b>${esc(x.t.title)}</b><span>${taskDomainLabel(x.t)} · ${x.fixed?'ساعت ثابت':'زمان پیشنهادی'}${x.collision?' · تداخل زمانی':''}${live?' · اکنون':''}</span></div></div></div>`;
   });
   h+='</div>';
   if(!approved)h+=`<div class="planner-confirm"><button class="b-nu" data-act="planClose" data-id="0">فعلاً نه</button><button class="b-gold" data-act="planApprove" data-id="0">این برنامه خوبه</button></div>`;
@@ -640,7 +650,7 @@ function openSheet(id){
   const t=id?byId(id):null;
   S.edit=t?t.id:null;
   S.sheetProject=t?taskProject(t):'';
-  S.sheetProjectManual=Boolean(S.sheetProject);
+  S.sheetProjectManual=Boolean(t);
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
   document.getElementById('sh-del').style.display=t?'block':'none';
@@ -678,7 +688,7 @@ function updatePv(){
     : scheduleIcon('M3 7V5h6l2 2h10v12H3z');
   pc.innerHTML=
     `<button class="chip c-nu" data-f="date">${scheduleIcon('M5 5h14v16H5zM8 3v4m8-4v4M5 10h14')}<span>${dl}</span></button>`+
-    `<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name):'انتخاب پروژه'}</span></button>`+
+    `<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name) :'بدون پروژه'}</span></button>`+
     `<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`;
   document.getElementById('schedule-extra').innerHTML=g.rep?`<button class="chip c-inf" data-f="until">${g.until?'تا '+fa(jdate(g.until)):'بدون پایان'}</button>`:'';
   document.querySelectorAll('#schedule-extra [data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
@@ -970,8 +980,8 @@ function pickWorkProject(current,onConfirm){
   const selected=group=>group.querySelector(':checked')?.value||'';
   const root=()=>selected(roots)?projects[Number(selected(roots))]||null:null;
   const option=(group,value,name,checked=false,tint='')=>`<label class="project-option"><input type="radio" name="${group}" value="${value}" ${checked?'checked':''}>${tint?`<i class="project-color-dot" style="--project-color:${projectColor(tint)}" aria-hidden="true"></i>`:''}<span>${esc(name)}</span></label>`;
-  roots.innerHTML=projects.map((project,i)=>option('project-root',i,project.name,project.id===(previous?.parentId||current),project.color)).join('')+
-    option('project-root','new','ایجاد پروژهٔ اصلی',!projects.length);
+  roots.innerHTML=option('project-root','none','بدون پروژه',!current)+projects.map((project,i)=>option('project-root',i,project.name,project.id===(previous?.parentId||current),project.color)).join('')+
+    option('project-root','new','ایجاد پروژهٔ اصلی');
   function showChildren(currentChild=''){
     const parent=root();
     children.hidden=!parent;
@@ -1001,6 +1011,7 @@ function pickWorkProject(current,onConfirm){
   form.onsubmit=event=>{
     event.preventDefault();
     if(!selected(roots))return;
+    if(selected(roots)==='none'){dialog.close();onConfirm('');return}
     const parent=root();
     let destination=parent;
     if(!field.hidden){
@@ -1011,7 +1022,14 @@ function pickWorkProject(current,onConfirm){
         input.focus();
         return;
       }
+      const previousProjects=S.projects;
       destination=createWorkProject(input.value.trim(),parent?.id||null);
+      if(S.projects!==previousProjects&&!save()){
+        S.projects=previousProjects;
+        error.textContent=storageError;
+        error.hidden=false;
+        return;
+      }
     }else if(selected(children)!=='direct'){
       destination=workProjects(parent.id)[Number(selected(children))];
     }
@@ -1025,15 +1043,12 @@ function pickWorkProject(current,onConfirm){
   (field.hidden?(children.querySelector(':checked')||roots.querySelector(':checked')||roots.querySelector('input')):input).focus();
 }
 
-function chooseSheetProject(onSelect){
-  const before=S.projects?.length||0;
+function chooseSheetProject(){
   pickWorkProject(S.sheetProject,id=>{
     S.sheetProject=id;
     S.sheetProjectManual=true;
-    if(S.projects.length!==before)save();
     updatePv();
-    if(onSelect)onSelect();
-    else pc.querySelector('[data-f="project"]').focus();
+    pc.querySelector('[data-f="project"]').focus();
   });
 }
 
@@ -1042,22 +1057,27 @@ function saveTaskFromSheet(){
   const txt=dr.value.trim();if(!txt)return;
   const g=S.pv||Object.assign({titleManual:false},classify(txt));
   const project=S.sheetProject;
-  if(!project){chooseSheetProject(saveTaskFromSheet);return}
   const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt);
   const today=TODAY();
   const dl=g.date===today?'امروز':g.date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(g.date)]} ${jdate(g.date)}`);
-  const analyzed=classify(txt);if(g.c!==analyzed.c)learnCat(txt,g.c);
+  const analyzed=classify(txt);
   if(S.edit){
-    const t=byId(S.edit);
+    const original=byId(S.edit);
+    if(!original){toast(storageError,4500);return}
+    const t=JSON.parse(JSON.stringify(original));
     const changes={title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
     changes.meta.domain=S.space;
     if(project)changes.meta.project=project;else delete changes.meta.project;
     if(duplicateOf(changes,S.edit)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
 
-    const oldDate=t&&t.date;if(t){Object.assign(t,changes);if(t.meta.graphSource&&oldDate!==t.date)t.meta.notBefore=t.date;}
-    if(t&&oldDate!==t.date)recordTaskPostponedBehavior(t,oldDate,t.date,t.date>oldDate?'postponed':'rescheduled');
-    const question=t?detectImportantAmbiguity(t):null,entry=t&&question?registerClarificationQuestion(t,question):null;
-    save();closeSheet();S.day=g.date;S.pv=null;S.edit=null;dr.value='';render();
+    const oldDate=t.date;
+    Object.assign(t,changes);
+    if(t.meta.graphSource&&oldDate!==t.date)t.meta.notBefore=t.date;
+    const question=detectImportantAmbiguity(t),entry=question?registerClarificationQuestion(t,question):null;
+    if(!persistTask(t,true))return;
+    if(oldDate!==t.date)recordTaskPostponedBehavior(t,oldDate,t.date,t.date>oldDate?'postponed':'rescheduled');
+    if(g.c!==analyzed.c)learnCat(txt,g.c);
+    closeSheet();S.day=g.date;S.pv=null;S.edit=null;dr.value='';render();
     if(entry)setTimeout(()=>clarificationPicker(t,question,entry),80);else toast('تغییرات ذخیره شد.',2600);
     return;
   }
@@ -1067,9 +1087,10 @@ function saveTaskFromSheet(){
   if(duplicateOf(newTask)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
   if(S.followupParent){const parent=byId(S.followupParent);if(parent)newTask.meta.prerequisiteTaskIds=[...new Set([...(newTask.meta.prerequisiteTaskIds||[]),parent.id])]}
 
-  S.tasks.push(newTask);
   const question=detectImportantAmbiguity(newTask),entry=question?registerClarificationQuestion(newTask,question):null;
-  save();closeSheet();S.tab=0;S.day=g.date;S.pv=null;dr.value='';render();
+  if(!persistTask(newTask))return;
+  if(g.c!==analyzed.c)learnCat(txt,g.c);
+  closeSheet();S.tab=0;S.day=g.date;S.pv=null;dr.value='';render();
   if(entry)setTimeout(()=>clarificationPicker(newTask,question,entry),80);
   else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl} ${g.time?fa(g.time):SLOTS[g.s]}`);
 };
@@ -1154,11 +1175,12 @@ function syncAndroidReminders() {
     const tasks = reminderTasks();
     const times = [...tasks.keys()];
     if (testDue > Date.now() && !times.includes(testDue)) {
+      tasks.set(testDue,['آزمون یادآور کارنما']);
       times.push(testDue);
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v96');
+    const cache = await caches.open('karnama-v97');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

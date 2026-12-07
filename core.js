@@ -22,9 +22,6 @@ const REP_H='هر چند ساعت';
 const REPS=[null,'هر روز','هر هفته','هر ماه',REP_H];
 const EVERY_OPTS=[1,2,3,4,6,8,12];
 const repLabel=t=>t.rep===REP_H?`هر ${fa(t.every||8)} ساعت`:t.rep;
-const WDV=[[5,['پنجشنبه','پنج‌شنبه','پنج شنبه']],[4,['چهارشنبه','چهار‌شنبه','چهار شنبه']],
-           [3,['سه‌شنبه','سه شنبه','سهشنبه']],[2,['دوشنبه','دو شنبه']],[1,['یکشنبه','یک شنبه','۱شنبه']],
-           [6,['جمعه']],[0,['شنبه']]];
 const col=(h,a)=>a?`oklch(0.76 0.13 ${h} / ${a})`:`oklch(0.76 0.13 ${h})`;
 const fa=s=>String(s).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
 const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
@@ -136,7 +133,15 @@ function dailyPlan(list,fromMin){
     out.push({t,start,end:start+duration,duration,fixed:false,overflow});busy.push([start,start+duration]);busy.sort((a,b)=>a[0]-b[0]);
   });
   out.sort((a,b)=>a.start-b.start||a.t.p-b.t.p);
-  for(let i=1;i<out.length;i++)if(out[i].fixed&&out[i-1].end>out[i].start)out[i].collision=true;
+  let latestEnd=null;
+  for(const row of out){
+    if(!row.fixed)continue;
+    if(latestEnd&&row.start<latestEnd.end){
+      latestEnd.collision=true;
+      row.collision=true;
+    }
+    if(!latestEnd||row.end>latestEnd.end)latestEnd=row;
+  }
   return out;
 }
 
@@ -266,8 +271,13 @@ function bareAfternoonMeetingHour(text){
 function restoreMeetingTime(task){
   const hour=bareAfternoonMeetingHour(task.note||task.title);
   // Older text entry saved a bare hour without the leading zero. Manual times are padded.
-  if(hour===null||task.time!==hour+':00')return task;
-  return {...task,time:(hour+12)+':00',s:1};
+  if(hour!==null&&task.time===hour+':00')return {...task,time:(hour+12)+':00',s:1};
+  const time=normalizedStoredTime(task.time);
+  return time&&time!==task.time?{...task,time}:task;
+}
+
+function normalizedStoredTime(time){
+  return /^\d:\d{2}$/.test(time)?'0'+time:time||null;
 }
 
 /* merge duplicates left over from the old repeat logic: one series per repeating task */
@@ -294,7 +304,12 @@ function mergeSeries(tasks){
 S.tasks=load();
 {const before=S.tasks.length;S.tasks=mergeSeries(S.tasks);
  if(S.tasks.length!==before)try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks,projects:S.projects}))}catch(e){}}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks,projects:S.projects}))}catch(e){}};
+function save(tasks=S.tasks,projects=S.projects){
+  try{
+    localStorage.setItem(KEY,JSON.stringify({tasks,projects}));
+    return true;
+  }catch(e){return false}
+}
 const PLAN_KEY='karnama.plan.v1';
 const planSignature=list=>list.map(t=>[t.id,t.title,t.date,t.time||'',t.s,t.p].join(':')).sort().join('|');
 function approvedPlan(list){
@@ -353,6 +368,55 @@ function extractTaskContext(text,parsed={}){
 }
 
 /* ================= classify ================= */
+function scheduleDigits(text){
+  return text.replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)%16));
+}
+
+function readClock(text){
+  // Consume the complete numeric token before validating its components.
+  const tokens=/(?<![\p{L}\p{N}:٫+-])(?:(ساعت)\s*)?(\d+)(?:\s*([:٫]|\.(?=\s*\d)|و(?=\s*(?:نیم|\d)))\s*(نیم|\d*))?(?![\p{L}\p{N}:٫])/gu;
+  const digits=scheduleDigits(text);
+  for(const m of digits.matchAll(tokens)){
+    if(!m[3]&&(!m[1]||/^\s*(?:[:٫]|و\s*(?:نیم|\d))/.test(digits.slice(m.index+m[0].length))))continue;
+    const hour=Number(m[2]);
+    const half=m[3]==='و'&&m[4]==='نیم';
+    if(m[2].length>2||hour>23)continue;
+    if(m[3]&&!half&&!/^\d{2}$/.test(m[4]))continue;
+    const minute=half?30:Number(m[4]||0);
+    if(minute<=59)return {hour,minute,bare:!m[3]};
+  }
+  return null;
+}
+
+function readScheduleDate(text,today){
+  const t=scheduleDigits(text).replace(/[‌\s]+/g,' ');
+  const nextWeek=/هفته *(?:ی *)?(?:دیگه|بعد|آینده)/.test(t);
+  const weekday=t.match(/(?<![\p{L}\p{N}])(?:(هر) *)?((?:(?:یک|1|دو|سه|چهار|پنج) *)?شنبه|جمعه)(?![\p{L}\p{N}])/u);
+  if(/پس *فردا/.test(t))return {date:addDays(today,2)};
+  if(/فردا/.test(t))return {date:addDays(today,1)};
+  if(/امروز/.test(t))return {date:today};
+  const relative=t.match(/(?<![\p{L}\p{N}])(\d{1,3}|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده) روز (?:دیگه|دیگر|بعد)(?![\p{L}\p{N}])/u);
+  if(relative){
+    const words=['','یک','دو','سه','چهار','پنج','شش','هفت','هشت','نه','ده'];
+    const count=/^\d+$/.test(relative[1])?Number(relative[1]):words.indexOf(relative[1]);
+    let date=today;
+    for(let remaining=count;remaining>0;){
+      date=addDays(date,1);
+      if(wdIndex(date)!==6)remaining--;
+    }
+    return {date};
+  }
+  if(weekday){
+    const name=weekday[2].replace(/ /g,'').replace('1','یک');
+    const index=WD.findIndex(day=>day.replace('‌','')===name);
+    const offset=(index-wdIndex(today)+7)%7;
+    const weekly=Boolean(weekday[1]);
+    const date=nextWeek?addDays(weekStart(today),7+index):addDays(today,weekly?offset:offset||7);
+    return {date,weekly};
+  }
+  return nextWeek?{date:addDays(today,7)}:null;
+}
+
 function classify(text){
   const t=(text||'').trim();
   let c=11,best=0;
@@ -370,16 +434,16 @@ function classify(text){
   let s=(c===6||c===10)?0:((c===1||c===2)?2:1);
   if(/صبح/.test(t))s=0;else if(/عصر|بعدازظهر|ظهر/.test(t))s=1;else if(/شب|امشب/.test(t))s=2;
   let time=null;
-  const en=x=>x.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
-  const tm=t.match(/ساعت\s*([\d۰-۹]{1,2})\s*(?:[:.٫]\s*([\d۰-۹]{2}))?/)||t.match(/\b([\d۰-۹]{1,2})[:٫]([\d۰-۹]{2})\b/);
-  if(tm){
-    let hh=parseInt(en(tm[1]),10);const mm=tm[2]?parseInt(en(tm[2]),10):0;
+  const clock=readClock(t);
+  if(clock){
+    let hh=clock.hour;
+    const mm=clock.minute;
     const isMorning=/صبح/.test(t),isNoon=/ظهر/.test(t),isPm=/عصر|بعدازظهر|بعد از ظهر|شب|امشب/.test(t);
     if(isMorning&&hh===12)hh=0;
     else if((isPm||isNoon)&&hh>=1&&hh<12)hh+=12;
-    else if(hh===bareAfternoonMeetingHour(t))hh+=12;
+    else if(clock.bare&&hh===bareAfternoonMeetingHour(t))hh+=12;
     if(hh>=0&&hh<=23&&mm>=0&&mm<=59){
-      time=hh+':'+String(mm).padStart(2,'0');
+      time=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
       s=hh<12?0:(hh<18?1:2);
     }
   }
@@ -387,34 +451,23 @@ function classify(text){
   if(/فوری|امروز|سریع|مهم|ددلاین|قسط|قبض/.test(t)||c===0||c===7)p=0;
   if(c===2||c===11)p=2;
   const today=TODAY();
-  let date=today;
-  if(/پس\s?فردا/.test(t))date=addDays(today,2);
-  else if(/فردا/.test(t))date=addDays(today,1);
-  else if(/هفته\s?ی?\s?(دیگه|بعد|آینده)/.test(t))date=addDays(today,7);
-  else{
-    for(const [i,names] of WDV){
-      const hit=names.find(n=>t.includes(n));
-      if(hit){
-        const cur=wdIndex(today);let d=(i-cur+7)%7;if(d===0)d=7;
-        date=addDays(today,d);
-        if(!rep&&new RegExp('هر\\s*'+hit.replace(/[‌ ]/g,'[‌ ]?')).test(t))rep='هر هفته';
-        break;
-      }
-    }
-  }
+  const schedule=readScheduleDate(t,today);
+  const date=schedule?.date||today;
+  if(schedule?.weekly&&!rep)rep='هر هفته';
   let until=null;
   if(rep){
     if(/تا\s*(آخر|پایان)\s*(این\s*)?ماه/.test(t))until=endOfJMonth(today);
     else if(/تا\s*(آخر|پایان)\s*(این\s*)?هفته/.test(t))until=addDays(weekStart(today),6);
     else{
       const um=t.match(/تا\s*([\d۰-۹]{1,3})\s*(روز|هفته|ماه)/);
-      if(um){const n=parseInt(en(um[1]),10)||0;
+      if(um){const n=parseInt(scheduleDigits(um[1]),10)||0;
         if(n>0)until=addDays(today,um[2]==='روز'?n:um[2]==='هفته'?n*7:n*30);}
     }
   }
   const durationText=t.replace(/هر\s*[\d۰-۹]+\s*ساعت/g,' ');
   const explicitDuration=/(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعت|دقیقه|دقه)/.test(durationText);
   const meta={};
+  meta.explicitDate=Boolean(schedule);
   if(explicitDuration)meta.durationMin=taskDuration({title:t,note:t,c});
   if(/خیلی\s*مهم|مهمه|ضروری/.test(t)){meta.importance='high';meta.importanceReason='در توضیح کار مهم معرفی شده'}
   if(/فوری|همین\s*الان|سریع|ددلاین/.test(t)){meta.urgency='high';meta.urgencyReason='در توضیح کار فوریت دارد'}
@@ -512,5 +565,5 @@ function removeWithUndo(id){
 const norm=s=>String(s||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim().toLowerCase();
 function duplicateOf(task,exceptId=null){
   return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&taskProject(t)===taskProject(task)&&norm(t.title)===norm(task.title)&&t.date===task.date&&
-    (t.time||null)===(task.time||null)&&(t.rep||null)===(task.rep||null));
+    normalizedStoredTime(t.time)===normalizedStoredTime(task.time)&&(t.rep||null)===(task.rep||null));
 }

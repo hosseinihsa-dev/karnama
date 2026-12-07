@@ -14,10 +14,10 @@ function detectImportantAmbiguity(t){
   const simple=/خرید\s+(?:نان|نون|شیر|میوه)|قبض|قرص|دارو|پیاده.?روی|ورزش|مطالعه\s+کتاب|فیلم|سریال|نظافت/.test(text);
   if(simple)return null;
 
-  if(conversation&&!t.time&&!hasContextFact(context,'timeConstraint')&&!askedClarification(t,'timing'))
+  if(conversation&&!t.meta?.explicitDate&&!t.time&&!hasContextFact(context,'timeConstraint')&&!askedClarification(t,'timing'))
     return {type:'timing',question:'این صحبت باید در زمان خاصی انجام بشه؟',placeholder:'مثلاً: فردا ساعت ۱۰، یا هر وقت علی پاسخ داد'};
 
-  if(workDecision&&!hasContextFact(context,'deadline')&&!t.time&&!askedClarification(t,'deadline'))
+  if(workDecision&&!t.meta?.explicitDate&&!hasContextFact(context,'deadline')&&!t.time&&!askedClarification(t,'deadline'))
     return {type:'deadline',question:'برای این کار مهلت مشخصی داری؟',placeholder:'مثلاً: تا فردا، یا نه؛ مهلت مشخصی ندارد'};
 
   const deadlineSoon=hasContextFact(context,'deadline')&&diffDays(context.deadline.value,TODAY())<=3;

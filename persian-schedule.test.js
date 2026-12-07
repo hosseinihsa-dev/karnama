@@ -1,0 +1,42 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+process.env.TZ = 'Asia/Tehran';
+class Thursday extends Date {
+  constructor(...args) { super(...(args.length ? args : ['2026-10-01T23:45:00+03:30'])); }
+}
+const ctx = vm.createContext({Date: Thursday, Intl, localStorage: {getItem: () => null}});
+const run = code => vm.runInContext(code, ctx);
+for (const file of ['core.js', 'decision.js', 'clarify.js']) run(fs.readFileSync(file, 'utf8'));
+const classify = text => ctx.classify(text);
+
+for (const [text, expected] of [
+  ['ساعت ۱۶', '16:00'], ['ساعت 9', '09:00'], ['جلسه 16:45', '16:45'],
+  ['ساعت ۱۶:۴۵', '16:45'], ['١٦:٤٥', '16:45'], ['16 و نیم', '16:30'],
+  ['۱۵ و نیم', '15:30'], ['١٦ و ٣٠', '16:30'], ['16 و 30', '16:30'],
+  ['16 صفحه', null], ['ساعت ۲۴', null], ['ساعت 16:60', null],
+  ['ساعت 16:4', null], ['ساعت 16:', null], ['ساعت 16 :ناقص', null], ['ساعت 16 و 70', null]
+]) assert.equal(classify(text).time, expected, text);
+
+for (const [text, expected] of [
+  ['فردا','02'], ...['پس فردا','پس‌فردا','پسفردا'].map(t => [t,'03']),
+  ...['هفته‌ی بعد','هفته ی بعد','هفته بعد'].map(t => [t,'08']),
+  ['جمعه هفته بعد','09'], ['یک روز دیگه','03'], ['۲ روز دیگر','04'],
+  ['سه روز دیگه','05'], ['٣ روز دیگر','05'], ['هفت روز بعد','10']
+]) {
+  const parsed = classify(text);
+  assert.equal(parsed.date, '2026-10-' + expected, text);
+  assert.equal(parsed.rep, null, text);
+}
+for (const [text, day] of [['هر سه شنبه','06'],['هر سه‌شنبه','06'],['هر دو‌شنبه','05'],
+                          ['هر پنجشنبه','01'],['هر جمعه','02']]) {
+  assert.equal(classify(text).date, '2026-10-' + day);
+  assert.equal(classify(text).rep, 'هر هفته');
+}
+for (const text of ['تماس با علی سه روز دیگه','گزارش هفته‌ی بعد','تماس با علی ۱۶ و نیم']) {
+  assert.equal(ctx.detectImportantAmbiguity({...classify(text), note:text}), null);
+}
+run("S.tasks=[{id:1,title:'نمونه',date:TODAY(),time:'9:00'}]");
+assert.equal(run("duplicateOf({...S.tasks[0],time:'09:00'}).id"), 1);
+assert.equal(run("mergeSeries(S.tasks)[0].time"), '09:00');
