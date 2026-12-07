@@ -143,7 +143,7 @@ function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowM
   const allTasks='<button class="primary" data-act="allTasks" data-id="0">دیدن کارهای ثبت‌شده</button>';
   if(upcoming){
     const target=advisorCountdownTarget({date:upcoming.date,time:upcoming.time});
-    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${catChip(upcoming)} <span class="chip c-nu">ساعت <bdi>${esc(fa(upcoming.time))}</bdi></span>${advisorCountdownMarkup(target,true)}<div>${allTasks}</div></div>`;
+    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${catChip(upcoming)} <span class="chip c-nu">ساعت <bdi>${esc(fa(upcoming.time))}</bdi></span>${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">ویرایش</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
   }
   const hasTasks=tasksInSpace().some(task=>!task.done);
   const detail=hasTasks?'کارهای ثبت‌شده را در فهرست کارها ببین.':'با دکمهٔ زیر یک کار تازه اضافه کن.';

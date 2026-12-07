@@ -42,7 +42,11 @@ vm.runInContext(`
 const check = expression => vm.runInContext(expression,decisionContext);
 assert.equal(check("chooseNextTask(tasksInSpace(),today,945)"),null);
 assert.equal(check("advisorUpcomingTask(today,945).id"),50);
-assert.match(check("advisorWaitingCard(today,945)"),/جلسهٔ انبارداری.*data-upcoming="true".*دیدن کارهای ثبت‌شده/);
+const upcomingCard = check("advisorWaitingCard(today,945)");
+assert.match(upcomingCard,/جلسهٔ انبارداری.*data-upcoming="true"/);
+assert.match(upcomingCard,/data-act="edit" data-id="50"/);
+assert.match(upcomingCard,/data-act="decisionDone" data-id="50" data-key="50@2026-11-23"/);
+assert.doesNotMatch(upcomingCard,/دیدن کارهای ثبت‌شده/);
 assert.equal(check("advisorUpcomingTask(today,960).id"),52);
 assert.equal(check("chooseNextTask(tasksInSpace(),today,960).task.id"),50);
 assert.equal(check("advisorTimePassed(meeting,+new Date(2026,10,23,16,0,1))"),true);
