@@ -126,14 +126,16 @@
 <dialog id="project-picker" dir="rtl" aria-labelledby="project-picker-title">
   <form>
     <h3 id="project-picker-title">این کار زیرمجموعهٔ کدام پروژه است؟</h3>
-    <fieldset class="project-options" aria-label="پروژهٔ اصلی"></fieldset>
-    <fieldset class="project-options" id="project-children" aria-label="زیرپروژه" hidden></fieldset>
-    <p id="project-path" aria-live="polite" hidden></p>
-    <div id="project-new-field" hidden>
-      <label for="project-name">نام پروژهٔ جدید</label>
-      <input id="project-name" maxlength="100" aria-describedby="project-error">
-      <p id="project-error" role="alert" hidden></p>
+    <div class="project-picker-fields">
+      <fieldset class="project-options" aria-label="پروژهٔ اصلی"></fieldset>
+      <fieldset class="project-options" id="project-children" aria-label="زیرپروژه" hidden></fieldset>
+      <p id="project-path" aria-live="polite" hidden></p>
+      <div id="project-new-field" hidden>
+        <label for="project-name">نام پروژهٔ جدید</label>
+        <input id="project-name" maxlength="100" aria-describedby="project-error">
+      </div>
     </div>
+    <p id="project-error" role="alert" hidden></p>
     <div class="clarify-actions">
       <button type="button" id="project-cancel">انصراف</button>
       <button type="submit" disabled>تأیید پروژه</button>

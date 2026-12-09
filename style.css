@@ -367,10 +367,13 @@ body.advisor-mode main{padding-bottom:38px}
 .project-group summary{cursor:pointer;min-height:44px;overflow-wrap:anywhere}
 .project-group summary span{display:block;margin-block:6px;color:#9a9da5;font-size:var(--text-secondary)}
 .project-group[open] summary{margin-block-end:10px}
-#project-picker{width:min(330px,calc(100% - 32px));max-height:70dvh;padding:16px;border:1px solid #2a2c34;border-radius:22px;background:#16171b;color:#f2f0eb;color-scheme:dark;font:inherit}
+#project-picker{--picker-max-height:70dvh;width:min(330px,calc(100% - 32px));max-height:var(--picker-max-height);padding:0;overflow:hidden;border:1px solid #2a2c34;border-radius:22px;background:#16171b;color:#f2f0eb;color-scheme:dark;font:inherit}
 #project-picker::backdrop{background:rgba(6,6,8,.7)}
-#project-picker form{display:grid;gap:8px}
+#project-picker form{display:flex;flex-direction:column;gap:8px;padding:16px;max-height:calc(var(--picker-max-height) - 2px);box-sizing:border-box}
 #project-picker h3{margin:0 0 4px;font-size:var(--text-section);line-height:var(--lh-tight)}
+/* Keep the actions outside the scrolling options, even after subprojects expand. */
+#project-picker :is(h3,#project-error,.clarify-actions){flex-shrink:0}
+.project-picker-fields{display:grid;gap:8px;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .project-options{display:grid;gap:8px;margin:0;padding:0;border:0;min-inline-size:0}
 .project-option{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 13px;border-radius:13px;background:#1b1d23;color:#d9d6cf;cursor:pointer;overflow-wrap:anywhere;font-size:var(--text-body)}
 .project-option:has(:checked){background:#332a16;color:#f5d97d}
