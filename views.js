@@ -204,8 +204,33 @@ function advisorFollowingList(today,list,overdue,featured,passed){
 function advisorLateTasks(tasks,now=Date.now()){
   const today=iso(now);
   return tasks.filter(task=>advisorTimePassed(task,now,today))
-    .sort((a,b)=>a.date.localeCompare(b.date)
-      ||(advisorScheduledAt(a)??Infinity)-(advisorScheduledAt(b)??Infinity)||bySlot(a,b));
+    .map(task=>{
+      const at=advisorScheduledAt(task);
+      const hour=at===null?null:new Date(at).getHours();
+      // Respect the displayed morning/afternoon/night slot without assigning a clock time.
+      const slot=hour===null?([0,1,2].includes(task.s)?task.s:3):hour<12?0:hour<18?1:2;
+      return {task,at,slot};
+    })
+    .sort((a,b)=>a.task.date.localeCompare(b.task.date)||a.slot-b.slot
+      ||(a.at??Infinity)-(b.at??Infinity)||a.task.p-b.task.p)
+    .map(item=>item.task);
+}
+
+function advisorLateList(tasks){
+  if(!tasks.length)return '';
+  let previousDate;
+  const cards=tasks.map((task,index)=>{
+    const date=task.date;
+    let heading='';
+    if(date!==previousDate){
+      const day=fromIso(date);
+      const label=Number.isFinite(+day)&&iso(day)===date?fa(WD[wdIndex(date)]+' '+jdate(date)):'تاریخ نامشخص';
+      heading=`<h4 class="advisor-past-day">${label}</h4>`;
+      previousDate=date;
+    }
+    return heading+taskCard(task,index);
+  }).join('');
+  return `<section class="advisor-late-tasks"><h3>کارهای قبلی</h3><div class="list">${cards}</div></section>`;
 }
 
 function advisorHome(overdue,list,doneN,today){
@@ -214,7 +239,7 @@ function advisorHome(overdue,list,doneN,today){
   const active=[...overdue,...list.filter(task=>!task.done)];
   const late=advisorLateTasks(active,now);
   const passed=new Set(late.map(decisionKey));
-  const lateList=late.length?`<section class="advisor-late-tasks"><h3>کارهای قبلی</h3><div class="list">${late.map(taskCard).join('')}</div></section>`:'';
+  const lateList=advisorLateList(late);
   const midnight=fromIso(today).setHours(24,0,0,0);
   const nextTransition=Math.min(midnight,...active.map(advisorScheduledAt)
     .filter(at=>at!==null&&at>=now).map(at=>at+1));
