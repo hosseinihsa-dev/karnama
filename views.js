@@ -15,7 +15,7 @@ function advisorTaskPool(date=TODAY()){
   return tasks;
 }
 function chooseAdvisorTask(date=TODAY(),now=Date.now()){
-  const include=task=>!advisorTimePassed(task,now);
+  const include=task=>!advisorTimePassed(task,now,date);
   const pool=advisorTaskPool(date);
   const regular=chooseNextTask(pool.filter(t=>!t.meta?.advisorStudy),date,undefined,include);
   if(regular)return regular;
@@ -119,12 +119,13 @@ function advisorCountdownText(at,deadline,now=Date.now()){
 }
 
 function updateAdvisorCountdown(){
+  const now=Date.now();
   const home=document.querySelector('[data-advisor-transition]');
-  if(home&&Date.now()>Number(home.dataset.advisorTransition)){render();return}
+  if(home&&now>=Number(home.dataset.advisorTransition)){render();return}
   const counter=document.getElementById('advisor-countdown');
   if(!counter)return;
-  if(counter.dataset.upcoming==='true'&&Date.now()>=Number(counter.dataset.at)){render();return}
-  counter.textContent=advisorCountdownText(+counter.dataset.at,counter.dataset.deadline==='true');
+  if(counter.dataset.upcoming==='true'&&now>=Number(counter.dataset.at)){render();return}
+  counter.textContent=advisorCountdownText(+counter.dataset.at,counter.dataset.deadline==='true',now);
 }
 
 function advisorUpcomingTask(today,nowMin=decisionNowMinutes()){
@@ -154,7 +155,9 @@ function advisorScheduledAt(task){
   return advisorCountdownTarget({date:task.date,time:task.time})?.at ?? null;
 }
 
-function advisorTimePassed(task,now){
+function advisorTimePassed(task,now,today=iso(now)){
+  // A task without a time is current for its entire local calendar day.
+  if(task.date&&task.date<today)return true;
   const at=advisorScheduledAt(task);
   return at!==null&&at<now;
 }
@@ -199,8 +202,10 @@ function advisorFollowingList(today,list,overdue,featured,passed){
 }
 
 function advisorLateTasks(tasks,now=Date.now()){
-  return tasks.filter(task=>advisorTimePassed(task,now))
-    .sort((a,b)=>advisorScheduledAt(a)-advisorScheduledAt(b)||bySlot(a,b));
+  const today=iso(now);
+  return tasks.filter(task=>advisorTimePassed(task,now,today))
+    .sort((a,b)=>a.date.localeCompare(b.date)
+      ||(advisorScheduledAt(a)??Infinity)-(advisorScheduledAt(b)??Infinity)||bySlot(a,b));
 }
 
 function advisorHome(overdue,list,doneN,today){
@@ -209,9 +214,11 @@ function advisorHome(overdue,list,doneN,today){
   const active=[...overdue,...list.filter(task=>!task.done)];
   const late=advisorLateTasks(active,now);
   const passed=new Set(late.map(decisionKey));
-  const lateList=late.length?`<section class="advisor-late-tasks"><h3>ساعت انجام گذشته</h3><div class="list">${late.map(taskCard).join('')}</div></section>`:'';
-  const nextTransition=Math.min(...active.map(advisorScheduledAt).filter(at=>at!==null&&at>=now));
-  const transition=Number.isFinite(nextTransition)?` data-advisor-transition="${nextTransition}"`:'';
+  const lateList=late.length?`<section class="advisor-late-tasks"><h3>کارهای قبلی</h3><div class="list">${late.map(taskCard).join('')}</div></section>`:'';
+  const midnight=fromIso(today).setHours(24,0,0,0);
+  const nextTransition=Math.min(midnight,...active.map(advisorScheduledAt)
+    .filter(at=>at!==null&&at>=now).map(at=>at+1));
+  const transition=` data-advisor-transition="${nextTransition}"`;
   if(x)recordSuggestedBehavior(x.task,x);
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
