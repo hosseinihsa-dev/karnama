@@ -17,7 +17,7 @@ button{border:none;background:none;padding:0;cursor:pointer;color:inherit}
 body>header{position:relative;z-index:2;flex:none;padding:calc(18px + env(safe-area-inset-top)) 20px 12px;display:flex;justify-content:flex-start;align-items:flex-start;gap:12px}
 #greet{font:800 var(--text-page)/var(--lh-tight) inherit;color:#F2F0EB;letter-spacing:-.2px;margin:0}
 #sub{font:400 var(--text-secondary)/1.55 inherit;color:#8A8D95;margin:3px 0 0}
-#menu-btn{width:44px;height:44px;border-radius:14px;background:#16171b;border:1px solid #292b32;display:flex;align-items:center;justify-content:center;flex:none;transition:border-color .18s,background .18s}
+#menu-btn{margin-right:auto;width:44px;height:44px;border-radius:14px;background:#16171b;border:1px solid #292b32;display:flex;align-items:center;justify-content:center;flex:none;transition:border-color .18s,background .18s}
 #menu-btn svg{width:22px;height:22px;stroke:#C9A227;stroke-width:1.8;stroke-linecap:round}
 #menu-btn:active,#menu-btn:focus-visible{outline:none;border-color:#C9A227;background:rgba(201,162,39,.08)}
 
@@ -364,6 +364,7 @@ body.advisor-mode main{padding-bottom:38px}
 .project-group summary span{display:block;margin-block:6px;color:#9a9da5;font-size:var(--text-secondary)}
 .project-group[open] summary{margin-block-end:10px}
 .project-task-date{margin-block-start:2px;color:#b5b8c0;font-size:var(--text-secondary);font-weight:600;line-height:1.55}
+.project-task .ttl{cursor:default}
 #project-picker{--picker-max-height:70dvh;width:min(330px,calc(100% - 32px));max-height:var(--picker-max-height);padding:0;overflow:hidden;border:1px solid #2a2c34;border-radius:22px;background:#16171b;color:#f2f0eb;color-scheme:dark;font:inherit}
 #project-picker::backdrop{background:rgba(6,6,8,.7)}
 #project-picker form{display:flex;flex-direction:column;gap:8px;padding:16px;max-height:calc(var(--picker-max-height) - 2px);box-sizing:border-box}

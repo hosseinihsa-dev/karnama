@@ -47,10 +47,9 @@ with sync_playwright() as playwright:
         assert not original['meta'].get('project')
 
         page.locator('#menu-btn').click()
-        page.locator('#menu-categories').click()
-        group = page.locator('.project-group').filter(has=page.get_by_text('بدون پروژه', exact=True))
-        group.locator('summary').click()
-        group.locator('[data-act="edit"]').click()
+        page.locator('#menu-tasks').click()
+        page.locator('[data-act="taskMode"][data-v="all"]').click()
+        page.locator(f'[data-act="edit"][data-id="{original["id"]}"]').click()
         expect(project).to_have_text('بدون پروژه')
 
         dialog = page.locator('#project-picker')
@@ -93,7 +92,7 @@ with sync_playwright() as playwright:
         page.locator('summary').get_by_text(parent['name'], exact=True).click()
         if child:
             page.locator('summary').get_by_text(child['name'], exact=True).click()
-        expect(page.locator('[data-act="edit"]').get_by_text(original['title'], exact=True)).to_be_visible()
+        expect(page.locator('.project-task .ttl').get_by_text(original['title'], exact=True)).to_be_visible()
         page.close()
         print(f'{width}×{height}: project confirmation, cancellation and save passed')
     browser.close()

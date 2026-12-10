@@ -16,7 +16,7 @@ def appearance(button):
       const svg = button.querySelector('svg');
       const icon = getComputedStyle(svg);
       return {
-        top: box.top, right: innerWidth - box.right, width: box.width, height: box.height,
+        top: box.top, left: box.left, width: box.width, height: box.height,
         radius: css.borderRadius, background: css.backgroundColor, border: css.borderColor,
         iconWidth: icon.width, iconHeight: icon.height, stroke: icon.stroke,
         iconPath: svg.querySelector('path').getAttribute('d'),
@@ -69,7 +69,7 @@ with sync_playwright() as playwright:
         shared = appearance(button)
         assert advisor == shared, f'Advisor {advisor} differs from Tasks {shared}'
         assert shared['hittable'] and shared['width'] == shared['height'] == 44
-        assert 18 <= shared['top'] <= 50 and 20 <= shared['right'] < 60, shared
+        assert 18 <= shared['top'] <= 50 and 20 <= shared['left'] < 60, shared
         for mode in ('today','tomorrow','dates','done','all'):
             mode_button = page.locator(f'[data-act="taskMode"][data-v="{mode}"]')
             use(mode_button,touch)
