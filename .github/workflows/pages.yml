@@ -34,6 +34,8 @@ jobs:
           python -m pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
           python storage-failure.test.py
+      - name: Test shared hamburger navigation in Chromium
+        run: python shared-menu.test.py
       - name: Test project assignment on compact screens in Chromium
         run: python project-assignment.test.py
       - name: Test scheduled dates in project cards in Chromium
