@@ -38,6 +38,8 @@ jobs:
         run: python project-assignment.test.py
       - name: Test date-only tasks at local midnight in Chromium
         run: python advisor-date-only.test.py
+      - name: Test independent recurring task storage and restore in Chromium
+        run: python weekly-series.test.py
   deploy:
     needs: test
     environment:

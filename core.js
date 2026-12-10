@@ -280,30 +280,18 @@ function normalizedStoredTime(time){
   return /^\d:\d{2}$/.test(time)?'0'+time:time||null;
 }
 
-/* merge duplicates left over from the old repeat logic: one series per repeating task */
-function mergeSeries(tasks){
-  const seen={},out=[];
-  (tasks||[]).map(restoreMeetingTime).forEach(t=>{
-    if(!t.rep){out.push(t);return}
-    const k=[taskSpace(t),taskProject(t),t.title,t.rep,t.c,t.s,t.p,t.time||'',t.until||''].join('|');
-    if(!seen[k]){
-      const m=Object.assign({},t);
-      m.doneOn=Object.assign({},t.doneOn||{});
-      if(t.done)m.doneOn[t.date]=1;
-      m.done=false;
-      seen[k]=m;out.push(m);
-    }else{
-      const m=seen[k];
-      if(t.date<m.date)m.date=t.date;
-      Object.assign(m.doneOn,t.doneOn||{});
-      if(t.done)m.doneOn[t.date]=1;
-    }
+function normalizeStoredTasks(tasks){
+  // Older records have no lineage linking their copies. Never infer that two
+  // saved schedules are one series from their title, time or other labels.
+  return tasks.map(task=>{
+    const t=restoreMeetingTime(task);
+    if(!t.rep||!t.done)return t;
+    return {...t,done:false,doneOn:{...t.doneOn,[t.date]:1}};
   });
-  return out;
 }
-S.tasks=load();
-{const before=S.tasks.length;S.tasks=mergeSeries(S.tasks);
- if(S.tasks.length!==before)try{localStorage.setItem(KEY,JSON.stringify({tasks:S.tasks,projects:S.projects}))}catch(e){}}
+// The restore handler (including cached copies) uses the old name.
+const mergeSeries=normalizeStoredTasks;
+S.tasks=normalizeStoredTasks(load());
 function save(tasks=S.tasks,projects=S.projects){
   try{
     localStorage.setItem(KEY,JSON.stringify({tasks,projects}));
