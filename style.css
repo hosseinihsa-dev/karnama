@@ -368,6 +368,7 @@ body.advisor-mode main{padding-bottom:38px}
 .project-group summary{cursor:pointer;min-height:44px;overflow-wrap:anywhere}
 .project-group summary span{display:block;margin-block:6px;color:#9a9da5;font-size:var(--text-secondary)}
 .project-group[open] summary{margin-block-end:10px}
+.project-task-date{margin-block-start:2px;color:#b5b8c0;font-size:var(--text-secondary);font-weight:600;line-height:1.55}
 #project-picker{--picker-max-height:70dvh;width:min(330px,calc(100% - 32px));max-height:var(--picker-max-height);padding:0;overflow:hidden;border:1px solid #2a2c34;border-radius:22px;background:#16171b;color:#f2f0eb;color-scheme:dark;font:inherit}
 #project-picker::backdrop{background:rgba(6,6,8,.7)}
 #project-picker form{display:flex;flex-direction:column;gap:8px;padding:16px;max-height:calc(var(--picker-max-height) - 2px);box-sizing:border-box}

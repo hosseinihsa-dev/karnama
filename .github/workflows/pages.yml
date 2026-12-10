@@ -36,6 +36,8 @@ jobs:
           python storage-failure.test.py
       - name: Test project assignment on compact screens in Chromium
         run: python project-assignment.test.py
+      - name: Test scheduled dates in project cards in Chromium
+        run: python project-task-dates.test.py
       - name: Test date-only tasks at local midnight in Chromium
         run: python advisor-date-only.test.py
       - name: Test independent recurring task storage and restore in Chromium

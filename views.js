@@ -1,9 +1,16 @@
 /* ===== نماها و رابط کاربری ===== */
 
-function taskCard(t,i){
+function projectTaskDate(task){
+  const d=task.date;
+  if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return '';
+  const date=fa(`${WD[wdIndex(d)]} ${jdate(d)} ${jparts(d).y}`);
+  return `<div class="project-task-date">${task.rep?'شروع تکرار: ':''}<time datetime="${d}">${date}</time></div>`;
+}
+
+function taskCard(t,i,options={}){
   return `<div class="task">
       <button class="box ${t.done?'on':''}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${t.done?'✓':''}</button>
-      <div class="tmid"><div data-act="edit" data-id="${t.id}"><div class="ttl ${t.done?'done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${t.note&&t.note!==t.title?`<div class="note">${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
+      <div class="tmid"><div data-act="edit" data-id="${t.id}"><div class="ttl ${t.done?'done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${options.projectDate?projectTaskDate(t):''}${t.note&&t.note!==t.title?`<div class="note">${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
       <span class="rank">${fa(String(i+1).padStart(2,'0'))}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
@@ -603,7 +610,7 @@ const dlabel=d=>{const t=TODAY();
 
 function projectView(){
   const tasks=tasksInSpace();
-  const taskList=items=>`<div class="list">${items.map(taskCard).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div>`;
+  const taskList=items=>`<div class="list">${items.map((task,i)=>taskCard(task,i,{projectDate:true})).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div>`;
   const count=items=>{
     const done=items.filter(task=>task.done).length;
     return `${fa(items.length)} تعریف‌شده · ${fa(done)} انجام‌شده · ${fa(items.length-done)} باقی‌مانده`;
