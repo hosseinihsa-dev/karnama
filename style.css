@@ -360,6 +360,11 @@ body.advisor-mode main{padding-bottom:38px}
 .advisor-late-tasks .task{background:#2a191d;border-color:#704047;padding-block:8px}
 .advisor-late-tasks .ttl,.advisor-late-tasks .rank{color:#ffb4bb}
 .advisor-late-tasks .note{display:none}
+/* Neutral cards keep their standard badges; emphasis inherits the card's palette. */
+.advisor-proposal{--task-meta-bg:#35472b;--task-meta-fg:#e2efd4;--task-meta-line:#627952}
+.advisor-late-tasks{--task-meta-bg:#472831;--task-meta-fg:#ffd7dd;--task-meta-line:#8a515e}
+.advisor-proposal .task-meta-chip,.advisor-late-tasks .task-meta-chip{background:var(--task-meta-bg);color:var(--task-meta-fg);box-shadow:inset 0 0 0 1px var(--task-meta-line)}
+.advisor-proposal>.advisor-meta{gap:6px;margin-block-start:6px}
 .project-list{display:grid;gap:12px}
 .project-group{padding:14px;border:1px solid #24262d;border-radius:18px;background:#16171b}
 .project-group summary{cursor:pointer;min-height:44px;overflow-wrap:anywhere}

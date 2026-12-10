@@ -512,14 +512,17 @@ function titleFrom(text){
 function catChip(task){
   if(taskSpace(task)!=='work')return typeof domainChip==='function'?domainChip(task):'';
   const project=(S.projects||[]).find(item=>item.id===taskProject(task));
-  if(!project)return '<span class="chip c-nu">بدون پروژه</span>';
-  return `<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
+  if(!project)return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
+  return `<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
+}
+function taskRepeatChip(t){
+  return t.rep?`<span class="chip c-inf task-meta-chip">${repLabel(t)}${t.until?' تا '+fa(jdate(t.until)):''}</span>`:'';
 }
 function taskChips(t){
-  let h=catChip(t)+`<span class="chip c-nu">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
+  let h=catChip(t)+`<span class="chip c-nu task-meta-chip">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
   
   if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu">${esc(graphReadiness(t).reason)}</span>`;
-  if(t.rep)h+=`<span class="chip c-inf">${repLabel(t)}${t.until?' تا '+fa(jdate(t.until)):''}</span>`;
+  h+=taskRepeatChip(t);
   if(t.rem)h+=`<span class="chip c-rem">یادآور</span>`;
   return h;
 }
