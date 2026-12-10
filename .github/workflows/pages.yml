@@ -38,6 +38,8 @@ jobs:
         run: python shared-menu.test.py
       - name: Test project assignment on compact screens in Chromium
         run: python project-assignment.test.py
+      - name: Test task entry actions and simulated recording in Chromium
+        run: python task-sheet-actions.test.py
       - name: Test scheduled dates in project cards in Chromium
         run: python project-task-dates.test.py
       - name: Test date-only tasks at local midnight in Chromium

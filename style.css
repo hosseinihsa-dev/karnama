@@ -181,13 +181,16 @@ nav button.on span{color:#C9A227}
 #draft{width:100%;min-height:86px;resize:none;border-radius:16px;background:#1b1d23;border:1px solid #2a2c34;padding:13px 14px;font:400 var(--text-card)/var(--lh-body) inherit;color:#EDEBE6;direction:rtl}
 #draft::placeholder{color:#5E6169}
 #draft:focus{outline:none;border-color:#3a3d46}
-#voice-input{width:100%;min-height:54px;margin-bottom:12px;padding:10px 16px;border-radius:14px;background:#c9a227;color:#151107;display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-weight:750}
-#voice-input svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#voice-input:focus-visible{outline:2px solid #f5d97d;outline-offset:3px}
-#voice-input.listening{background:#f4c84a;box-shadow:0 0 0 4px rgba(201,162,39,.18)}
+.task-sheet-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;flex-shrink:0;position:sticky;bottom:0;z-index:1;background:#15161a}
+#voice-input,#submit{width:100%;min-width:0;min-height:54px;padding:10px 8px;border-radius:14px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:var(--text-section);font-weight:700;line-height:1.4}
+#voice-input{gap:7px;background:#262b35;border:1px solid #4d596b;color:#e8edf5}
+#voice-input svg{width:22px;height:22px;flex-shrink:0;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#voice-input:focus-visible,#submit:focus-visible{outline:2px solid #f5d97d;outline-offset:-3px}
+#voice-input.listening{background:#4b2932;border-color:#a95e6d;color:#ffe1e7}
 #voice-input .voice-stop,#voice-input.listening .voice-ready{display:none}
 #voice-input.listening .voice-stop{display:inline}
 #voice-input:disabled{opacity:.45}
+@media(max-width:299px){.task-sheet-actions{grid-template-columns:1fr}}
 #prev{padding:13px 14px;border-radius:16px;background:#1b1d23;border:1px solid #2a2c34;display:none;flex-direction:column;gap:10px}
 #prev.show{display:flex}
 .pv-l{font:500 11px inherit;color:#7C7F87}
@@ -198,7 +201,7 @@ nav button.on span{color:#C9A227}
 #prev .chip{padding:5px 11px 6px;font:500 11.5px/1.6 inherit;gap:5px;border:1px solid transparent}
 #prev .chip .d5{width:5px;height:5px}
 #prev .chip:active{border-color:#3f434c}
-#submit{width:100%;height:52px;border-radius:18px;font:700 15px inherit;transition:all .2s;background:#1b1d23;color:#5E6169}
+#submit{background:#1b1d23;color:#9699a1}
 #submit.on{background:linear-gradient(150deg,#C9A227,#a9821a);color:#151107}
 #toast button{border:0;border-radius:9px;margin-right:10px;padding:5px 10px;background:#C9A227;color:#151107;font:700 12px inherit;cursor:pointer}
 #sh-del{display:none;width:100%;padding:11px 0;border-radius:14px;background:#1e2027;color:#B0757C;font:600 12.5px inherit}
@@ -335,7 +338,6 @@ body.advisor-mode main{padding-bottom:38px}
 #prev .schedule-options [data-f="domain"]{color:#f4c84a;border-color:#d5ae3e;background:#26241c}
 #task-no-time{display:block;min-height:44px;padding:9px 0 0;margin-left:0;margin-right:auto;background:none;border:0;color:#f4c84a;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer}
 #schedule-extra:empty{display:none}
-#sheet #submit{position:sticky;bottom:0;flex-shrink:0;z-index:1;min-height:50px}
 .time-stepper button:hover,#prev .schedule-options .chip:hover{background:#303038}
 .schedule-options svg{width:22px;height:22px;flex-shrink:0;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #sheet>.hint{display:none}
