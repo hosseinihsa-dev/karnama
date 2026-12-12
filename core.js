@@ -515,8 +515,8 @@ function mapNormalizedText(rawText){
   return {source:chars.join(''),spans,text};
 }
 
-function assigneeMention(text,teammates){
-  const empty={status:'none',match:null,candidates:[],matchedText:''};
+function analyzeAssigneeMention(text,teammates){
+  const empty={status:'none',match:null,candidates:[],matchedText:'',span:null};
   if(!Array.isArray(teammates)||!teammates.length)return empty;
   const entries=teammates.map(t=>({
     item:t,
@@ -526,14 +526,21 @@ function assigneeMention(text,teammates){
   if(!entries.length)return empty;
   const {source,spans,text:raw}=mapNormalizedText(text);
   if(!source)return empty;
-  const startsWithToken=(fragment,token)=>token&&fragment.startsWith(token)&&!/[\p{L}\p{N}]/u.test(fragment.charAt(token.length));
-  const filterByTeam=(list,frag)=>{
+  const startsWithToken=(fragment,token,offset)=>{
+    if(!token||!fragment.startsWith(token)||/[\p{L}\p{N}]/u.test(fragment.charAt(token.length)))return false;
+    if(offset!=null){
+      const endSpan=spans[offset+token.length-1];
+      if(endSpan&&/^[\u200c\u200d][\p{L}\p{N}]/u.test(raw.slice(endSpan.end)))return false;
+    }
+    return true;
+  };
+  const filterByTeam=(list,frag,offset)=>{
     let bestLen=0;
     let filtered=[];
     for(const entry of list){
       const teamNames=[entry.team,entry.team.replace(/^تیم +/,'')].filter(Boolean);
       for(const tn of teamNames){
-        if(!startsWithToken(frag,tn))continue;
+        if(!startsWithToken(frag,tn,offset))continue;
         if(tn.length>bestLen){bestLen=tn.length;filtered=[entry];}
         else if(tn.length===bestLen&&!filtered.includes(entry)){filtered.push(entry);}
       }
@@ -560,7 +567,7 @@ function assigneeMention(text,teammates){
     for(const offset of offsets){
       const fragment=source.slice(offset);
       for(const entry of entries){
-        if(!startsWithToken(fragment,entry.name))continue;
+        if(!startsWithToken(fragment,entry.name,offset))continue;
         const end=offset+entry.name.length;
         if(end>bestEnd||(end===bestEnd&&entry.name.length>bestNameLen)){
           bestEnd=end;bestNameLen=entry.name.length;best=[entry];
@@ -574,7 +581,7 @@ function assigneeMention(text,teammates){
     const tail=source.slice(bestEnd);
     const qm=tail.match(/^ *(?:(?:در|توی|تو|از) +(?:تیم +)?|تیم +)/);
     if(qm){
-      const res=filterByTeam(best,tail.slice(qm[0].length));
+      const res=filterByTeam(best,tail.slice(qm[0].length),bestEnd+qm[0].length);
       if(res.filtered.length){
         best=res.filtered;
         matchEnd=bestEnd+qm[0].length+res.length;
@@ -585,7 +592,8 @@ function assigneeMention(text,teammates){
       let bestDetachedLen=0;
       let bestDetached=[];
       for(const dm of source.matchAll(detachedRe)){
-        const res=filterByTeam(best,source.slice(dm.index+dm[0].length));
+        const dmOffset=dm.index+dm[0].length;
+        const res=filterByTeam(best,source.slice(dmOffset),dmOffset);
         if(res.filtered.length&&res.length>bestDetachedLen){
           bestDetachedLen=res.length;
           bestDetached=res.filtered;
@@ -604,12 +612,18 @@ function assigneeMention(text,teammates){
       if(!seen.has(k)){seen.add(k);candidates.push(e.item);}
     }
   }
-  const sliceSpan=f=>raw.slice(spans[f.start].start,spans[f.end-1].end);
+  const spanOf=f=>({start:spans[f.start].start,end:spans[f.end-1].end});
   if(candidates.length===1){
-    return {status:'matched',match:candidates[0],candidates,matchedText:sliceSpan(found[0])};
+    const span=spanOf(found[0]);
+    return {status:'matched',match:candidates[0],candidates,matchedText:raw.slice(span.start,span.end),span};
   }
-  const matchedText=found.length===1?sliceSpan(found[0]):'';
-  return {status:'ambiguous',match:null,candidates,matchedText};
+  const span=found.length===1?spanOf(found[0]):null;
+  const matchedText=span?raw.slice(span.start,span.end):'';
+  return {status:'ambiguous',match:null,candidates,matchedText,span};
+}
+function assigneeMention(text,teammates){
+  const {status,match,candidates,matchedText}=analyzeAssigneeMention(text,teammates);
+  return {status,match,candidates,matchedText};
 }
 
 /* ---- turn a free description into a short title ---- */
@@ -625,9 +639,9 @@ function titleFrom(text,teammates){
   let source=String(text||'');
   let strippedAssignee=false;
   if(Array.isArray(teammates)&&teammates.length){
-    const mention=assigneeMention(source,teammates);
-    if((mention.status==='matched'||mention.status==='ambiguous')&&mention.matchedText){
-      source=source.replace(mention.matchedText,' ');
+    const mention=analyzeAssigneeMention(source,teammates);
+    if((mention.status==='matched'||mention.status==='ambiguous')&&mention.span){
+      source=source.slice(0,mention.span.start)+' '+source.slice(mention.span.end);
       strippedAssignee=true;
     }
   }

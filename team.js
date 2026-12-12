@@ -109,11 +109,21 @@ async function teamAuth(displayName, recoveryCode) {
   if (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && navigator.userAgent) {
     payload.label = navigator.userAgent.slice(0, 60);
   }
+  const prevUserId = TEAM.user?.id || null;
   const data = await teamRequest('/team/auth', {
     method: 'POST',
     auth: false,
     body: JSON.stringify(payload),
   });
+  const nextUserId = data.user?.id || null;
+  if (prevUserId && prevUserId !== nextUserId) {
+    TEAM.teams = [];
+    TEAM.teammates = [];
+    TEAM.inbox = [];
+    TEAM.outbox = [];
+    TEAM.lastSync = null;
+    TEAM.recoveryCode = null;
+  }
   TEAM.user = data.user || null;
   TEAM.token = data.token || null;
   if (data.recoveryCode) TEAM.recoveryCode = data.recoveryCode;
@@ -159,21 +169,31 @@ async function teamJoin(inviteCode) {
   return data.team;
 }
 
-async function syncTeamData() {
-  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return null;
-  const [me, delegations] = await Promise.all([
-    teamRequest('/team/me'),
-    teamRequest('/team/delegations'),
-  ]);
-  if (me.user) TEAM.user = me.user;
-  TEAM.teams = Array.isArray(me.teams) ? me.teams : [];
-  TEAM.teammates = Array.isArray(me.teammates) ? me.teammates : [];
-  TEAM.inbox = Array.isArray(delegations.inbox) ? delegations.inbox : [];
-  TEAM.outbox = Array.isArray(delegations.outbox) ? delegations.outbox : [];
-  TEAM.lastSync = new Date().toISOString();
-  saveTeam();
-  rerenderTeam();
-  return TEAM;
+let syncPromise = null;
+
+function syncTeamData() {
+  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);
+  if (syncPromise) return syncPromise;
+  syncPromise = (async () => {
+    try {
+      const [me, delegations] = await Promise.all([
+        teamRequest('/team/me'),
+        teamRequest('/team/delegations'),
+      ]);
+      if (me.user) TEAM.user = me.user;
+      TEAM.teams = Array.isArray(me.teams) ? me.teams : [];
+      TEAM.teammates = Array.isArray(me.teammates) ? me.teammates : [];
+      TEAM.inbox = Array.isArray(delegations.inbox) ? delegations.inbox : [];
+      TEAM.outbox = Array.isArray(delegations.outbox) ? delegations.outbox : [];
+      TEAM.lastSync = new Date().toISOString();
+      saveTeam();
+      rerenderTeam();
+      return TEAM;
+    } finally {
+      syncPromise = null;
+    }
+  })();
+  return syncPromise;
 }
 
 async function syncTeamPush({ requestPermission = false } = {}) {
@@ -326,24 +346,48 @@ async function deleteDelegation(delegationId) {
   return data;
 }
 
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
+}
+
 function delegatedInboxTasks() {
   const fallbackDate = typeof TODAY === 'function' ? TODAY() : '';
-  return (TEAM.inbox || []).map(d => ({
-    id: 'del-' + d.id,
-    title: d.title,
-    note: d.note || '',
-    c: 4,
-    p: toClientPriority(d.priority),
-    s: Number.isInteger(d.slot) ? d.slot : (d.time && typeof slotOfTime === 'function' ? slotOfTime(d.time) : 1),
-    date: d.date || fallbackDate,
-    time: d.time || null,
-    done: d.status === 'done',
-    rep: null,
-    meta: {
-      domain: 'work',
-      delegated: d,
-    },
-  }));
+  return (TEAM.inbox || []).reduce((out, d) => {
+    if (!d || typeof d !== 'object') return out;
+    const validId = (typeof d.id === 'string' && d.id.trim() !== '')
+      || (typeof d.id === 'number' && Number.isFinite(d.id));
+    if (!validId) return out;
+    if (typeof d.title !== 'string' || !d.title.trim()) return out;
+    const date = (d.date == null || d.date === '') ? fallbackDate : d.date;
+    if (!isValidIsoDate(date)) return out;
+    const validTime = typeof d.time === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(d.time.trim())
+      ? d.time.trim()
+      : null;
+    const rawSlot = Number.isInteger(d.slot)
+      ? d.slot
+      : (validTime && typeof slotOfTime === 'function' ? slotOfTime(validTime) : 1);
+    const slot = Math.min(2, Math.max(0, Number.isInteger(rawSlot) ? rawSlot : 1));
+    out.push({
+      id: 'del-' + d.id,
+      title: d.title,
+      note: typeof d.note === 'string' ? d.note : '',
+      c: 4,
+      p: toClientPriority(d.priority),
+      s: slot,
+      date,
+      time: validTime,
+      done: d.status === 'done',
+      rep: null,
+      meta: {
+        domain: 'work',
+        delegated: d,
+      },
+    });
+    return out;
+  }, []);
 }
 
 if (!isFileProtocol()) {

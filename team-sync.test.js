@@ -683,3 +683,124 @@ test('patch ignores del-* ids without mutating TEAM.inbox, S.tasks, storage, or 
   assert.equal(setCalls, setsBefore);
   assert.equal(h.getRenderCount(), rendersBefore);
 });
+
+test('teamAuth clears stale team data on account switch, syncTeamData coalesces concurrent calls, and delegatedInboxTasks guards malformed items', async () => {
+  let meCalls = 0;
+  let delCalls = 0;
+  let releaseSync;
+  const syncGate = new Promise(resolve => { releaseSync = resolve; });
+
+  const h = createHarness({
+    fetchImpl: async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      if (url.endsWith('/team/auth')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: { id: 'u2', displayName: body.recoveryCode ? 'حساب دوم' : body.displayName },
+            token: 'tok-u2',
+          }),
+        };
+      }
+      if (url.endsWith('/team/me')) {
+        meCalls++;
+        await syncGate;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: { id: 'u2', displayName: 'حساب دوم' },
+            teams: [{ id: 't2', name: 'پشتیبانی', inviteCode: 'SUP1', members: [] }],
+            teammates: [],
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations')) {
+        delCalls++;
+        await syncGate;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ inbox: [], outbox: [] }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    },
+  });
+
+  // 1. Account switch clears stale teams/teammates/inbox/outbox/lastSync/recoveryCode
+  h.eval(`
+    TEAM.user = { id: 'u1', displayName: 'حساب اول' };
+    TEAM.token = 'tok-u1';
+    TEAM.recoveryCode = 'KRN-OLD1-OLD2';
+    TEAM.teams = [{ id: 't1', name: 'قدیمی' }];
+    TEAM.teammates = [{ userId: 'u9', displayName: 'قدیمی', teamId: 't1', teamName: 'قدیمی' }];
+    TEAM.inbox = [{ id: 'old-in', title: 'قدیمی', date: TODAY() }];
+    TEAM.outbox = [{ id: 'old-out', title: 'قدیمی', date: TODAY() }];
+    TEAM.lastSync = '2026-12-01T00:00:00Z';
+  `);
+  await h.context.teamAuth('', 'KRN-NEW1-NEW2');
+  assert.equal(h.eval('TEAM.user.id'), 'u2');
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(TEAM.teams)')), []);
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(TEAM.teammates)')), []);
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(TEAM.inbox)')), []);
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(TEAM.outbox)')), []);
+  assert.equal(h.eval('TEAM.lastSync'), null);
+  const persisted = JSON.parse(h.storage['karnama.team.v1']);
+  assert.deepEqual(persisted.inbox, []);
+  assert.deepEqual(persisted.teams, []);
+
+  // 2. Concurrent syncTeamData() calls coalesce to one in-flight request pair
+  const p1 = h.context.syncTeamData();
+  const p2 = h.context.syncTeamData();
+  assert.equal(p1, p2);
+  releaseSync();
+  await Promise.all([p1, p2]);
+  assert.equal(meCalls, 1);
+  assert.equal(delCalls, 1);
+
+  // Subsequent sync after completion triggers a fresh pair
+  await h.context.syncTeamData();
+  assert.equal(meCalls, 2);
+  assert.equal(delCalls, 2);
+
+  // 3. delegatedInboxTasks filters malformed entries and clamps slot 0..2
+  const today = h.eval('TODAY()');
+  h.eval(`
+    TEAM.inbox = [
+      null,
+      { id: null, title: 'بدون شناسه', date: '${today}' },
+      { id: 'empty-id', title: '   ', date: '${today}' },
+      { id: 'bad-date', title: 'تاریخ نامعتبر', date: 'not-a-date' },
+      { id: 'bad-cal', title: 'تاریخ غیرواقعی', date: '2026-02-30' },
+      { id: 'clamp-hi', title: 'اسلات بالا', date: '${today}', slot: 9, status: 'pending' },
+      { id: 'clamp-lo', title: 'اسلات پایین', date: '${today}', slot: -4, status: 'pending' }
+    ];
+  `);
+  const validTasks = JSON.parse(h.eval('JSON.stringify(delegatedInboxTasks())'));
+  assert.equal(validTasks.length, 2);
+  assert.equal(validTasks[0].id, 'del-clamp-hi');
+  assert.equal(validTasks[0].s, 2);
+  assert.equal(validTasks[1].id, 'del-clamp-lo');
+  assert.equal(validTasks[1].s, 0);
+});
+
+test('decision.js tie-breaker handles string del-* IDs deterministically without NaN', () => {
+  const context = vm.createContext({
+    console,
+    Date,
+    Intl,
+    localStorage: { getItem: () => null, setItem: () => {} },
+  });
+  for (const file of ['core.js', 'memory.js', 'behavior.js', 'graph.js', 'decision.js']) {
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context);
+  }
+  const today = vm.runInContext('TODAY()', context);
+  const picked = vm.runInContext(`
+    const a = { id: 'del-2', title: 'کار دوم', c: 4, p: 1, s: 1, date: '${today}', done: false };
+    const b = { id: 'del-1', title: 'کار اول', c: 4, p: 1, s: 1, date: '${today}', done: false };
+    chooseNextTask([a, b], '${today}', 600)?.task?.id;
+  `, context);
+  assert.equal(picked, 'del-1');
+});

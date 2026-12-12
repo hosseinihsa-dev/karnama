@@ -11,7 +11,31 @@ alarm after delivery. A running desktop or open browser tab is unnecessary.
 Generate a VAPID key pair once with `npx web-push generate-vapid-keys`. Set
 `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` with
 `npx wrangler secret put <NAME>`. Keep the same key pair across deployments.
-Run `npx wrangler deploy`, set `REMINDER_SERVICE_URL` in the frontend to the
+
+### Team Delegation Database (Cloudflare D1)
+
+Team accounts, groups, push device tokens, and delegated tasks use a Cloudflare
+D1 database bound as `DB` in `wrangler.toml`:
+
+1. Create the D1 database once:
+
+   ```sh
+   npx wrangler d1 create karnama-team
+   ```
+
+2. Copy the returned `database_id` into `wrangler.toml` under `[[d1_databases]]`
+   (replacing `REPLACE_WITH_D1_DATABASE_ID`).
+
+3. Apply `schema.sql` before deploying (and to the local D1 emulator when
+   testing locally with `npx wrangler dev`):
+
+   ```sh
+   npx wrangler d1 execute karnama-team --remote --file=schema.sql
+   npx wrangler d1 execute karnama-team --local --file=schema.sql
+   ```
+
+Run `npx wrangler deploy`, set `REMINDER_SERVICE_URL` in the frontend (and
+`TEAM_SERVICE_URL` in `team.js` if using a different worker origin) to the
 resulting HTTPS URL, and publish Pages. Follow the Android verification below.
 
 ## Standalone Node.js

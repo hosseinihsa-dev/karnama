@@ -11,6 +11,7 @@ function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
 function advisorTaskPool(date=TODAY()){
   const studyDue=p=>p&&studyStats(p,date).target>0;
   const tasks=S.tasks.filter(t=>t.meta?.advisorStudy?studyDue(studyById(t.meta.studyId)):taskSpace(t)===S.space),now=new Date(),slot=slotOfTime(`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`);
+  if(S.space==='work'&&typeof delegatedInboxTasks==='function')tasks.push(...delegatedInboxTasks());
   (STUDY||[]).filter(studyDue).forEach(p=>tasks.push({id:-Math.abs(+p.id||1),title:`مطالعه ${p.title}`,note:`برنامه مطالعه ${p.title}`,c:1,p:1,s:slot,date,done:false,rep:null,time:null,meta:{advisorStudy:true,studyId:p.id}}));
   return tasks;
 }
@@ -154,7 +155,9 @@ function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowM
   const allTasks='<button class="primary" data-act="allTasks" data-id="0">دیدن کارهای ثبت‌شده</button>';
   if(upcoming){
     const target=advisorCountdownTarget({date:upcoming.date,time:upcoming.time});
-    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${catChip(upcoming)} <span class="chip c-nu">ساعت <bdi>${esc(fa(upcoming.time))}</bdi></span>${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">ویرایش</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
+    const senderChip=upcoming.meta?.delegated?` <span class="chip c-inf">از طرف ${esc(upcoming.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
+    const editLabel=upcoming.meta?.delegated?'جزئیات':'ویرایش';
+    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${catChip(upcoming)} <span class="chip c-nu">ساعت <bdi>${esc(fa(upcoming.time))}</bdi></span>${senderChip}${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">${editLabel}</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
   }
   const hasTasks=tasksInSpace().some(task=>!task.done);
   const detail=hasTasks?'کارهای ثبت‌شده را در فهرست کارها ببین.':'با دکمهٔ زیر یک کار تازه اضافه کن.';
@@ -227,7 +230,8 @@ function advisorHome(overdue,list,doneN,today){
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
-  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${catChip(x.task)} ${x.task.time?`<time class="chip c-nu" datetime="${esc(x.task.time)}">ساعت <bdi>${esc(fa(x.task.time))}</bdi></time>`:''}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
+  const senderChip=x?.task?.meta?.delegated?` <span class="chip c-inf">از طرف ${esc(x.task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
+  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${catChip(x.task)} ${x.task.time?`<time class="chip c-nu" datetime="${esc(x.task.time)}">ساعت <bdi>${esc(fa(x.task.time))}</bdi></time>`:''}${senderChip}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
 
@@ -252,9 +256,10 @@ function tasksView(overdue,list,doneN,today){
 function todayView(overdue,list,doneN,today){
   let h=decisionPanel(today);
   if(overdue.length){
+    const hasOwnOverdue=overdue.some(t=>!t.meta?.delegated);
     h+=`<div class="overdue"><div class="ov-head"><div><div class="ov-title">${fa(overdue.length)} کار از روزهای قبل مانده</div>
-      <div class="ov-note">اشکالی ندارد — تصمیم بگیر: امروز، فردا، یا بی‌خیالش.</div></div>
-      <button class="ov-all" data-act="allToday" data-id="0">همه به امروز</button></div>`;
+      <div class="ov-note">${hasOwnOverdue?'اشکالی ندارد — تصمیم بگیر: امروز، فردا، یا بی‌خیالش.':'برای کارهای ارجاع‌شده می‌توانی انجام را ثبت کنی یا پیشنهاد تغییر زمان بدهی.'}</div></div>
+      ${hasOwnOverdue?'<button class="ov-all" data-act="allToday" data-id="0">همه به امروز</button>':''}</div>`;
     overdue.forEach(t=>{
       const late=diffDays(today,t.date);
       const isDel=Boolean(t.meta?.delegated);
@@ -358,11 +363,17 @@ function advisorTaskReference(text,current){
   let best=null,bestScore=0;for(const task of active){const hay=norm(`${task.title} ${task.note||''}`).replace(/‌/g,''),score=words.reduce((s,w)=>s+(hay.includes(w)?Math.max(2,w.length):0),0)+(words.length&&hay.includes(words.join(' '))?12:0);if(score>bestScore){best=task;bestScore=score}}
   return bestScore>=3?best:null;
 }
+const DELEGATED_PRIORITY_READONLY='این کار از طرف هم‌تیمی ثبت شده و اولویتش قابل تغییر نیست.';
 function setExplicitTaskPriority(task,text,level='high'){
+  if(!task||task.meta?.delegated)return false;
   task.p=level==='high'?0:2;task.meta=task.meta&&typeof task.meta==='object'?task.meta:{};task.meta.importance=level;task.meta.importanceReason=text;task.meta.explicitPriority={level,at:new Date().toISOString(),evidence:text,source:'explicit-chat'};
   const context=Object.assign({version:1},taskContext(task)||extractTaskContext(task.note||task.title,{date:task.date}));context.importance=contextFact(level==='high'?'important':'low',text,'explicit-chat',1);task.meta.context=updateContextUnknown(context);save();
+  return true;
 }
-function advisorPriorityReply(target){const next=chooseAdvisorTask(),state=assessNowFeasibility(target,{date:TODAY()});if(next&&next.task.id===target.id)return `«${target.title}» را با اولویت بالاتر ثبت کردم و حالا پیشنهاد اصلی من همین کار است.`;if(state.status!=='available')return `اولویت «${target.title}» را بالاتر ثبت کردم؛ اما الآن پیشنهاد اصلی‌اش نکردم، چون ${state.reason}. ${advisorNextText()}`;return `اولویت «${target.title}» را بالاتر ثبت کردم. ${advisorNextText()}`}
+function advisorPriorityReply(target){
+  if(target?.meta?.delegated)return DELEGATED_PRIORITY_READONLY;
+  const next=chooseAdvisorTask(),state=assessNowFeasibility(target,{date:TODAY()});if(next&&next.task.id===target.id)return `«${target.title}» را با اولویت بالاتر ثبت کردم و حالا پیشنهاد اصلی من همین کار است.`;if(state.status!=='available')return `اولویت «${target.title}» را بالاتر ثبت کردم؛ اما الآن پیشنهاد اصلی‌اش نکردم، چون ${state.reason}. ${advisorNextText()}`;return `اولویت «${target.title}» را بالاتر ثبت کردم. ${advisorNextText()}`
+}
 function advisorTaskIntent(text){
   const t=norm(text).trim();if(!t)return false;
   if(/[؟?]$/.test(t)||/^(چرا|چطور|چجوری|چی|چه |آیا|میشه|می‌شه|میتونی|می‌تونی|به نظرت|راهنمایی)/.test(t))return false;
@@ -397,12 +408,12 @@ function handleAdvisorMessage(raw){
   const text=raw.trim();if(!text)return;advisorSay('user',text);
   const before=chooseAdvisorTask(),current=before&&before.task&&byId(before.task.id);
   if(S.advisorPending&&S.advisorPending.kind==='priority-target'){
-    const target=advisorTaskReference(text,current);S.advisorPending=null;if(target){setExplicitTaskPriority(target,text);advisorSay('assistant',advisorPriorityReply(target))}else advisorSay('assistant','هنوز نتوانستم کار موردنظرت را پیدا کنم؛ اسمش را دقیق‌تر بگو یا از بخش «کارها» انتخابش کن.');render();return
+    const target=advisorTaskReference(text,current);S.advisorPending=null;if(target){if(target.meta?.delegated)advisorSay('assistant',DELEGATED_PRIORITY_READONLY);else{setExplicitTaskPriority(target,text);advisorSay('assistant',advisorPriorityReply(target))}}else advisorSay('assistant','هنوز نتوانستم کار موردنظرت را پیدا کنم؛ اسمش را دقیق‌تر بگو یا از بخش «کارها» انتخابش کن.');render();return
   }
   if(/(?:مهم.?تر|اولویت\s*(?:بالاتر|بیشتر)|بالاترین\s*اولویت)/.test(text)){
-    const target=advisorTaskReference(text,current);if(target){setExplicitTaskPriority(target,text);advisorSay('assistant',advisorPriorityReply(target))}else{S.advisorPending={kind:'priority-target'};const names=tasksInSpace().filter(z=>!z.done).slice(0,3).map(z=>`«${z.title}»`).join('، ');advisorSay('assistant',`کدام کار را می‌گویی؟ اسمش را بگو${names?'؛ مثلاً '+names:''}.`)}render();return
+    const target=advisorTaskReference(text,current);if(target){if(target.meta?.delegated)advisorSay('assistant',DELEGATED_PRIORITY_READONLY);else{setExplicitTaskPriority(target,text);advisorSay('assistant',advisorPriorityReply(target))}}else{S.advisorPending={kind:'priority-target'};const names=tasksInSpace().filter(z=>!z.done&&!z.meta?.delegated).slice(0,3).map(z=>`«${z.title}»`).join('، ');advisorSay('assistant',`کدام کار را می‌گویی؟ اسمش را بگو${names?'؛ مثلاً '+names:''}.`)}render();return
   }
-  if(/(?:این|همین).*(?:مهم نیست|کم.?اهمیت)|(?:مهم نیست|کم.?اهمیت).*(?:این|همین)/.test(text)&&current){setExplicitTaskPriority(current,text,'low');advisorSay('assistant',`اهمیت «${current.title}» را پایین‌تر ثبت کردم. ${advisorNextText()}`);render();return}
+  if(/(?:این|همین).*(?:مهم نیست|کم.?اهمیت)|(?:مهم نیست|کم.?اهمیت).*(?:این|همین)/.test(text)&&current){if(current.meta?.delegated){advisorSay('assistant',DELEGATED_PRIORITY_READONLY);render();return}setExplicitTaskPriority(current,text,'low');advisorSay('assistant',`اهمیت «${current.title}» را پایین‌تر ثبت کردم. ${advisorNextText()}`);render();return}
   if(advisorTaskIntent(text)){
     const add=project=>{
     const made=addTaskFromAdvisor(text,project);if(!made)return;
@@ -427,11 +438,11 @@ function handleAdvisorMessage(raw){
     render();return
   }
   if(!base){advisorSay('assistant','این پیشنهاد از برنامه مطالعه آمده و ویرایشش از بخش «مطالعه» انجام می‌شود.');render();return}
+  if(/چرا|دلیل/.test(text)){advisorSay('assistant',`دلیل پیشنهادم اینه که ${x.reason}.`);render();return}
   if(base.meta?.delegated){
     if(/(?:انجامش دادم|انجام شد|تموم شد|تمام شد)/.test(text)){toggle(t.id,TODAY());advisorSay('assistant','انجام کار ارجاع‌شده ثبت شد.');render();return}
     advisorSay('assistant','این کار توسط هم‌تیمی ارجاع شده و فقط از طریق ثبت انجام یا پیشنهاد تغییر زمان قابل مدیریت است.');render();return;
   }
-  if(/چرا|دلیل/.test(text)){advisorSay('assistant',`دلیل پیشنهادم اینه که ${x.reason}.`);render();return}
   if(/بدون\s+.+(?:نمی|نمیشه|نمی‌شه)|اول\s+باید/.test(text)){
     setChatPrerequisite(t,text);recordDecisionEvent('reject',t,{code:'blocked',text});advisorSay('assistant',`این مانع را برای همین کار ثبت کردم. ${advisorNextText()}`);render();return
   }
@@ -448,7 +459,7 @@ function handleAdvisorMessage(raw){
     if(base.rep){base.doneOn=base.doneOn||{};base.doneOn[t.key||TODAY()]=1}else base.done=true;recordTaskCompletedBehavior(base,t.key||TODAY());save();advisorSay('assistant',`ثبت شد. ${advisorNextText()}`);render();return
   }
   const moreImportant=text.match(/(?:پروژه|کار)?\s*([آ-ی‌]{2,}(?:\s+[آ-ی‌]{2,}){0,2})\s+مهم.?تر/);
-  if(moreImportant){const needle=norm(moreImportant[1]),target=tasksInSpace().find(z=>z.id!==base.id&&norm(z.title).includes(needle));if(target){target.p=0;target.meta=target.meta&&typeof target.meta==='object'?target.meta:{};target.meta.importance='high';target.meta.importanceReason=text;if(/مهم نیست/.test(text))base.p=2;save();advisorSay('assistant',`اولویت «${target.title}» را بالاتر ثبت کردم. ${advisorNextText()}`);render();return}}
+  if(moreImportant){const needle=norm(moreImportant[1]),target=tasksInSpace().find(z=>z.id!==base.id&&norm(z.title).includes(needle));if(target){if(target.meta?.delegated){advisorSay('assistant',DELEGATED_PRIORITY_READONLY);render();return}target.p=0;target.meta=target.meta&&typeof target.meta==='object'?target.meta:{};target.meta.importance='high';target.meta.importanceReason=text;if(/مهم نیست/.test(text))base.p=2;save();advisorSay('assistant',`اولویت «${target.title}» را بالاتر ثبت کردم. ${advisorNextText()}`);render();return}}
   if(/مهم نیست|کم.?اهمیت/.test(text)){
     base.p=2;base.meta=base.meta&&typeof base.meta==='object'?base.meta:{};base.meta.importance='low';base.meta.importanceReason=text;save();advisorSay('assistant',`اهمیت «${base.title}» را اصلاح کردم. ${advisorNextText()}`);render();return
   }
@@ -1212,13 +1223,13 @@ function delegatedReschedulePicker(t){
     const noteEl=pkbx.querySelector('#reschedule-note');
     if(timeEl)timeEl.onchange=()=>{resTime=timeEl.value};
     if(noteEl)noteEl.oninput=()=>{resNote=noteEl.value};
-    pkbx.querySelectorAll('[data-res-day]').forEach(b=>b.onclick=()=>{resTime=timeEl?.value||resTime;resNote=noteEl?.value||resNote;resDate=b.dataset.resDay;draw(resDate)});
-    pkbx.querySelectorAll('[data-res-month]').forEach(b=>b.onclick=()=>{resTime=timeEl?.value||resTime;resNote=noteEl?.value||resNote;draw(b.dataset.resMonth)});
+    pkbx.querySelectorAll('[data-res-day]').forEach(b=>b.onclick=()=>{resTime=timeEl?timeEl.value:resTime;resNote=noteEl?noteEl.value:resNote;resDate=b.dataset.resDay;draw(resDate)});
+    pkbx.querySelectorAll('[data-res-month]').forEach(b=>b.onclick=()=>{resTime=timeEl?timeEl.value:resTime;resNote=noteEl?noteEl.value:resNote;draw(b.dataset.resMonth)});
     pkbx.querySelector('#reschedule-cancel').onclick=()=>delegatedTaskPicker(t);
     pkbx.querySelector('#reschedule-submit').onclick=()=>{
       const submitBtn=pkbx.querySelector('#reschedule-submit');
-      const finalTime=(timeEl?.value||resTime||'').trim()||null;
-      const finalNote=(noteEl?.value||resNote||'').trim();
+      const finalTime=String(timeEl?timeEl.value:resTime).trim()||null;
+      const finalNote=String(noteEl?noteEl.value:resNote).trim();
       if(typeof proposeDelegatedReschedule!=='function'){toast('سرویس تیمی در دسترس نیست.',3500);return}
       submitBtn.disabled=true;
       Promise.resolve(proposeDelegatedReschedule(t.id,{date:resDate,time:finalTime,note:finalNote})).then(()=>{
@@ -1504,7 +1515,7 @@ function teamManageView(){
           ${mode==='register'
             ? `<label class="field"><span>نام نمایشی شما</span><input id="team-auth-name" placeholder="مثلاً علی کریمی"></label>
                <button type="button" id="team-auth-submit" class="team-primary">ساخت حساب تیمی</button>`
-            : `<label class="field"><span>کد بازیابی</span><input id="team-auth-recovery" dir="ltr" placeholder="مثلاً ABCD-1234"></label>
+            : `<label class="field"><span>کد بازیابی</span><input id="team-auth-recovery" dir="ltr" placeholder="مثلاً KRN-ABCD-1234"></label>
                <button type="button" id="team-auth-submit" class="team-primary">ورود با کد بازیابی</button>`}
         </div>
       </div>`;

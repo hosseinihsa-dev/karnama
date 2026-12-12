@@ -901,3 +901,250 @@ test('teamManageView handles registration, recovery tab, team create/join, copy 
   menuTeams.click();
   assert.equal(hIn.eval('S.tab'), 11);
 });
+
+test('advisorHome picks delegated inbox task, answers چرا؟, guards priority commands, and shows attribution + جزئیات', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [{ userId: 'u1', displayName: 'عباسی', teamId: 't1', teamName: 'فنی' }],
+      inbox: [{
+        id: '77',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'گزارش فوری تیمی',
+        note: 'با جزئیات کامل',
+        date: today,
+        time: null,
+        slot: 1,
+        priority: 1,
+        status: 'pending',
+      }],
+      outbox: [],
+    },
+  });
+
+  const replies = [];
+  h.context.advisorSay = (role, msg) => replies.push({ role, msg });
+  h.eval("S.tasks = []; S.space = 'work'; S.tab = 0; render();");
+
+  // 1. advisorHome selects delegated task and shows sender attribution
+  const viewHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(viewHtml, /گزارش فوری تیمی/);
+  assert.match(viewHtml, /از طرف عباسی/);
+
+  // 2. advisorWaitingCard shows از طرف ... and جزئیات button for upcoming delegated task
+  const waitingHtml = h.eval(`advisorWaitingCard('${today}', 540, Object.assign({}, byId('del-77'), { time: '16:00' }))`);
+  assert.match(waitingHtml, /از طرف عباسی/);
+  assert.match(waitingHtml, /<button data-act="edit" data-id="del-77">جزئیات<\/button>/);
+
+  // 3. Asking 'چرا؟' explains why the delegated task was suggested
+  h.eval("handleAdvisorMessage('چرا؟');");
+  assert.match(replies.at(-1).msg, /دلیل پیشنهادم/);
+
+  // 4. Priority commands do not mutate delegated task or falsely claim priority was raised
+  h.eval("handleAdvisorMessage('این کار مهم‌تره');");
+  assert.equal(replies.at(-1).msg, 'این کار از طرف هم‌تیمی ثبت شده و اولویتش قابل تغییر نیست.');
+  assert.equal(h.eval('TEAM.inbox[0].priority'), 1);
+  assert.equal(h.eval('S.tasks.length'), 0);
+
+  h.eval("handleAdvisorMessage('این کار مهم نیست');");
+  assert.equal(replies.at(-1).msg, 'این کار از طرف هم‌تیمی ثبت شده و اولویتش قابل تغییر نیست.');
+  assert.equal(h.eval('TEAM.inbox[0].priority'), 1);
+
+  h.eval("S.advisorPending = { kind: 'priority-target' }; handleAdvisorMessage('گزارش فوری تیمی');");
+  assert.equal(replies.at(-1).msg, 'این کار از طرف هم‌تیمی ثبت شده و اولویتش قابل تغییر نیست.');
+
+  // 5. Recovery code placeholder uses KRN-ABCD-1234 format
+  h.eval("TEAM.token = null; S.tab = 11; S.teamAuthMode = 'recover'; render();");
+  const recoveryInput = h.doc.getElementById('team-auth-recovery');
+  assert.ok(recoveryInput);
+  assert.equal(recoveryInput.getAttribute('placeholder'), 'مثلاً KRN-ABCD-1234');
+});
+
+test('delegatedReschedulePicker allows clearing pre-filled time/note and todayView hides همه‌به‌امروز when all overdue are delegated', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [],
+      inbox: [{
+        id: '88',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'مرور کد',
+        note: '',
+        date: yesterday,
+        time: '15:00',
+        slot: 1,
+        priority: 2,
+        status: 'pending',
+        rescheduleDate: today,
+        rescheduleTime: '15:00',
+        rescheduleNote: 'یادداشت قبلی',
+      }],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/88') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: '88',
+                teamId: 't1',
+                teamName: 'فنی',
+                fromUserId: 'u1',
+                fromName: 'عباسی',
+                toUserId: 'u2',
+                toName: 'سارا',
+                title: 'مرور کد',
+                note: '',
+                date: yesterday,
+                time: '15:00',
+                slot: 1,
+                priority: 2,
+                status: 'pending',
+                rescheduleDate: body.rescheduleDate,
+                rescheduleTime: body.rescheduleTime,
+                rescheduleNote: body.rescheduleNote,
+                rescheduleAt: '2026-12-12T12:00:00Z',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  // Only delegated overdue -> no .ov-all button
+  h.eval('S.tasks = [];');
+  const onlyDelOverdue = h.eval(`todayView(tasksInSpace().filter(t=>!t.rep&&!t.done&&t.date<'${today}'), [], 0, '${today}')`);
+  assert.doesNotMatch(onlyDelOverdue, /class="ov-all"/);
+  assert.doesNotMatch(onlyDelOverdue, /همه به امروز/);
+
+  // Mixed own + delegated overdue -> .ov-all is shown
+  const mixedOverdue = h.eval(`todayView([byId('del-88'), { id: 9, title: 'کار خودم', c: 4, p: 1, s: 1, date: '${yesterday}', done: false }], [], 0, '${today}')`);
+  assert.match(mixedOverdue, /class="ov-all"/);
+
+  // Clearing pre-filled time and note before day switch & submit sends null and ''
+  h.eval("delegatedReschedulePicker(byId('del-88'));");
+  const pick = h.doc.getElementById('pick');
+  const timeInput = pick.querySelector('#reschedule-time');
+  const noteInput = pick.querySelector('#reschedule-note');
+  assert.equal(timeInput.value, '15:00');
+  assert.equal(noteInput.value, 'یادداشت قبلی');
+  timeInput.value = '';
+  noteInput.value = '';
+  const todayBtn = pick.querySelector(`[data-res-day="${today}"]`);
+  assert.ok(todayBtn);
+  todayBtn.click();
+
+  assert.equal(pick.querySelector('#reschedule-time').value, '');
+  assert.equal(pick.querySelector('#reschedule-note').value, '');
+  pick.querySelector('#reschedule-submit').click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const patch = h.requests.find(r => r.url.includes('/team/delegations/88') && r.method === 'PATCH');
+  assert.ok(patch);
+  assert.equal(patch.body.rescheduleTime, null);
+  assert.equal(patch.body.rescheduleNote, '');
+});
+
+test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates outbox', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const nextDate = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [],
+      inbox: [],
+      outbox: [{
+        id: 'out-edit-1',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'مدیر',
+        toUserId: 'u2',
+        toName: 'کریمی',
+        title: 'بازبینی سرور',
+        date: today,
+        time: '10:00',
+        slot: 0,
+        priority: 1,
+        status: 'pending',
+      }],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/out-edit-1') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-edit-1',
+                teamId: 't1',
+                teamName: 'فنی',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: 'u2',
+                toName: 'کریمی',
+                title: body.title,
+                date: body.date,
+                time: body.time,
+                slot: body.slot,
+                priority: body.priority,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+  h.eval('S.tab = 10; render();');
+  const editBtn = h.doc.querySelector('[data-act="outboxEdit"][data-id="out-edit-1"]');
+  assert.ok(editBtn);
+  editBtn.click();
+
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-edit-date').value = nextDate;
+  pick.querySelector('#outbox-edit-time').value = '18:30';
+  pick.querySelector('#outbox-edit-save').click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const patch = h.requests.find(r => r.url.includes('/team/delegations/out-edit-1') && r.method === 'PATCH');
+  assert.ok(patch);
+  assert.equal(patch.body.date, nextDate);
+  assert.equal(patch.body.time, '18:30');
+  assert.equal(patch.body.slot, 2);
+  assert.equal(h.eval('TEAM.outbox[0].date'), nextDate);
+  assert.equal(h.eval('TEAM.outbox[0].time'), '18:30');
+  assert.equal(pick.classList.contains('show'), false);
+});

@@ -462,3 +462,74 @@ test('auth guards, origin check, /key route, third-party isolation, and stale pu
   assert.equal((await api(`/team/delegations/${task.id}`, {method: 'DELETE', token: u3.token})).status, 403);
 });
 
+test('worker hardening: invalid URI ID (400), empty reschedule (400), invalid date/time/slot (400), and multi-team GET /team/me', async () => {
+  const {api} = loadWorker();
+  const u1 = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const u2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const u3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+
+  const team1 = (await api('/team/teams', {method: 'POST', token: u1.token, body: {name: 'فنی'}})).data.team;
+  const team2 = (await api('/team/teams', {method: 'POST', token: u1.token, body: {name: 'طراحی'}})).data.team;
+  await api('/team/join', {method: 'POST', token: u2.token, body: {inviteCode: team1.inviteCode}});
+  await api('/team/join', {method: 'POST', token: u2.token, body: {inviteCode: team2.inviteCode}});
+  await api('/team/join', {method: 'POST', token: u3.token, body: {inviteCode: team2.inviteCode}});
+
+  // Multi-team GET /team/me returns both teams and teammates across teams
+  const me1 = await api('/team/me', {token: u1.token});
+  assert.equal(me1.status, 200);
+  assert.equal(me1.data.teams.length, 2);
+  assert.deepEqual(me1.data.teams.map(t => t.name), ['فنی', 'طراحی']);
+  assert.equal(me1.data.teams[0].members.length, 2);
+  assert.equal(me1.data.teams[1].members.length, 3);
+  assert.equal(me1.data.teammates.length, 3);
+
+  // Malformed URI ID -> 400 invalid_id
+  const badUri = await api('/team/delegations/%E0%A4%A', {method: 'PATCH', token: u1.token, body: {title: 'x'}});
+  assert.equal(badUri.status, 400);
+  assert.equal(badUri.data.error, 'invalid_id');
+
+  // Invalid date / time / slot on POST /team/delegations -> 400
+  for (const badBody of [
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', date: 'bad-date'},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', date: '2026-02-30'},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', time: '25:00'},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', time: 'noon'},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', slot: 3},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', slot: -1},
+    {teamId: team1.id, toUserId: u2.user.id, title: 'تست', slot: '1'},
+  ]) {
+    const res = await api('/team/delegations', {method: 'POST', token: u1.token, body: badBody});
+    assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(badBody)}`);
+  }
+
+  const created = (await api('/team/delegations', {
+    method: 'POST',
+    token: u1.token,
+    body: {teamId: team1.id, toUserId: u2.user.id, title: 'گزارش', date: '2026-12-13', time: '10:00', slot: 0},
+  })).data.delegation;
+
+  // Invalid date / time / slot on sender PATCH -> 400
+  for (const badPatch of [{date: '2026-13-01'}, {time: '99:99'}, {slot: 5}]) {
+    const res = await api(`/team/delegations/${created.id}`, {method: 'PATCH', token: u1.token, body: badPatch});
+    assert.equal(res.status, 400);
+  }
+
+  // Empty reschedule on recipient PATCH -> 400 empty_reschedule
+  const emptyResched = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: u2.token,
+    body: {rescheduleDate: '', rescheduleTime: '   ', rescheduleNote: '  '},
+  });
+  assert.equal(emptyResched.status, 400);
+  assert.equal(emptyResched.data.error, 'empty_reschedule');
+
+  // Status update with empty reschedule fields is allowed
+  const statusWithEmptyResched = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: u2.token,
+    body: {status: 'done', rescheduleDate: '', rescheduleNote: ''},
+  });
+  assert.equal(statusWithEmptyResched.status, 200);
+  assert.equal(statusWithEmptyResched.data.delegation.status, 'done');
+});
+

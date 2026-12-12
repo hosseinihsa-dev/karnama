@@ -213,55 +213,77 @@ async function handleTeamAuth(request, db) {
   }, 201);
 }
 
+function parseValidDate(value) {
+  if (value === undefined || value === null) return {ok: true, value: null};
+  if (typeof value !== 'string') return {ok: false};
+  const trimmed = value.trim();
+  if (!trimmed) return {ok: true, value: null};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return {ok: false};
+  const [y, m, d] = trimmed.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return {ok: false};
+  return {ok: true, value: trimmed};
+}
+
+function parseValidTime(value) {
+  if (value === undefined || value === null) return {ok: true, value: null};
+  if (typeof value !== 'string') return {ok: false};
+  const trimmed = value.trim();
+  if (!trimmed) return {ok: true, value: null};
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) return {ok: false};
+  return {ok: true, value: trimmed};
+}
+
+function parseValidSlot(value) {
+  if (value === undefined || value === null) return {ok: true, value: null};
+  if (!Number.isSafeInteger(value) || value < 0 || value > 2) return {ok: false};
+  return {ok: true, value};
+}
+
 async function handleTeamMe(request, db, user) {
   if (request.method !== 'GET') return json({}, 405);
-  const {results: teamRows} = await db.prepare(
-    `SELECT t.id, t.name, t.created_by, t.invite_code, t.created_at
-     FROM teams t
+  const {results: rows} = await db.prepare(
+    `SELECT t.id AS team_id, t.name AS team_name, t.created_by, t.invite_code, t.created_at AS team_created_at,
+            u.id AS user_id, u.display_name, tm.joined_at
+     FROM team_members my
+     JOIN teams t ON t.id = my.team_id
      JOIN team_members tm ON tm.team_id = t.id
-     WHERE tm.user_id = ?
-     ORDER BY t.created_at ASC`
+     JOIN users u ON u.id = tm.user_id
+     WHERE my.user_id = ?
+     ORDER BY t.created_at ASC, tm.joined_at ASC`
   ).bind(user.id).all();
 
-  const teams = [];
+  const teamsMap = new Map();
   const teammates = [];
-  for (const t of teamRows || []) {
-    const {results: memberRows} = await db.prepare(
-      `SELECT u.id AS user_id, u.display_name, tm.joined_at
-       FROM team_members tm
-       JOIN users u ON u.id = tm.user_id
-       WHERE tm.team_id = ?
-       ORDER BY tm.joined_at ASC`
-    ).bind(t.id).all();
-
-    const members = (memberRows || []).map(m => ({
-      userId: m.user_id,
-      displayName: m.display_name,
-      joinedAt: m.joined_at,
-    }));
-
-    teams.push({
-      id: t.id,
-      name: t.name,
-      createdBy: t.created_by,
-      inviteCode: t.invite_code,
-      createdAt: t.created_at,
-      members,
+  for (const r of rows || []) {
+    let team = teamsMap.get(r.team_id);
+    if (!team) {
+      team = {
+        id: r.team_id,
+        name: r.team_name,
+        createdBy: r.created_by,
+        inviteCode: r.invite_code,
+        createdAt: r.team_created_at,
+        members: [],
+      };
+      teamsMap.set(r.team_id, team);
+    }
+    team.members.push({
+      userId: r.user_id,
+      displayName: r.display_name,
+      joinedAt: r.joined_at,
     });
-
-    for (const m of members) {
-      if (m.userId !== user.id) {
-        teammates.push({
-          userId: m.userId,
-          displayName: m.displayName,
-          teamId: t.id,
-          teamName: t.name,
-        });
-      }
+    if (r.user_id !== user.id) {
+      teammates.push({
+        userId: r.user_id,
+        displayName: r.display_name,
+        teamId: r.team_id,
+        teamName: r.team_name,
+      });
     }
   }
 
-  return json({user, teams, teammates});
+  return json({user, teams: Array.from(teamsMap.values()), teammates});
 }
 
 async function handleTeamCreate(request, db, user) {
@@ -373,9 +395,15 @@ async function handleDelegationsCollection(request, db, env, user) {
     if (!senderMember || !recipientMember) return json({error: 'not_team_member'}, 403);
 
     const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
-    const date = typeof body.date === 'string' && body.date.trim() ? body.date.trim().slice(0, 32) : null;
-    const time = typeof body.time === 'string' && body.time.trim() ? body.time.trim().slice(0, 16) : null;
-    const slot = body.slot === null || body.slot === undefined ? null : (Number.isSafeInteger(body.slot) ? body.slot : null);
+    const parsedDate = parseValidDate(body.date);
+    if (!parsedDate.ok) return json({error: 'invalid_date'}, 400);
+    const parsedTime = parseValidTime(body.time);
+    if (!parsedTime.ok) return json({error: 'invalid_time'}, 400);
+    const parsedSlot = parseValidSlot(body.slot);
+    if (!parsedSlot.ok) return json({error: 'invalid_slot'}, 400);
+    const date = parsedDate.value;
+    const time = parsedTime.value;
+    const slot = parsedSlot.value;
     const priority = body.priority === undefined ? 2 : body.priority;
     if (!Number.isSafeInteger(priority) || priority < 1 || priority > 3) return json({error: 'invalid_priority'}, 400);
 
@@ -450,14 +478,23 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     let nextReschedTime = existing.reschedule_time;
     let nextReschedNote = existing.reschedule_note;
     let nextReschedAt = existing.reschedule_at;
+    let rescheduleSubmitted = false;
     if (hasReschedule) {
-      nextReschedDate = typeof body.rescheduleDate === 'string' && body.rescheduleDate.trim()
+      const candDate = typeof body.rescheduleDate === 'string' && body.rescheduleDate.trim()
         ? body.rescheduleDate.trim().slice(0, 32) : null;
-      nextReschedTime = typeof body.rescheduleTime === 'string' && body.rescheduleTime.trim()
+      const candTime = typeof body.rescheduleTime === 'string' && body.rescheduleTime.trim()
         ? body.rescheduleTime.trim().slice(0, 16) : null;
-      nextReschedNote = typeof body.rescheduleNote === 'string'
+      const candNote = typeof body.rescheduleNote === 'string' && body.rescheduleNote.trim()
         ? body.rescheduleNote.trim().slice(0, 500) : null;
-      nextReschedAt = now;
+      if (!candDate && !candTime && !candNote) {
+        if (!hasStatus) return json({error: 'empty_reschedule'}, 400);
+      } else {
+        nextReschedDate = candDate;
+        nextReschedTime = candTime;
+        nextReschedNote = candNote;
+        nextReschedAt = now;
+        rescheduleSubmitted = true;
+      }
     }
 
     await db.prepare(
@@ -469,7 +506,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     ).run();
 
     const updated = formatDelegation(await getDelegationById(db, delegationId));
-    if (hasReschedule) {
+    if (rescheduleSubmitted) {
       await pushToUser(db, env, existing.from_user_id, {
         type: 'delegation-reschedule',
         id: updated.id,
@@ -503,15 +540,24 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   const nextNote = body.note !== undefined
     ? (typeof body.note === 'string' ? body.note.slice(0, 2000) : '')
     : existing.note;
-  const nextDate = body.date !== undefined
-    ? (typeof body.date === 'string' && body.date.trim() ? body.date.trim().slice(0, 32) : null)
-    : existing.date;
-  const nextTime = body.time !== undefined
-    ? (typeof body.time === 'string' && body.time.trim() ? body.time.trim().slice(0, 16) : null)
-    : existing.time;
-  const nextSlot = body.slot !== undefined
-    ? (Number.isSafeInteger(body.slot) ? body.slot : null)
-    : existing.slot;
+  let nextDate = existing.date;
+  if (body.date !== undefined) {
+    const parsedDate = parseValidDate(body.date);
+    if (!parsedDate.ok) return json({error: 'invalid_date'}, 400);
+    nextDate = parsedDate.value;
+  }
+  let nextTime = existing.time;
+  if (body.time !== undefined) {
+    const parsedTime = parseValidTime(body.time);
+    if (!parsedTime.ok) return json({error: 'invalid_time'}, 400);
+    nextTime = parsedTime.value;
+  }
+  let nextSlot = existing.slot;
+  if (body.slot !== undefined) {
+    const parsedSlot = parseValidSlot(body.slot);
+    if (!parsedSlot.ok) return json({error: 'invalid_slot'}, 400);
+    nextSlot = parsedSlot.value;
+  }
   let nextPriority = existing.priority;
   if (body.priority !== undefined) {
     if (!Number.isSafeInteger(body.priority) || body.priority < 1 || body.priority > 3) {
@@ -561,7 +607,15 @@ async function handleTeamRequest(request, env, path) {
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
 
   const itemMatch = /^\/team\/delegations\/([^/]+)$/.exec(path);
-  if (itemMatch) return handleDelegationItem(request, db, env, user, decodeURIComponent(itemMatch[1]));
+  if (itemMatch) {
+    let delegationId;
+    try {
+      delegationId = decodeURIComponent(itemMatch[1]);
+    } catch {
+      return json({error: 'invalid_id'}, 400);
+    }
+    return handleDelegationItem(request, db, env, user, delegationId);
+  }
 
   return json({}, 404);
 }

@@ -170,4 +170,18 @@ test('titleFrom strips matched assignee phrase and keeps backward compatibility'
   );
   assert.equal(ctx.titleFrom('خرید نان'), 'خرید نان');
   assert.equal(ctx.titleFrom('خرید نان', []), 'خرید نان');
+
+  // Exact span replacement preserves compound surname 'کریمی‌زاده'
+  const mentionCompound = ctx.assigneeMention('فایل برای کریمی‌زاده رو برای کریمی بفرست', teammates);
+  assert.equal(mentionCompound.status, 'matched');
+  assert.equal(mentionCompound.match.userId, karimi.userId);
+  assert.equal(mentionCompound.matchedText, 'برای کریمی');
+  assert.equal(
+    ctx.titleFrom('فایل برای کریمی‌زاده رو برای کریمی بفرستم', teammates),
+    'ارسال فایل برای کریمی‌زاده'
+  );
+  assert.equal(
+    ctx.titleFrom('فایل برای کریمی‌زاده رو برای کریمی بفرست', teammates),
+    'فایل برای کریمی‌زاده رو بفرست'
+  );
 });
