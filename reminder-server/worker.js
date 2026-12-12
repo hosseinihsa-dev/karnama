@@ -4,6 +4,8 @@ import webPush from 'web-push';
 const leadMs = 15 * 60_000;
 const shortLeadMs = 5 * 60_000;
 const dayMs = 86_400_000;
+const MAX_BODY_BYTES = 16384;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const json = (data, status = 200) => Response.json(data, {status});
 
 function nextReminder(schedule, now = Date.now()) {
@@ -32,12 +34,544 @@ function validSubscription(subscription) {
     && /^[\w-]{22}$/.test(subscription.keys?.auth);
 }
 
+function validTeamSubscription(subscription) {
+  if (typeof subscription?.endpoint !== 'string' || subscription.endpoint.length > 2048) return false;
+  const endpoint = URL.parse(subscription.endpoint);
+  return endpoint?.protocol === 'https:'
+    && !endpoint.username && !endpoint.password && Boolean(endpoint.hostname)
+    && typeof subscription.keys?.p256dh === 'string'
+    && /^[A-Za-z0-9+/_-]{80,100}={0,2}$/.test(subscription.keys.p256dh)
+    && typeof subscription.keys?.auth === 'string'
+    && /^[A-Za-z0-9+/_-]{20,32}={0,2}$/.test(subscription.keys.auth);
+}
+
+async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
+  if (Number(request.headers.get('Content-Length')) > maxBytes) return {ok: false, status: 413};
+  if (!request.body) return {ok: false, status: 400};
+  const reader = request.body.getReader();
+  try {
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let body = '';
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        return {ok: false, status: 413};
+      }
+      body += decoder.decode(value, {stream: true});
+    }
+    return {ok: true, data: JSON.parse(body + decoder.decode())};
+  } catch {
+    return {ok: false, status: 400};
+  }
+}
+
+async function sendPushNotification(subscription, payload, env, {TTL = 60, urgency = 'high', timeoutMs = 5000} = {}) {
+  const {VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY} = env;
+  const details = webPush.generateRequestDetails(subscription, JSON.stringify(payload), {
+    vapidDetails: {subject: VAPID_SUBJECT, publicKey: VAPID_PUBLIC_KEY, privateKey: VAPID_PRIVATE_KEY},
+    TTL,
+    urgency,
+  });
+  const headers = new Headers(details.headers);
+  headers.delete('Content-Length');
+  return fetch(details.endpoint, {
+    method: details.method,
+    headers,
+    body: details.body,
+    redirect: 'manual',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(String(value));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomHex(byteLength = 32) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomCode(length = 8) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+}
+
+function formatDelegation(row) {
+  return {
+    id: row.id,
+    teamId: row.team_id,
+    teamName: row.team_name,
+    fromUserId: row.from_user_id,
+    fromName: row.from_name,
+    toUserId: row.to_user_id,
+    toName: row.to_name,
+    title: row.title,
+    note: row.note || '',
+    date: row.date || null,
+    time: row.time || null,
+    slot: row.slot ?? null,
+    priority: row.priority ?? 2,
+    status: row.status || 'pending',
+    rescheduleDate: row.reschedule_date || null,
+    rescheduleTime: row.reschedule_time || null,
+    rescheduleNote: row.reschedule_note || null,
+    rescheduleAt: row.reschedule_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at || null,
+  };
+}
+
+const DELEGATION_SELECT = `
+  SELECT dt.*, t.name AS team_name, fu.display_name AS from_name, tu.display_name AS to_name
+  FROM delegated_tasks dt
+  JOIN teams t ON t.id = dt.team_id
+  JOIN users fu ON fu.id = dt.from_user_id
+  JOIN users tu ON tu.id = dt.to_user_id
+`;
+
+async function getDelegationById(db, id) {
+  return db.prepare(`${DELEGATION_SELECT} WHERE dt.id = ?`).bind(id).first();
+}
+
+async function authenticateTeamUser(request, db) {
+  const match = /^Bearer\s+([A-Za-z0-9._-]+)$/.exec(request.headers.get('Authorization') || '');
+  if (!match) return null;
+  const tokenHash = await sha256Hex(match[1]);
+  const row = await db.prepare(
+    'SELECT u.id, u.display_name, u.created_at FROM user_tokens ut JOIN users u ON u.id = ut.user_id WHERE ut.token_hash = ?'
+  ).bind(tokenHash).first();
+  if (!row) return null;
+  return {id: row.id, displayName: row.display_name, createdAt: row.created_at};
+}
+
+async function pushToUser(db, env, userId, payload) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
+  const {results} = await db.prepare('SELECT id, subscription_json FROM push_devices WHERE user_id = ?').bind(userId).all();
+  for (const device of results || []) {
+    try {
+      const subscription = JSON.parse(device.subscription_json);
+      const response = await sendPushNotification(subscription, payload, {
+        ...env,
+        VAPID_SUBJECT: env.VAPID_SUBJECT || 'mailto:noreply@karnama.app',
+      }, {TTL: 86400, urgency: 'high'});
+      if (response && [404, 410].includes(response.status)) {
+        await db.prepare('DELETE FROM push_devices WHERE id = ?').bind(device.id).run();
+      }
+    } catch (error) {
+      console.error('team push failed', error?.name || 'Error');
+    }
+  }
+}
+
+async function handleTeamAuth(request, db) {
+  if (request.method !== 'POST') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const label = typeof body.label === 'string' ? body.label.trim().slice(0, 60) : null;
+  const now = new Date().toISOString();
+
+  if (typeof body.recoveryCode === 'string' && body.recoveryCode.trim()) {
+    const recoveryHash = await sha256Hex(body.recoveryCode.trim().toUpperCase());
+    const user = await db.prepare('SELECT id, display_name, created_at FROM users WHERE recovery_hash = ?')
+      .bind(recoveryHash).first();
+    if (!user) return json({error: 'invalid_recovery_code'}, 401);
+    const token = randomHex(32);
+    const tokenHash = await sha256Hex(token);
+    await db.prepare('INSERT INTO user_tokens (token_hash, user_id, label, created_at) VALUES (?, ?, ?, ?)')
+      .bind(tokenHash, user.id, label, now).run();
+    return json({user: {id: user.id, displayName: user.display_name, createdAt: user.created_at}, token});
+  }
+
+  const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+  if (!displayName || displayName.length > 60) return json({error: 'invalid_display_name'}, 400);
+
+  const userId = crypto.randomUUID();
+  const rawCode = randomCode(8);
+  const recoveryCode = `KRN-${rawCode.slice(0, 4)}-${rawCode.slice(4)}`;
+  const recoveryHash = await sha256Hex(recoveryCode);
+  const token = randomHex(32);
+  const tokenHash = await sha256Hex(token);
+
+  await db.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)')
+    .bind(userId, displayName, recoveryHash, now).run();
+  await db.prepare('INSERT INTO user_tokens (token_hash, user_id, label, created_at) VALUES (?, ?, ?, ?)')
+    .bind(tokenHash, userId, label, now).run();
+
+  return json({
+    user: {id: userId, displayName, createdAt: now},
+    token,
+    recoveryCode,
+  }, 201);
+}
+
+async function handleTeamMe(request, db, user) {
+  if (request.method !== 'GET') return json({}, 405);
+  const {results: teamRows} = await db.prepare(
+    `SELECT t.id, t.name, t.created_by, t.invite_code, t.created_at
+     FROM teams t
+     JOIN team_members tm ON tm.team_id = t.id
+     WHERE tm.user_id = ?
+     ORDER BY t.created_at ASC`
+  ).bind(user.id).all();
+
+  const teams = [];
+  const teammates = [];
+  for (const t of teamRows || []) {
+    const {results: memberRows} = await db.prepare(
+      `SELECT u.id AS user_id, u.display_name, tm.joined_at
+       FROM team_members tm
+       JOIN users u ON u.id = tm.user_id
+       WHERE tm.team_id = ?
+       ORDER BY tm.joined_at ASC`
+    ).bind(t.id).all();
+
+    const members = (memberRows || []).map(m => ({
+      userId: m.user_id,
+      displayName: m.display_name,
+      joinedAt: m.joined_at,
+    }));
+
+    teams.push({
+      id: t.id,
+      name: t.name,
+      createdBy: t.created_by,
+      inviteCode: t.invite_code,
+      createdAt: t.created_at,
+      members,
+    });
+
+    for (const m of members) {
+      if (m.userId !== user.id) {
+        teammates.push({
+          userId: m.userId,
+          displayName: m.displayName,
+          teamId: t.id,
+          teamName: t.name,
+        });
+      }
+    }
+  }
+
+  return json({user, teams, teammates});
+}
+
+async function handleTeamCreate(request, db, user) {
+  if (request.method !== 'POST') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const name = typeof parsed.data?.name === 'string' ? parsed.data.name.trim() : '';
+  if (!name || name.length > 80) return json({error: 'invalid_team_name'}, 400);
+
+  const id = crypto.randomUUID();
+  const inviteCode = randomCode(8);
+  const now = new Date().toISOString();
+
+  await db.prepare('INSERT INTO teams (id, name, created_by, invite_code, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, name, user.id, inviteCode, now).run();
+  await db.prepare('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)')
+    .bind(id, user.id, now).run();
+
+  return json({team: {id, name, createdBy: user.id, inviteCode, createdAt: now}}, 201);
+}
+
+async function handleTeamJoin(request, db, user) {
+  if (request.method !== 'POST') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const inviteCode = typeof parsed.data?.inviteCode === 'string' ? parsed.data.inviteCode.trim().toUpperCase() : '';
+  if (!inviteCode) return json({error: 'invalid_invite_code'}, 400);
+
+  const team = await db.prepare('SELECT id, name, created_by, invite_code, created_at FROM teams WHERE invite_code = ?')
+    .bind(inviteCode).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+
+  const now = new Date().toISOString();
+  await db.prepare('INSERT OR IGNORE INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)')
+    .bind(team.id, user.id, now).run();
+
+  return json({
+    team: {
+      id: team.id,
+      name: team.name,
+      createdBy: team.created_by,
+      inviteCode: team.invite_code,
+      createdAt: team.created_at,
+    },
+  });
+}
+
+async function handleTeamPush(request, db, user) {
+  if (request.method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return json({}, parsed.status);
+    const subscription = parsed.data?.subscription;
+    if (!validTeamSubscription(subscription)) return json({error: 'invalid_subscription'}, 400);
+
+    const id = await sha256Hex(`${user.id}:${subscription.endpoint}`);
+    const now = new Date().toISOString();
+    await db.prepare(
+      `INSERT INTO push_devices (id, user_id, subscription_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET subscription_json = excluded.subscription_json, updated_at = excluded.updated_at`
+    ).bind(id, user.id, JSON.stringify(subscription), now).run();
+    return json({ok: true, id});
+  }
+
+  if (request.method === 'DELETE') {
+    let endpoint = '';
+    if (request.body) {
+      const parsed = await readJsonBody(request);
+      if (!parsed.ok) return json({}, parsed.status);
+      endpoint = parsed.data?.endpoint || parsed.data?.subscription?.endpoint || '';
+    }
+    if (typeof endpoint === 'string' && endpoint) {
+      const id = await sha256Hex(`${user.id}:${endpoint}`);
+      await db.prepare('DELETE FROM push_devices WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+    } else {
+      await db.prepare('DELETE FROM push_devices WHERE user_id = ?').bind(user.id).run();
+    }
+    return json({ok: true});
+  }
+
+  return json({}, 405);
+}
+
+async function handleDelegationsCollection(request, db, env, user) {
+  if (request.method === 'GET') {
+    const {results: inboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.to_user_id = ? ORDER BY dt.created_at DESC`)
+      .bind(user.id).all();
+    const {results: outboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.from_user_id = ? ORDER BY dt.created_at DESC`)
+      .bind(user.id).all();
+    return json({
+      inbox: (inboxRows || []).map(formatDelegation),
+      outbox: (outboxRows || []).map(formatDelegation),
+    });
+  }
+
+  if (request.method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return json({}, parsed.status);
+    const body = parsed.data || {};
+    const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+    const toUserId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!teamId || !toUserId || !title || title.length > 500) return json({error: 'invalid_delegation'}, 400);
+
+    const senderMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+      .bind(teamId, user.id).first();
+    const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+      .bind(teamId, toUserId).first();
+    if (!senderMember || !recipientMember) return json({error: 'not_team_member'}, 403);
+
+    const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
+    const date = typeof body.date === 'string' && body.date.trim() ? body.date.trim().slice(0, 32) : null;
+    const time = typeof body.time === 'string' && body.time.trim() ? body.time.trim().slice(0, 16) : null;
+    const slot = body.slot === null || body.slot === undefined ? null : (Number.isSafeInteger(body.slot) ? body.slot : null);
+    const priority = body.priority === undefined ? 2 : body.priority;
+    if (!Number.isSafeInteger(priority) || priority < 1 || priority > 3) return json({error: 'invalid_priority'}, 400);
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await db.prepare(
+      `INSERT INTO delegated_tasks
+       (id, team_id, from_user_id, to_user_id, title, note, date, time, slot, priority, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).bind(id, teamId, user.id, toUserId, title, note, date, time, slot, priority, now, now).run();
+
+    const row = await getDelegationById(db, id);
+    const delegation = formatDelegation(row);
+    await pushToUser(db, env, toUserId, {
+      type: 'delegation',
+      id: delegation.id,
+      fromName: delegation.fromName,
+      toName: delegation.toName,
+      title: delegation.title,
+      teamName: delegation.teamName,
+    });
+    return json({delegation}, 201);
+  }
+
+  return json({}, 405);
+}
+
+const RECIPIENT_FORBIDDEN_FIELDS = ['title', 'note', 'date', 'time', 'slot', 'priority', 'clearReschedule', 'teamId', 'toUserId'];
+
+async function handleDelegationItem(request, db, env, user, delegationId) {
+  const existing = await getDelegationById(db, delegationId);
+  if (!existing) return json({error: 'not_found'}, 404);
+
+  const isSender = existing.from_user_id === user.id;
+  const isRecipient = existing.to_user_id === user.id;
+  if (!isSender && !isRecipient) return json({error: 'forbidden'}, 403);
+
+  if (request.method === 'DELETE') {
+    if (!isSender) return json({error: 'forbidden'}, 403);
+    await db.prepare('DELETE FROM delegated_tasks WHERE id = ?').bind(delegationId).run();
+    return json({ok: true, id: delegationId});
+  }
+
+  if (request.method !== 'PATCH') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const now = new Date().toISOString();
+
+  if (!isSender) {
+    for (const field of RECIPIENT_FORBIDDEN_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(body, field) && body[field] !== undefined) {
+        return json({error: 'recipient_read_only'}, 403);
+      }
+    }
+
+    const hasStatus = body.status !== undefined;
+    const hasReschedule = body.rescheduleDate !== undefined
+      || body.rescheduleTime !== undefined
+      || body.rescheduleNote !== undefined;
+    if (!hasStatus && !hasReschedule) return json({error: 'empty_patch'}, 400);
+
+    let nextStatus = existing.status;
+    let nextCompletedAt = existing.completed_at;
+    if (hasStatus) {
+      if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
+      nextStatus = body.status;
+      nextCompletedAt = nextStatus === 'done' ? now : null;
+    }
+
+    let nextReschedDate = existing.reschedule_date;
+    let nextReschedTime = existing.reschedule_time;
+    let nextReschedNote = existing.reschedule_note;
+    let nextReschedAt = existing.reschedule_at;
+    if (hasReschedule) {
+      nextReschedDate = typeof body.rescheduleDate === 'string' && body.rescheduleDate.trim()
+        ? body.rescheduleDate.trim().slice(0, 32) : null;
+      nextReschedTime = typeof body.rescheduleTime === 'string' && body.rescheduleTime.trim()
+        ? body.rescheduleTime.trim().slice(0, 16) : null;
+      nextReschedNote = typeof body.rescheduleNote === 'string'
+        ? body.rescheduleNote.trim().slice(0, 500) : null;
+      nextReschedAt = now;
+    }
+
+    await db.prepare(
+      `UPDATE delegated_tasks
+       SET status = ?, completed_at = ?, reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      nextStatus, nextCompletedAt, nextReschedDate, nextReschedTime, nextReschedNote, nextReschedAt, now, delegationId
+    ).run();
+
+    const updated = formatDelegation(await getDelegationById(db, delegationId));
+    if (hasReschedule) {
+      await pushToUser(db, env, existing.from_user_id, {
+        type: 'delegation-reschedule',
+        id: updated.id,
+        fromName: updated.fromName,
+        toName: updated.toName,
+        title: updated.title,
+        teamName: updated.teamName,
+      });
+    }
+    if (hasStatus && nextStatus === 'done') {
+      await pushToUser(db, env, existing.from_user_id, {
+        type: 'delegation-done',
+        id: updated.id,
+        fromName: updated.fromName,
+        toName: updated.toName,
+        title: updated.title,
+        teamName: updated.teamName,
+      });
+    }
+    return json({delegation: updated});
+  }
+
+  // Sender update
+  let nextTitle = existing.title;
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 500) {
+      return json({error: 'invalid_title'}, 400);
+    }
+    nextTitle = body.title.trim();
+  }
+  const nextNote = body.note !== undefined
+    ? (typeof body.note === 'string' ? body.note.slice(0, 2000) : '')
+    : existing.note;
+  const nextDate = body.date !== undefined
+    ? (typeof body.date === 'string' && body.date.trim() ? body.date.trim().slice(0, 32) : null)
+    : existing.date;
+  const nextTime = body.time !== undefined
+    ? (typeof body.time === 'string' && body.time.trim() ? body.time.trim().slice(0, 16) : null)
+    : existing.time;
+  const nextSlot = body.slot !== undefined
+    ? (Number.isSafeInteger(body.slot) ? body.slot : null)
+    : existing.slot;
+  let nextPriority = existing.priority;
+  if (body.priority !== undefined) {
+    if (!Number.isSafeInteger(body.priority) || body.priority < 1 || body.priority > 3) {
+      return json({error: 'invalid_priority'}, 400);
+    }
+    nextPriority = body.priority;
+  }
+  let nextStatus = existing.status;
+  let nextCompletedAt = existing.completed_at;
+  if (body.status !== undefined) {
+    if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
+    nextStatus = body.status;
+    nextCompletedAt = nextStatus === 'done' ? (existing.completed_at || now) : null;
+  }
+
+  const clearResched = body.clearReschedule === true;
+  await db.prepare(
+    `UPDATE delegated_tasks
+     SET title = ?, note = ?, date = ?, time = ?, slot = ?, priority = ?, status = ?, completed_at = ?,
+         reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
+     WHERE id = ?`
+  ).bind(
+    nextTitle, nextNote, nextDate, nextTime, nextSlot, nextPriority, nextStatus, nextCompletedAt,
+    clearResched ? null : existing.reschedule_date,
+    clearResched ? null : existing.reschedule_time,
+    clearResched ? null : existing.reschedule_note,
+    clearResched ? null : existing.reschedule_at,
+    now, delegationId
+  ).run();
+
+  const updated = formatDelegation(await getDelegationById(db, delegationId));
+  return json({delegation: updated});
+}
+
+async function handleTeamRequest(request, env, path) {
+  const db = env.DB;
+  if (!db) return json({error: 'db_unavailable'}, 503);
+  if (path === '/team/auth') return handleTeamAuth(request, db);
+
+  const user = await authenticateTeamUser(request, db);
+  if (!user) return json({error: 'unauthorized'}, 401);
+
+  if (path === '/team/me') return handleTeamMe(request, db, user);
+  if (path === '/team/teams') return handleTeamCreate(request, db, user);
+  if (path === '/team/join') return handleTeamJoin(request, db, user);
+  if (path === '/team/push') return handleTeamPush(request, db, user);
+  if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
+
+  const itemMatch = /^\/team\/delegations\/([^/]+)$/.exec(path);
+  if (itemMatch) return handleDelegationItem(request, db, env, user, decodeURIComponent(itemMatch[1]));
+
+  return json({}, 404);
+}
+
 export default {
   async fetch(request, env) {
     if (request.headers.get('Origin') !== env.APP_ORIGIN) return json({}, 403);
     const headers = {
       'Access-Control-Allow-Origin': env.APP_ORIGIN,
-      'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Cache-Control': 'no-store',
       Vary: 'Origin',
@@ -47,6 +581,8 @@ export default {
     if (request.method === 'OPTIONS') result = new Response(null, {status:204});
     else if (path === '/key' && request.method === 'GET') {
       result = env.VAPID_PUBLIC_KEY ? json({publicKey:env.VAPID_PUBLIC_KEY}) : json({}, 503);
+    } else if (path === '/team' || path.startsWith('/team/')) {
+      result = await handleTeamRequest(request, env, path);
     } else if (path !== '/schedule') result = json({}, 404);
     else if (!['GET','PUT','DELETE'].includes(request.method)) result = json({}, 405);
     else {
@@ -73,26 +609,9 @@ export class ReminderDevice extends DurableObject {
       await storage.delete('diagnostic');
       return json({});
     }
-    if (!request.body) return json({}, 400);
-    let payload;
-    const reader = request.body.getReader();
-    try {
-      const decoder = new TextDecoder();
-      let bytes = 0;
-      let body = '';
-      for (;;) {
-        const {done, value} = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > 16384) {
-          await reader.cancel();
-          return json({}, 413);
-        }
-        body += decoder.decode(value, {stream:true});
-      }
-      payload = JSON.parse(body + decoder.decode());
-    } catch { return json({}, 400); }
-    const {subscription, times} = payload || {};
+    const parsed = await readJsonBody(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return json({}, parsed.status);
+    const {subscription, times} = parsed.data || {};
     if (!validSubscription(subscription) || !Array.isArray(times) || times.length > 256
       || !times.every(Number.isSafeInteger)) return json({}, 400);
     const now = Date.now();
@@ -130,18 +649,11 @@ export class ReminderDevice extends DurableObject {
     const next = nextReminder(schedule, now);
     if (!next || next.at > now) return this.store(schedule);
     const {due, minutes} = next;
-    const {VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY} = this.env;
     let response;
     try {
-      const details = webPush.generateRequestDetails(schedule.subscription, JSON.stringify({due, minutes}), {
-        vapidDetails:{subject:VAPID_SUBJECT, publicKey:VAPID_PUBLIC_KEY, privateKey:VAPID_PRIVATE_KEY},
-        TTL:Math.ceil((due-now-(minutes === 15 ? shortLeadMs : 0))/1000), urgency:'high',
-      });
-      const headers = new Headers(details.headers);
-      headers.delete('Content-Length');
-      response = await fetch(details.endpoint, {
-        method:details.method, headers, body:details.body, redirect:'manual',
-        signal:AbortSignal.timeout(5000),
+      response = await sendPushNotification(schedule.subscription, {due, minutes}, this.env, {
+        TTL: Math.ceil((due - now - (minutes === 15 ? shortLeadMs : 0)) / 1000),
+        urgency: 'high',
       });
       console.log('push response', response.status);
       await storage.put('diagnostic', {at:now, due, minutes, status:response.status});
