@@ -211,6 +211,16 @@ async function syncTeamPush({ requestPermission = false } = {}) {
   return { ok: true, subscription: subJson };
 }
 
+function toClientPriority(serverPriority) {
+  if (!Number.isInteger(serverPriority)) return 1;
+  return Math.min(2, Math.max(0, serverPriority - 1));
+}
+
+function toServerPriority(clientPriority) {
+  if (!Number.isInteger(clientPriority)) return 2;
+  return Math.min(3, Math.max(1, clientPriority + 1));
+}
+
 async function createDelegation(payload) {
   const body = {
     teamId: String(payload?.teamId || '').trim(),
@@ -220,7 +230,7 @@ async function createDelegation(payload) {
     date: payload?.date || null,
     time: payload?.time || null,
     slot: Number.isInteger(payload?.slot) ? payload.slot : null,
-    priority: Number.isInteger(payload?.priority) ? Math.min(3, Math.max(1, payload.priority)) : 2,
+    priority: toServerPriority(payload?.priority),
   };
   const data = await teamRequest('/team/delegations', {
     method: 'POST',
@@ -292,9 +302,11 @@ async function proposeDelegatedReschedule(delegationId, { date, time, note } = {
 
 async function updateDelegation(delegationId, patch) {
   const rawId = String(delegationId || '').replace(/^del-/, '');
+  const body = { ...(patch || {}) };
+  if (body.priority !== undefined) body.priority = toServerPriority(body.priority);
   const data = await teamRequest('/team/delegations/' + encodeURIComponent(rawId), {
     method: 'PATCH',
-    body: JSON.stringify(patch || {}),
+    body: JSON.stringify(body),
   });
   if (data.delegation) syncDelegationItem(data.delegation);
   saveTeam();
@@ -321,7 +333,7 @@ function delegatedInboxTasks() {
     title: d.title,
     note: d.note || '',
     c: 4,
-    p: Number.isInteger(d.priority) ? d.priority : 1,
+    p: toClientPriority(d.priority),
     s: Number.isInteger(d.slot) ? d.slot : (d.time && typeof slotOfTime === 'function' ? slotOfTime(d.time) : 1),
     date: d.date || fallbackDate,
     time: d.time || null,

@@ -74,18 +74,34 @@ test('delegatedInboxTasks converts TEAM.inbox items into valid Karnama work task
         slot: 0,
         priority: 2,
         status: 'done'
+      },
+      {
+        id: '125',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'آرشیو مستندات',
+        note: '',
+        date: '${today}',
+        time: null,
+        slot: 2,
+        priority: 3,
+        status: 'pending'
       }
     ];
   `);
 
   const tasks = JSON.parse(h.eval('JSON.stringify(delegatedInboxTasks())'));
-  assert.equal(tasks.length, 2);
+  assert.equal(tasks.length, 3);
   assert.deepEqual(tasks[0], {
     id: 'del-123',
     title: 'ارسال گزارش سه‌ماهه',
     note: 'با جزئیات فروش',
     c: 4,
-    p: 1,
+    p: 0,
     s: 2,
     date: today,
     time: '19:30',
@@ -99,8 +115,11 @@ test('delegatedInboxTasks converts TEAM.inbox items into valid Karnama work task
   assert.equal(tasks[0].meta.delegated.fromName, 'عباسی');
   assert.equal(tasks[1].id, 'del-124');
   assert.equal(tasks[1].s, 0);
+  assert.equal(tasks[1].p, 1);
   assert.equal(tasks[1].done, true);
   assert.equal(tasks[1].meta.domain, 'work');
+  assert.equal(tasks[2].id, 'del-125');
+  assert.equal(tasks[2].p, 2);
 });
 
 test('tasksInSpace merges delegated inbox tasks in work space and excludes them in home space', () => {
@@ -585,4 +604,82 @@ test('sw.js notificationclick posts team-sync message to open window client', as
   assert.equal(closed, true);
   assert.equal(focused, true);
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ type: 'team-sync', delegationType: 'delegation', id: 'd-5' }]);
+});
+
+test('createDelegation and updateDelegation map Karnama priority (0..2) to server priority (1..3)', async () => {
+  const sent = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts) => {
+      sent.push({ url, method: opts?.method, body: JSON.parse(opts.body) });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          delegation: {
+            id: 'd-map',
+            teamId: 't1',
+            teamName: 'فنی',
+            fromUserId: 'u1',
+            fromName: 'علی',
+            toUserId: 'u2',
+            toName: 'سارا',
+            title: 'گزارش',
+            note: '',
+            date: '2026-12-12',
+            time: null,
+            slot: 1,
+            priority: JSON.parse(opts.body).priority ?? 2,
+            status: 'pending',
+          },
+        }),
+      };
+    },
+  });
+  h.eval("TEAM.token = 'tok-1';");
+
+  await h.context.createDelegation({ teamId: 't1', toUserId: 'u2', title: 'فوری', priority: 0 });
+  assert.equal(sent[0].body.priority, 1);
+
+  await h.context.createDelegation({ teamId: 't1', toUserId: 'u2', title: 'عادی', priority: 1 });
+  assert.equal(sent[1].body.priority, 2);
+
+  await h.context.createDelegation({ teamId: 't1', toUserId: 'u2', title: 'آزاد', priority: 2 });
+  assert.equal(sent[2].body.priority, 3);
+
+  await h.context.updateDelegation('d-map', { priority: 0 });
+  assert.equal(sent[3].body.priority, 1);
+
+  await h.context.updateDelegation('d-map', { title: 'بدون تغییر اولویت' });
+  assert.equal('priority' in sent[4].body, false);
+});
+
+test('patch ignores del-* ids without mutating TEAM.inbox, S.tasks, storage, or triggering render', () => {
+  let setCalls = 0;
+  const h = createHarness({
+    storageOverride: {
+      getItem: () => null,
+      setItem: () => { setCalls++; },
+      removeItem: () => {},
+    },
+  });
+  const today = h.eval('TODAY()');
+  h.eval(`
+    S.tasks = [{ id: 1, title: 'کار محلی', c: 4, p: 1, s: 1, date: '${today}', done: false }];
+    TEAM.inbox = [{
+      id: '123', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'عباسی',
+      toUserId: 'u2', toName: 'رضا', title: 'گزارش', note: '', date: '${today}',
+      time: null, slot: 1, priority: 1, status: 'pending'
+    }];
+  `);
+  const rendersBefore = h.getRenderCount();
+  const setsBefore = setCalls;
+
+  h.eval("patch('del-123', { title: 'تغییر غیرمجاز', done: true })");
+
+  assert.equal(h.eval("TEAM.inbox[0].title"), 'گزارش');
+  assert.equal(h.eval("TEAM.inbox[0].status"), 'pending');
+  assert.equal(h.eval("byId('del-123').title"), 'گزارش');
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(setCalls, setsBefore);
+  assert.equal(h.getRenderCount(), rendersBefore);
 });

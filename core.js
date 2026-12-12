@@ -692,7 +692,7 @@ function toast(msg,ms=3800,actionLabel=null,action=null){
   clearTimeout(toast._t);toast._t=setTimeout(()=>e.classList.remove('show'),ms);
 }
 const byId=id=>id==null?undefined:S.tasks.find(t=>String(t.id)===String(id))||(typeof delegatedInboxTasks==='function'?delegatedInboxTasks().find(t=>String(t.id)===String(id)):undefined);
-function patch(id,ch){const t=byId(id);if(t)Object.assign(t,ch);save();render()}
+function patch(id,ch){if(String(id).startsWith('del-'))return;const t=byId(id);if(t)Object.assign(t,ch);save();render()}
 function toggle(id,k){
   if(String(id).startsWith('del-')){
     if(typeof toggleDelegatedDone==='function')Promise.resolve(toggleDelegatedDone(String(id).slice(4))).catch(()=>{});
