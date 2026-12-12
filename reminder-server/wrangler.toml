@@ -20,5 +20,5 @@ new_sqlite_classes = ["ReminderDevice"]
 [[d1_databases]]
 binding = "DB"
 database_name = "karnama-team"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "0fe3ebe1-d928-425b-8d40-b3acb5356e81"
 
