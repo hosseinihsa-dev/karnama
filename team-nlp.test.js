@@ -1,0 +1,173 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const ctx = vm.createContext({
+  Date,
+  Intl,
+  crypto: require('node:crypto').webcrypto,
+  localStorage: { getItem: () => null, setItem: () => {} },
+});
+vm.runInContext(fs.readFileSync('core.js', 'utf8'), ctx);
+
+const karimi = { userId: 'u1', displayName: 'کریمی', teamId: 't1', teamName: 'فنی' };
+const rezaei = { userId: 'u2', displayName: 'رضایی', teamId: 't1', teamName: 'فنی' };
+const ahmadi = { userId: 'u3', displayName: 'احمدی', teamId: 't2', teamName: 'پشتیبانی' };
+const ali = { userId: 'u4', displayName: 'علی', teamId: 't1', teamName: 'فنی' };
+const aliRezaei = { userId: 'u5', displayName: 'علی رضایی', teamId: 't1', teamName: 'فنی' };
+const hediye = { userId: 'u6', displayName: 'هدیه', teamId: 't1', teamName: 'فنی' };
+const elahe = { userId: 'u7', displayName: 'الهه', teamId: 't1', teamName: 'فنی' };
+const drKarimi = { userId: 'u8', displayName: 'دکتر کریمی', teamId: 't2', teamName: 'پشتیبانی' };
+
+const mousaviGrafik = { userId: 'u10', displayName: 'موسوی', teamId: 'tg', teamName: 'گرافیک' };
+const mousaviFani = { userId: 'u11', displayName: 'موسوی', teamId: 'tf', teamName: 'فنی' };
+
+const teammates = [karimi, rezaei, ahmadi, ali, aliRezaei, hediye, elahe];
+const teammatesWithDuplicate = [karimi, mousaviGrafik, mousaviFani];
+
+const plain=v=>JSON.parse(JSON.stringify(v));
+
+test('assigneeMention returns none when teammates empty or missing or no match', () => {
+  assert.deepEqual(plain(ctx.assigneeMention('گزارش برای کریمی', [])), {
+    status: 'none',
+    match: null,
+    candidates: [],
+    matchedText: '',
+  });
+  assert.deepEqual(plain(ctx.assigneeMention('گزارش برای کریمی')), {
+    status: 'none',
+    match: null,
+    candidates: [],
+    matchedText: '',
+  });
+  assert.deepEqual(plain(ctx.assigneeMention('خرید نان فردا', teammates)), {
+    status: 'none',
+    match: null,
+    candidates: [],
+    matchedText: '',
+  });
+});
+
+test('assigneeMention matches prepositions, honorifics, and returns matchedText', () => {
+  const res = ctx.assigneeMention('گزارش هفتگی رو برای آقای کریمی فردا ساعت ۱۰ ثبت کن', teammates);
+  assert.equal(res.status, 'matched');
+  assert.equal(res.match.userId, karimi.userId);
+  assert.equal(res.candidates.length, 1);
+  assert.equal(res.matchedText, 'برای آقای کریمی');
+
+  const resBe = ctx.assigneeMention('ارسال فاکتور به خانم رضایی', teammates);
+  assert.equal(resBe.status, 'matched');
+  assert.equal(resBe.match.userId, rezaei.userId);
+  assert.equal(resBe.matchedText, 'به خانم رضایی');
+
+  const resVase = ctx.assigneeMention('طراحی پوستر واسه دکتر احمدی', teammates);
+  assert.equal(resVase.status, 'matched');
+  assert.equal(resVase.match.userId, ahmadi.userId);
+  assert.equal(resVase.matchedText, 'واسه دکتر احمدی');
+
+  const resBare = ctx.assigneeMention('پیگیری قرارداد برای کریمی', teammates);
+  assert.equal(resBare.status, 'matched');
+  assert.equal(resBare.match.userId, karimi.userId);
+  assert.equal(resBare.matchedText, 'برای کریمی');
+});
+
+test('assigneeMention normalizes Arabic/Persian variants, ZWNJ, and diacritics while preserving matchedText span', () => {
+  const res = ctx.assigneeMention('گزارش برای\u200cآقای كریمیِ فردا', teammates);
+  assert.equal(res.status, 'matched');
+  assert.equal(res.match.userId, karimi.userId);
+  assert.equal(res.matchedText, 'برای\u200cآقای كریمیِ');
+
+  const resYe = ctx.assigneeMention('ارسال فایل به هديه', teammates);
+  assert.equal(resYe.status, 'matched');
+  assert.equal(resYe.match.userId, hediye.userId);
+  assert.equal(resYe.matchedText, 'به هديه');
+
+  const resHeh = ctx.assigneeMention('ارسال فایل به الهۀ', teammates);
+  assert.equal(resHeh.status, 'matched');
+  assert.equal(resHeh.match.userId, elahe.userId);
+  assert.equal(resHeh.matchedText, 'به الهۀ');
+});
+
+test('assigneeMention prefers longest displayName match and enforces word boundaries', () => {
+  const resLong = ctx.assigneeMention('گزارش برای علی رضایی فردا', teammates);
+  assert.equal(resLong.status, 'matched');
+  assert.equal(resLong.match.userId, aliRezaei.userId);
+  assert.equal(resLong.matchedText, 'برای علی رضایی');
+
+  const resDr = ctx.assigneeMention('ارسال فایل برای دکتر کریمی', [...teammates, drKarimi]);
+  assert.equal(resDr.status, 'matched');
+  assert.equal(resDr.match.userId, drKarimi.userId);
+  assert.equal(resDr.matchedText, 'برای دکتر کریمی');
+
+  const resBoundary = ctx.assigneeMention('گزارش برای کریمیان فردا', teammates);
+  assert.equal(resBoundary.status, 'none');
+  assert.equal(resBoundary.matchedText, '');
+});
+
+test('assigneeMention reports ambiguous when duplicate displayName matches across teams', () => {
+  const res = ctx.assigneeMention('طراحی بنر برای موسوی', teammatesWithDuplicate);
+  assert.equal(res.status, 'ambiguous');
+  assert.equal(res.match, null);
+  assert.equal(res.candidates.length, 2);
+  assert.deepEqual(plain(res.candidates.map(c => c.teamId)), ['tg', 'tf']);
+  assert.equal(res.matchedText, 'برای موسوی');
+});
+
+test('assigneeMention disambiguates duplicate displayName with team qualifier', () => {
+  const res1 = ctx.assigneeMention('گزارش برای موسوی در تیم گرافیک', teammatesWithDuplicate);
+  assert.equal(res1.status, 'matched');
+  assert.equal(res1.match.userId, mousaviGrafik.userId);
+  assert.equal(res1.match.teamId, 'tg');
+  assert.equal(res1.matchedText, 'برای موسوی در تیم گرافیک');
+
+  const res2 = ctx.assigneeMention('گزارش برای موسوی توی تیم فنی', teammatesWithDuplicate);
+  assert.equal(res2.status, 'matched');
+  assert.equal(res2.match.userId, mousaviFani.userId);
+  assert.equal(res2.match.teamId, 'tf');
+  assert.equal(res2.matchedText, 'برای موسوی توی تیم فنی');
+
+  const res3 = ctx.assigneeMention('گزارش برای موسوی تیم گرافیک', teammatesWithDuplicate);
+  assert.equal(res3.status, 'matched');
+  assert.equal(res3.match.userId, mousaviGrafik.userId);
+  assert.equal(res3.matchedText, 'برای موسوی تیم گرافیک');
+});
+
+test('assigneeMention ignores non-teammate prepositions and marks multiple distinct matches ambiguous', () => {
+  const resIgnore = ctx.assigneeMention('لوازم برای جلسه رو به کریمی بده', teammates);
+  assert.equal(resIgnore.status, 'matched');
+  assert.equal(resIgnore.match.userId, karimi.userId);
+  assert.equal(resIgnore.matchedText, 'به کریمی');
+
+  const resMulti = ctx.assigneeMention('هماهنگی برای کریمی و به رضایی', teammates);
+  assert.equal(resMulti.status, 'ambiguous');
+  assert.equal(resMulti.match, null);
+  assert.equal(resMulti.candidates.length, 2);
+  assert.equal(resMulti.matchedText, '');
+});
+
+test('titleFrom strips matched assignee phrase and keeps backward compatibility', () => {
+  assert.equal(
+    ctx.titleFrom('گزارش هفتگی رو برای آقای کریمی فردا ساعت ۱۰ ثبت کن', teammates),
+    'گزارش هفتگی'
+  );
+  assert.equal(
+    ctx.titleFrom('طراحی بنر برای موسوی', teammatesWithDuplicate),
+    'طراحی بنر'
+  );
+  assert.equal(
+    ctx.titleFrom('گزارش مالی برای موسوی در تیم گرافیک', teammatesWithDuplicate),
+    'گزارش مالی'
+  );
+  assert.equal(
+    ctx.titleFrom('گزارش هفتگی رو برای\u200cآقای كریمیِ فردا ساعت ۱۰ ثبت کن', teammates),
+    'گزارش هفتگی'
+  );
+  // Backward compatible when teammates is omitted or empty
+  assert.equal(
+    ctx.titleFrom('فردا حتماً با آقای رضایی تماس بگیرم و درباره مبلغ نهایی قرارداد سایت صحبت کنم'),
+    'تماس با آقای رضایی درباره قرارداد سایت'
+  );
+  assert.equal(ctx.titleFrom('خرید نان'), 'خرید نان');
+  assert.equal(ctx.titleFrom('خرید نان', []), 'خرید نان');
+});

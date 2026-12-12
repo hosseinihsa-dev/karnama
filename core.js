@@ -475,6 +475,143 @@ function classify(text){
   return {c,s,p,rep,every,date,time,until,meta};
 }
 
+/* ---- detect teammate mentions in Persian task input ---- */
+function cleanPersianMention(value){
+  return norm(String(value||'').replace(/[\u0640\u064B-\u065F]/g,'').replace(/ۀ/g,'ه'));
+}
+
+function mapNormalizedText(rawText){
+  const text=String(rawText||'');
+  const chars=[];
+  const spans=[];
+  let inSpace=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(/[\u0640\u064B-\u065F]/.test(ch)){
+      if(spans.length&&chars[chars.length-1]!==' ')spans[spans.length-1].end=i+1;
+      continue;
+    }
+    if(/[‌\s]/.test(ch)){
+      if(chars.length&&!inSpace){
+        chars.push(' ');
+        spans.push({start:i,end:i+1});
+        inSpace=true;
+      }else if(inSpace){
+        spans[spans.length-1].end=i+1;
+      }
+      continue;
+    }
+    inSpace=false;
+    const mapped=(ch==='ي'||ch==='ى')?'ی':ch==='ك'?'ک':ch==='ۀ'?'ه':ch.toLowerCase();
+    for(const c of mapped){
+      chars.push(c);
+      spans.push({start:i,end:i+1});
+    }
+  }
+  if(chars[chars.length-1]===' '){
+    chars.pop();
+    spans.pop();
+  }
+  return {source:chars.join(''),spans,text};
+}
+
+function assigneeMention(text,teammates){
+  const empty={status:'none',match:null,candidates:[],matchedText:''};
+  if(!Array.isArray(teammates)||!teammates.length)return empty;
+  const entries=teammates.map(t=>({
+    item:t,
+    name:cleanPersianMention(t&&t.displayName),
+    team:cleanPersianMention(t&&t.teamName),
+  })).filter(e=>e.name);
+  if(!entries.length)return empty;
+  const {source,spans,text:raw}=mapNormalizedText(text);
+  if(!source)return empty;
+  const startsWithToken=(fragment,token)=>token&&fragment.startsWith(token)&&!/[\p{L}\p{N}]/u.test(fragment.charAt(token.length));
+  const filterByTeam=(list,frag)=>{
+    let bestLen=0;
+    let filtered=[];
+    for(const entry of list){
+      const teamNames=[entry.team,entry.team.replace(/^تیم +/,'')].filter(Boolean);
+      for(const tn of teamNames){
+        if(!startsWithToken(frag,tn))continue;
+        if(tn.length>bestLen){bestLen=tn.length;filtered=[entry];}
+        else if(tn.length===bestLen&&!filtered.includes(entry)){filtered.push(entry);}
+      }
+    }
+    return {filtered,length:bestLen};
+  };
+  const prepRe=/(?:^|[^\p{L}\p{N}])((?:برای|به|واسه) +)/gu;
+  const honorificRe=/^(?:آقای|خانم|دکتر|مهندس|استاد) +/;
+  const found=[];
+  for(const m of source.matchAll(prepRe)){
+    const prepStart=m.index+m[0].length-m[1].length;
+    const afterPrep=m.index+m[0].length;
+    const offsets=[afterPrep];
+    let cur=afterPrep;
+    for(let h=0;h<2;h++){
+      const hm=source.slice(cur).match(honorificRe);
+      if(!hm)break;
+      cur+=hm[0].length;
+      offsets.push(cur);
+    }
+    let bestEnd=0;
+    let bestNameLen=0;
+    let best=[];
+    for(const offset of offsets){
+      const fragment=source.slice(offset);
+      for(const entry of entries){
+        if(!startsWithToken(fragment,entry.name))continue;
+        const end=offset+entry.name.length;
+        if(end>bestEnd||(end===bestEnd&&entry.name.length>bestNameLen)){
+          bestEnd=end;bestNameLen=entry.name.length;best=[entry];
+        }else if(end===bestEnd&&entry.name.length===bestNameLen){
+          best.push(entry);
+        }
+      }
+    }
+    if(!best.length)continue;
+    let matchEnd=bestEnd;
+    const tail=source.slice(bestEnd);
+    const qm=tail.match(/^ *(?:(?:در|توی|تو|از) +(?:تیم +)?|تیم +)/);
+    if(qm){
+      const res=filterByTeam(best,tail.slice(qm[0].length));
+      if(res.filtered.length){
+        best=res.filtered;
+        matchEnd=bestEnd+qm[0].length+res.length;
+      }
+    }
+    if(best.length>1){
+      const detachedRe=/(?:^|[^\p{L}\p{N}])(?:(?:در|توی|تو|از) +)?تیم +/gu;
+      let bestDetachedLen=0;
+      let bestDetached=[];
+      for(const dm of source.matchAll(detachedRe)){
+        const res=filterByTeam(best,source.slice(dm.index+dm[0].length));
+        if(res.filtered.length&&res.length>bestDetachedLen){
+          bestDetachedLen=res.length;
+          bestDetached=res.filtered;
+        }
+      }
+      if(bestDetached.length)best=bestDetached;
+    }
+    found.push({start:prepStart,end:matchEnd,entries:best});
+  }
+  if(!found.length)return empty;
+  const seen=new Set();
+  const candidates=[];
+  for(const f of found){
+    for(const e of f.entries){
+      const k=`${e.item.teamId||''}\0${e.item.userId||''}\0${e.name}`;
+      if(!seen.has(k)){seen.add(k);candidates.push(e.item);}
+    }
+  }
+  const sliceSpan=f=>raw.slice(spans[f.start].start,spans[f.end-1].end);
+  if(candidates.length===1){
+    return {status:'matched',match:candidates[0],candidates,matchedText:sliceSpan(found[0])};
+  }
+  const matchedText=found.length===1?sliceSpan(found[0]):'';
+  return {status:'ambiguous',match:null,candidates,matchedText};
+}
+
 /* ---- turn a free description into a short title ---- */
 const T_KILL=[
   /^\s*(می‌?خوام|میخوام|می‌?خواهم|باید|لطفاً?|قراره|حتماً?|یادم باشه که|یادم باشه|یادم بنداز که|یادم بنداز|یادم بیار که|یادم بیار|یادآوریم کن که|یادآوریم کن|یادآوری کن که|یادآوری کن)\s+/,
@@ -484,8 +621,17 @@ const T_WORDS=['پس فردا','پس‌فردا','امروز','فردا','امش
   'هفته دیگه','هفته‌ی دیگه','هفته بعد','هفته‌ی بعد','هفته آینده','هفته‌ی آینده',
   'خیلی فوری','فوری','خیلی مهم','مهمه','ددلاین','سریع','حتما','حتماً',
   'شنبه','یکشنبه','یک شنبه','دوشنبه','دو شنبه','سه‌شنبه','سه شنبه','چهارشنبه','چهار شنبه','پنجشنبه','پنج‌شنبه','پنج شنبه','جمعه'];
-function titleFrom(text){
-  const raw=(text||'').replace(/\s+/g,' ').trim();
+function titleFrom(text,teammates){
+  let source=String(text||'');
+  let strippedAssignee=false;
+  if(Array.isArray(teammates)&&teammates.length){
+    const mention=assigneeMention(source,teammates);
+    if((mention.status==='matched'||mention.status==='ambiguous')&&mention.matchedText){
+      source=source.replace(mention.matchedText,' ');
+      strippedAssignee=true;
+    }
+  }
+  const raw=source.replace(/\s+/g,' ').trim();
   const person=raw.match(/(?:با\s+)?((?:آقای|خانم|دکتر|مهندس|استاد)\s+[آ-ی‌]+)/);
   if(person&&/تماس|زنگ/.test(raw)){
     let topic=(raw.match(/(?:درباره|راجع\s*به)\s+(.+)/)||[])[1]||'';
@@ -514,10 +660,13 @@ function titleFrom(text){
   t=t.replace(/\s+/g,' ').replace(/^[\s,،.\-–—]+|[\s,،.\-–—]+$/g,'');
   t=t.replace(/^(که|را|رو|در|به|از)\s+/,'');
   t=t.replace(/\s+(از|در|به)\s*$/,'');
+  if(strippedAssignee){
+    t=t.replace(/\s+ثبت\s*کن(?:ید)?\s*$/,'').replace(/\s+(?:را|رو)\s*$/,'').trim();
+  }
   const w=t.split(' ').filter(Boolean);
   if(w.length>8)t=w.slice(0,8).join(' ')+'…';
   t=t.trim();
-  return t.length>=3?t:(text||'').trim().slice(0,60);
+  return t.length>=3?t:(raw||String(text||'').trim()).slice(0,60);
 }
 
 /* ================= helpers ================= */
