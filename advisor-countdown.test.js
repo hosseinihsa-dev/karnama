@@ -50,7 +50,15 @@ assert.doesNotMatch(upcomingCard,/دیدن کارهای ثبت‌شده/);
 assert.equal(check("advisorUpcomingTask(today,960).id"),52);
 assert.equal(check("chooseNextTask(tasksInSpace(),today,960).task.id"),50);
 assert.equal(check("advisorTimePassed(meeting,+new Date(2026,10,23,16,0,1))"),true);
+assert.equal(check("advisorTimePassed(meeting,+new Date(2026,10,23,16,0,0))"),false);
 assert.equal(check("advisorTimePassed(meeting,+new Date(2026,10,23,15,59,59))"),false);
+assert.equal(check(`
+  [null, '', undefined].every(time=>{
+    const task={...meeting,time};
+    return !advisorTimePassed(task,+new Date(2026,10,23,23,59,59,999))
+      && advisorTimePassed(task,+new Date(2026,10,24));
+  })
+`),true);
 assert.equal(check("chooseNextTask(tasksInSpace(),today,961,task=>!advisorTimePassed(task,+new Date(2026,10,23,16,1)))"),null);
 assert.equal(check(`
   S.tasks.push({...meeting,id:53,date:addDays(today,2)}, {...meeting,id:54,done:true});

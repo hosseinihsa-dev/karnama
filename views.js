@@ -1,9 +1,24 @@
 /* ===== نماها و رابط کاربری ===== */
 
-function taskCard(t,i){
-  return `<div class="task">
-      <button class="box ${t.done?'on':''}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${t.done?'✓':''}</button>
-      <div class="tmid"><div data-act="edit" data-id="${t.id}"><div class="ttl ${t.done?'done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${t.note&&t.note!==t.title?`<div class="note">${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
+const projectDateKey=({date})=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)?date:'';
+function projectTaskDate(task){
+  const d=projectDateKey(task);
+  if(!d)return '';
+  const date=fa(`${WD[wdIndex(d)]} ${jdate(d)} ${jparts(d).y}`);
+  return `<div class="project-task-date">${task.rep?'شروع تکرار: ':''}<time datetime="${d}">${date}</time></div>`;
+}
+
+function taskCard(t,i,options={}){
+  const review=options.projectReview===true;
+  const mark=t.done?'✓':'';
+  const statusClass=t.done?'box on':'box';
+  const status=review
+    ?`<span class="${statusClass}" role="img" aria-label="${t.done?'انجام‌شده':t.rep?'تکرارشونده':'انجام‌نشده'}">${mark}</span>`
+    :`<button class="${statusClass}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${mark}</button>`;
+  const edit=review?'':` data-act="edit" data-id="${t.id}"`;
+  return `<div class="task${review?' project-task':''}">
+      ${status}
+      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${t.note&&t.note!==t.title?`<div class="note">${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
       <span class="rank">${fa(String(i+1).padStart(2,'0'))}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
@@ -16,7 +31,7 @@ function advisorTaskPool(date=TODAY()){
   return tasks;
 }
 function chooseAdvisorTask(date=TODAY(),now=Date.now()){
-  const include=task=>!advisorTimePassed(task,now);
+  const include=task=>!advisorTimePassed(task,now,date);
   const pool=advisorTaskPool(date);
   const regular=chooseNextTask(pool.filter(t=>!t.meta?.advisorStudy),date,undefined,include);
   if(regular)return regular;
@@ -131,12 +146,13 @@ function advisorCountdownText(at,deadline,now=Date.now()){
 }
 
 function updateAdvisorCountdown(){
+  const now=Date.now();
   const home=document.querySelector('[data-advisor-transition]');
-  if(home&&Date.now()>Number(home.dataset.advisorTransition)){render();return}
+  if(home&&now>=Number(home.dataset.advisorTransition)){render();return}
   const counter=document.getElementById('advisor-countdown');
   if(!counter)return;
-  if(counter.dataset.upcoming==='true'&&Date.now()>=Number(counter.dataset.at)){render();return}
-  counter.textContent=advisorCountdownText(+counter.dataset.at,counter.dataset.deadline==='true');
+  if(counter.dataset.upcoming==='true'&&now>=Number(counter.dataset.at)){render();return}
+  counter.textContent=advisorCountdownText(+counter.dataset.at,counter.dataset.deadline==='true',now);
 }
 
 function advisorUpcomingTask(today,nowMin=decisionNowMinutes()){
@@ -151,13 +167,20 @@ function advisorCountdownMarkup(target,upcoming=false){
   return `<p class="advisor-countdown"><span>${target.deadline?'تا پایان مهلت':'تا زمان انجام'}</span><bdi id="advisor-countdown" data-at="${target.at}" data-deadline="${target.deadline}" data-upcoming="${upcoming}">${advisorCountdownText(target.at,target.deadline)}</bdi></p>`;
 }
 
+function advisorMetadata(task){
+  const when=task.time?`<time class="chip c-nu task-meta-chip" datetime="${esc(task.time)}">ساعت <bdi>${esc(fa(task.time))}</bdi></time>`:'';
+  // A returning tab may briefly have the previous core.js in its service worker cache.
+  const repeat=typeof taskRepeatChip==='function'?taskRepeatChip(task):'';
+  const sender=task.meta?.delegated?`<span class="chip c-inf">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
+  return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${sender}</div>`;
+}
+
 function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowMin)){
   const allTasks='<button class="primary" data-act="allTasks" data-id="0">دیدن کارهای ثبت‌شده</button>';
   if(upcoming){
     const target=advisorCountdownTarget({date:upcoming.date,time:upcoming.time});
-    const senderChip=upcoming.meta?.delegated?` <span class="chip c-inf">از طرف ${esc(upcoming.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
     const editLabel=upcoming.meta?.delegated?'جزئیات':'ویرایش';
-    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${catChip(upcoming)} <span class="chip c-nu">ساعت <bdi>${esc(fa(upcoming.time))}</bdi></span>${senderChip}${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">${editLabel}</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
+    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${advisorMetadata(upcoming)}${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">${editLabel}</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
   }
   const hasTasks=tasksInSpace().some(task=>!task.done);
   const detail=hasTasks?'کارهای ثبت‌شده را در فهرست کارها ببین.':'با دکمهٔ زیر یک کار تازه اضافه کن.';
@@ -168,7 +191,9 @@ function advisorScheduledAt(task){
   return advisorCountdownTarget({date:task.date,time:task.time})?.at ?? null;
 }
 
-function advisorTimePassed(task,now){
+function advisorTimePassed(task,now,today=iso(now)){
+  // A task without a time is current for its entire local calendar day.
+  if(task.date&&task.date<today)return true;
   const at=advisorScheduledAt(task);
   return at!==null&&at<now;
 }
@@ -213,8 +238,35 @@ function advisorFollowingList(today,list,overdue,featured,passed){
 }
 
 function advisorLateTasks(tasks,now=Date.now()){
-  return tasks.filter(task=>advisorTimePassed(task,now))
-    .sort((a,b)=>advisorScheduledAt(a)-advisorScheduledAt(b)||bySlot(a,b));
+  const today=iso(now);
+  return tasks.filter(task=>advisorTimePassed(task,now,today))
+    .map(task=>{
+      const at=advisorScheduledAt(task);
+      const hour=at===null?null:new Date(at).getHours();
+      // Respect the displayed morning/afternoon/night slot without assigning a clock time.
+      const slot=hour===null?([0,1,2].includes(task.s)?task.s:3):hour<12?0:hour<18?1:2;
+      return {task,at,slot};
+    })
+    .sort((a,b)=>a.task.date.localeCompare(b.task.date)||a.slot-b.slot
+      ||(a.at??Infinity)-(b.at??Infinity)||a.task.p-b.task.p)
+    .map(item=>item.task);
+}
+
+function advisorLateList(tasks){
+  if(!tasks.length)return '';
+  let previousDate;
+  const cards=tasks.map((task,index)=>{
+    const date=task.date;
+    let heading='';
+    if(date!==previousDate){
+      const day=fromIso(date);
+      const label=Number.isFinite(+day)&&iso(day)===date?fa(WD[wdIndex(date)]+' '+jdate(date)):'تاریخ نامشخص';
+      heading=`<h4 class="advisor-past-day">${label}</h4>`;
+      previousDate=date;
+    }
+    return heading+taskCard(task,index);
+  }).join('');
+  return `<section class="advisor-late-tasks"><h3>کارهای قبلی</h3><div class="list">${cards}</div></section>`;
 }
 
 function advisorHome(overdue,list,doneN,today){
@@ -223,15 +275,16 @@ function advisorHome(overdue,list,doneN,today){
   const active=[...overdue,...list.filter(task=>!task.done)];
   const late=advisorLateTasks(active,now);
   const passed=new Set(late.map(decisionKey));
-  const lateList=late.length?`<section class="advisor-late-tasks"><h3>ساعت انجام گذشته</h3><div class="list">${late.map(taskCard).join('')}</div></section>`:'';
-  const nextTransition=Math.min(...active.map(advisorScheduledAt).filter(at=>at!==null&&at>=now));
-  const transition=Number.isFinite(nextTransition)?` data-advisor-transition="${nextTransition}"`:'';
+  const lateList=advisorLateList(late);
+  const midnight=fromIso(today).setHours(24,0,0,0);
+  const nextTransition=Math.min(midnight,...active.map(advisorScheduledAt)
+    .filter(at=>at!==null&&at>=now).map(at=>at+1));
+  const transition=` data-advisor-transition="${nextTransition}"`;
   if(x)recordSuggestedBehavior(x.task,x);
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
-  const senderChip=x?.task?.meta?.delegated?` <span class="chip c-inf">از طرف ${esc(x.task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
-  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${catChip(x.task)} ${x.task.time?`<time class="chip c-nu" datetime="${esc(x.task.time)}">ساعت <bdi>${esc(fa(x.task.time))}</bdi></time>`:''}${senderChip}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
+  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorMetadata(x.task)}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
 
@@ -603,7 +656,13 @@ const dlabel=d=>{const t=TODAY();
 
 function projectView(){
   const tasks=tasksInSpace();
-  const taskList=items=>`<div class="list">${items.map(taskCard).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div>`;
+  const taskList=items=>{
+    const ordered=items.slice().sort((a,b)=>{
+      const x=projectDateKey(a),y=projectDateKey(b);
+      return x&&y?x.localeCompare(y):Number(!x)-Number(!y);
+    });
+    return `<div class="list">${ordered.map((task,i)=>taskCard(task,i,{projectReview:true})).join('')||'<div class="empty">هنوز کاری در این پروژه ثبت نشده.</div>'}</div>`;
+  };
   const count=items=>{
     const done=items.filter(task=>task.done).length;
     return `${fa(items.length)} تعریف‌شده · ${fa(done)} انجام‌شده · ${fa(items.length-done)} باقی‌مانده`;

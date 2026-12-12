@@ -17,7 +17,7 @@ function domainPreference(t,date=TODAY(),minutes=decisionNowMinutes()){
 }
 function taskDomain(t){return TASK_DOMAINS[t.meta?.domain]?t.meta.domain:t.c===4?'work':t.c===5?'home':'personal'}
 function taskDomainLabel(t){return TASK_DOMAINS[taskDomain(t)].label}
-function domainChip(t){const d=taskDomain(t),x=TASK_DOMAINS[d];return x?`<span class="chip domain-${d}">${x.icon} ${x.label}</span>`:''}
+function domainChip(t){const d=taskDomain(t),x=TASK_DOMAINS[d];return x?`<span class="chip domain-${d} task-meta-chip">${x.icon} ${x.label}</span>`:''}
 function graphTaskStatus(t){if(t.done)return 'انجام‌شده';const r=graphReadiness(t);return r.blocked?r.reason:'قابل انجام'}
 function validateTaskGraph(data){
   if(data?.format!=='karnama.task-graph'||!Array.isArray(data.tasks)||data.tasks.length>2000)throw new Error('فایل ورود گراف معتبر نیست');

@@ -99,10 +99,10 @@ with sync_playwright() as playwright:
     submit.click()
     page.reload()
     page.locator('#menu-btn').click()
-    page.locator('#menu-categories').click()
-    group = page.locator('details').filter(has=page.get_by_text('بدون پروژه', exact=True)).first
-    group.locator('summary').first.click()
-    edit = group.locator('[data-act="edit"]').first
+    page.locator('#menu-tasks').click()
+    page.locator('[data-act="taskMode"][data-v="all"]').click()
+    unassigned_id = page.evaluate('S.tasks.at(-1).id')
+    edit = page.locator(f'[data-act="edit"][data-id="{unassigned_id}"]')
     assert edit.is_visible()
     edit.click()
     assert project.inner_text().strip() == 'بدون پروژه'

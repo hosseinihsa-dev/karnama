@@ -34,6 +34,20 @@ jobs:
           python -m pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
           python storage-failure.test.py
+      - name: Test shared hamburger navigation in Chromium
+        run: python shared-menu.test.py
+      - name: Test project assignment on compact screens in Chromium
+        run: python project-assignment.test.py
+      - name: Test task entry actions and simulated recording in Chromium
+        run: python task-sheet-actions.test.py
+      - name: Test scheduled dates in project cards in Chromium
+        run: python project-task-dates.test.py
+      - name: Test date-only tasks at local midnight in Chromium
+        run: python advisor-date-only.test.py
+      - name: Test card tag colors as task states change in Chromium
+        run: python advisor-card-chips.test.py
+      - name: Test independent recurring task storage and restore in Chromium
+        run: python weekly-series.test.py
   deploy:
     needs: test
     environment:
