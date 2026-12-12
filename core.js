@@ -257,7 +257,7 @@ function taskSpace(task){
   const domain=task.meta?.domain;
   return (domain==='work'||(!['home','personal'].includes(domain)&&task.c===4))?'work':'home';
 }
-const tasksInSpace=()=>S.tasks.filter(task=>taskSpace(task)===S.space);
+const tasksInSpace=()=>[...S.tasks,...(typeof delegatedInboxTasks==='function'?delegatedInboxTasks():[])].filter(task=>taskSpace(task)===S.space);
 
 // A conversational meeting time such as «جلسه ساعت ۴» defaults to the afternoon.
 // A named part of the day or a 24-hour time keeps its explicit meaning.
@@ -672,13 +672,14 @@ function titleFrom(text,teammates){
 /* ================= helpers ================= */
 function catChip(task){
   if(taskSpace(task)!=='work')return typeof domainChip==='function'?domainChip(task):'';
+  if(task.meta?.delegated)return task.meta.delegated.teamName?`<span class="chip c-nu">${esc(task.meta.delegated.teamName)}</span>`:'';
   const project=(S.projects||[]).find(item=>item.id===taskProject(task));
   if(!project)return '<span class="chip c-nu">بدون پروژه</span>';
   return `<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
 }
 function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
-  
+  if(t.meta?.delegated)h+=`<span class="chip c-inf">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
   if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu">${esc(graphReadiness(t).reason)}</span>`;
   if(t.rep)h+=`<span class="chip c-inf">${repLabel(t)}${t.until?' تا '+fa(jdate(t.until)):''}</span>`;
   if(t.rem)h+=`<span class="chip c-rem">یادآور</span>`;
@@ -690,9 +691,13 @@ function toast(msg,ms=3800,actionLabel=null,action=null){
   e.classList.add('show');
   clearTimeout(toast._t);toast._t=setTimeout(()=>e.classList.remove('show'),ms);
 }
-const byId=id=>S.tasks.find(t=>t.id===id);
+const byId=id=>id==null?undefined:S.tasks.find(t=>String(t.id)===String(id))||(typeof delegatedInboxTasks==='function'?delegatedInboxTasks().find(t=>String(t.id)===String(id)):undefined);
 function patch(id,ch){const t=byId(id);if(t)Object.assign(t,ch);save();render()}
 function toggle(id,k){
+  if(String(id).startsWith('del-')){
+    if(typeof toggleDelegatedDone==='function')Promise.resolve(toggleDelegatedDone(String(id).slice(4))).catch(()=>{});
+    return;
+  }
   const t=byId(id);if(!t)return;
   let completed=false;
   if(t.rep){t.doneOn=t.doneOn||{};if(t.doneOn[k])delete t.doneOn[k];else{t.doneOn[k]=1;completed=true}}

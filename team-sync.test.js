@@ -1,0 +1,588 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const test = require('node:test');
+
+function createHarness({ fetchImpl, locationObj, storageOverride } = {}) {
+  const storage = {};
+  let renderCount = 0;
+  let lastToast = null;
+  const localStorage = storageOverride || {
+    getItem: key => (Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null),
+    setItem: (key, value) => { storage[key] = String(value); },
+    removeItem: key => { delete storage[key]; },
+  };
+  const context = vm.createContext({
+    console,
+    Date,
+    Intl,
+    URL,
+    Promise,
+    Uint8Array,
+    crypto: require('node:crypto').webcrypto,
+    localStorage,
+    location: locationObj || { protocol: 'https:' },
+    fetch: fetchImpl || (async () => { throw new Error('Network disabled'); }),
+    render: () => { renderCount++; },
+    toast: msg => { lastToast = msg; },
+    atob: s => Buffer.from(s, 'base64').toString('binary'),
+  });
+  vm.runInContext(fs.readFileSync('core.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('team.js', 'utf8'), context);
+  return {
+    context,
+    storage,
+    getRenderCount: () => renderCount,
+    getLastToast: () => lastToast,
+    eval: code => vm.runInContext(code, context),
+  };
+}
+
+test('delegatedInboxTasks converts TEAM.inbox items into valid Karnama work tasks', () => {
+  const h = createHarness();
+  const today = h.eval('TODAY()');
+  h.eval(`
+    TEAM.inbox = [
+      {
+        id: '123',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'ارسال گزارش سه‌ماهه',
+        note: 'با جزئیات فروش',
+        date: '${today}',
+        time: '19:30',
+        slot: null,
+        priority: 1,
+        status: 'pending'
+      },
+      {
+        id: '124',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'مرور کد',
+        note: '',
+        date: '${today}',
+        time: null,
+        slot: 0,
+        priority: 2,
+        status: 'done'
+      }
+    ];
+  `);
+
+  const tasks = JSON.parse(h.eval('JSON.stringify(delegatedInboxTasks())'));
+  assert.equal(tasks.length, 2);
+  assert.deepEqual(tasks[0], {
+    id: 'del-123',
+    title: 'ارسال گزارش سه‌ماهه',
+    note: 'با جزئیات فروش',
+    c: 4,
+    p: 1,
+    s: 2,
+    date: today,
+    time: '19:30',
+    done: false,
+    rep: null,
+    meta: {
+      domain: 'work',
+      delegated: tasks[0].meta.delegated,
+    },
+  });
+  assert.equal(tasks[0].meta.delegated.fromName, 'عباسی');
+  assert.equal(tasks[1].id, 'del-124');
+  assert.equal(tasks[1].s, 0);
+  assert.equal(tasks[1].done, true);
+  assert.equal(tasks[1].meta.domain, 'work');
+});
+
+test('tasksInSpace merges delegated inbox tasks in work space and excludes them in home space', () => {
+  const h = createHarness();
+  const today = h.eval('TODAY()');
+  h.eval(`
+    S.tasks = [
+      { id: 10, title: 'کار شخصی کاری', c: 4, p: 1, s: 1, date: '${today}', done: false },
+      { id: 11, title: 'خرید خانه', c: 3, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'home' } }
+    ];
+    TEAM.inbox = [
+      {
+        id: '55',
+        teamId: 't1',
+        teamName: 'AI',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'رضا',
+        title: 'تست مدل',
+        note: '',
+        date: '${today}',
+        time: null,
+        slot: 1,
+        priority: 1,
+        status: 'pending'
+      }
+    ];
+  `);
+
+  h.eval("S.space = 'work'");
+  const workIds = JSON.parse(h.eval('JSON.stringify(tasksInSpace().map(t => t.id))'));
+  assert.deepEqual(workIds, [10, 'del-55']);
+
+  h.eval("S.space = 'home'");
+  const homeIds = JSON.parse(h.eval('JSON.stringify(tasksInSpace().map(t => t.id))'));
+  assert.deepEqual(homeIds, [11]);
+
+  assert.equal(h.eval("byId('del-55')?.title"), 'تست مدل');
+});
+
+test('catChip and taskChips render team badge and sender attribution for delegated tasks', () => {
+  const h = createHarness();
+  const today = h.eval('TODAY()');
+  h.eval(`
+    TEAM.inbox = [{
+      id: '77',
+      teamId: 't1',
+      teamName: 'AI',
+      fromUserId: 'u1',
+      fromName: 'عباسی',
+      toUserId: 'u2',
+      toName: 'رضا',
+      title: 'گزارش',
+      note: '',
+      date: '${today}',
+      time: '10:00',
+      slot: 0,
+      priority: 1,
+      status: 'pending'
+    }];
+  `);
+
+  const chips = h.eval("taskChips(byId('del-77'))");
+  assert.match(chips, /AI/);
+  assert.doesNotMatch(chips, /بدون پروژه/);
+  assert.match(chips, /از طرف عباسی/);
+});
+
+test('toggle routes del-* ids to toggleDelegatedDone without mutating S.tasks', async () => {
+  const requests = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts) => {
+      requests.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          delegation: {
+            id: '123',
+            teamId: 't1',
+            teamName: 'فنی',
+            fromUserId: 'u1',
+            fromName: 'عباسی',
+            toUserId: 'u2',
+            toName: 'رضا',
+            title: 'گزارش',
+            note: '',
+            date: '2026-12-12',
+            time: null,
+            slot: 1,
+            priority: 1,
+            status: 'done',
+            completedAt: '2026-12-12T10:00:00Z',
+          },
+        }),
+      };
+    },
+  });
+
+  h.eval(`
+    S.tasks = [{ id: 1, title: 'کار محلی', c: 4, p: 1, s: 1, date: TODAY(), done: false }];
+    TEAM.token = 'tok-1';
+    TEAM.inbox = [{
+      id: '123', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'عباسی',
+      toUserId: 'u2', toName: 'رضا', title: 'گزارش', note: '', date: TODAY(),
+      time: null, slot: 1, priority: 1, status: 'pending'
+    }];
+  `);
+
+  let routedId = null;
+  h.context.toggleDelegatedDone = async id => {
+    routedId = id;
+  };
+  h.eval("toggle('del-123', TODAY())");
+  assert.equal(routedId, '123');
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].done'), false);
+
+  // Also test the real toggleDelegatedDone implementation
+  const h2 = createHarness({
+    fetchImpl: async (url, opts) => {
+      requests.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          delegation: {
+            id: '123',
+            teamId: 't1',
+            teamName: 'فنی',
+            fromUserId: 'u1',
+            fromName: 'عباسی',
+            toUserId: 'u2',
+            toName: 'رضا',
+            title: 'گزارش',
+            note: '',
+            date: '2026-12-12',
+            time: null,
+            slot: 1,
+            priority: 1,
+            status: 'done',
+            completedAt: '2026-12-12T10:00:00Z',
+          },
+        }),
+      };
+    },
+  });
+  h2.eval(`
+    TEAM.token = 'tok-1';
+    TEAM.inbox = [{
+      id: '123', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'عباسی',
+      toUserId: 'u2', toName: 'رضا', title: 'گزارش', note: '', date: TODAY(),
+      time: null, slot: 1, priority: 1, status: 'pending'
+    }];
+  `);
+  const res = await h2.context.toggleDelegatedDone('123');
+  assert.equal(res.status, 'done');
+  assert.equal(h2.eval("TEAM.inbox[0].status"), 'done');
+  assert.match(requests.at(-1).url, /\/team\/delegations\/123$/);
+  assert.equal(requests.at(-1).opts.method, 'PATCH');
+  assert.deepEqual(JSON.parse(requests.at(-1).opts.body), { status: 'done' });
+});
+
+test('createDelegation rejects when offline without adding a fake local personal task', async () => {
+  const h = createHarness({
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+  });
+  h.eval(`
+    S.tasks = [];
+    TEAM.token = 'tok-1';
+  `);
+
+  await assert.rejects(
+    () => h.context.createDelegation({
+      teamId: 't1',
+      toUserId: 'u2',
+      title: 'ارسال فایل',
+      note: '',
+      date: h.eval('TODAY()'),
+      time: '14:00',
+      slot: 1,
+      priority: 1,
+    }),
+    /Failed to fetch/
+  );
+  assert.equal(h.eval('S.tasks.length'), 0);
+  assert.equal(h.eval('TEAM.outbox.length'), 0);
+});
+
+test('teamAuth, teamCreate, teamJoin, syncTeamData, reschedule, update, delete, and file:// + storage guards work', async () => {
+  const calls = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts) => {
+      calls.push({ url, method: opts?.method || 'GET', body: opts?.body ? JSON.parse(opts.body) : null });
+      if (url.endsWith('/team/auth')) {
+        return {
+          ok: true, status: 201,
+          json: async () => ({
+            user: { id: 'u1', displayName: 'علی' },
+            token: 'tok-abc',
+            recoveryCode: 'KRN-1234-ABCD',
+          }),
+        };
+      }
+      if (url.endsWith('/team/teams')) {
+        return {
+          ok: true, status: 201,
+          json: async () => ({ team: { id: 't1', name: 'محصول', inviteCode: 'INV12345', createdBy: 'u1' } }),
+        };
+      }
+      if (url.endsWith('/team/join')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({ team: { id: 't2', name: 'فنی', inviteCode: 'JOIN9999', createdBy: 'u9' } }),
+        };
+      }
+      if (url.endsWith('/team/me')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            user: { id: 'u1', displayName: 'علی' },
+            teams: [{ id: 't1', name: 'محصول', inviteCode: 'INV12345', members: [] }],
+            teammates: [{ userId: 'u2', displayName: 'مریم', teamId: 't1', teamName: 'محصول' }],
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations') && (opts?.method || 'GET') === 'GET') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            inbox: [{ id: 'd1', teamId: 't1', teamName: 'محصول', fromUserId: 'u2', fromName: 'مریم', toUserId: 'u1', toName: 'علی', title: 'بررسی', date: '2026-12-12', status: 'pending' }],
+            outbox: [{ id: 'd2', teamId: 't1', teamName: 'محصول', fromUserId: 'u1', fromName: 'علی', toUserId: 'u2', toName: 'مریم', title: 'طراحی', date: '2026-12-13', status: 'pending' }],
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations/d1') && opts?.method === 'PATCH') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            delegation: {
+              id: 'd1', teamId: 't1', teamName: 'محصول', fromUserId: 'u2', fromName: 'مریم',
+              toUserId: 'u1', toName: 'علی', title: 'بررسی', date: '2026-12-12', status: 'pending',
+              rescheduleDate: opts ? JSON.parse(opts.body).rescheduleDate : null,
+              rescheduleTime: opts ? JSON.parse(opts.body).rescheduleTime : null,
+              rescheduleNote: opts ? JSON.parse(opts.body).rescheduleNote : null,
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations/d2') && opts?.method === 'PATCH') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            delegation: {
+              id: 'd2', teamId: 't1', teamName: 'محصول', fromUserId: 'u1', fromName: 'علی',
+              toUserId: 'u2', toName: 'مریم', title: 'طراحی نهایی', date: '2026-12-14', status: 'pending',
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations/d2') && opts?.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    },
+  });
+
+  await h.context.teamAuth('علی');
+  assert.equal(h.eval('TEAM.token'), 'tok-abc');
+  assert.equal(h.eval('TEAM.recoveryCode'), 'KRN-1234-ABCD');
+
+  await h.context.teamCreate('محصول');
+  await h.context.teamJoin('JOIN9999');
+  assert.equal(h.eval('TEAM.teams.length'), 2);
+
+  await h.context.syncTeamData();
+  assert.equal(h.eval('TEAM.teammates[0].displayName'), 'مریم');
+  assert.equal(h.eval('TEAM.inbox[0].id'), 'd1');
+  assert.equal(h.eval('TEAM.outbox[0].id'), 'd2');
+
+  await h.context.proposeDelegatedReschedule('d1', { date: '2026-12-15', time: '11:00', note: 'فردا بهتره' });
+  assert.equal(h.eval('TEAM.inbox[0].rescheduleDate'), '2026-12-15');
+
+  await h.context.updateDelegation('d2', { title: 'طراحی نهایی', date: '2026-12-14' });
+  assert.equal(h.eval('TEAM.outbox[0].title'), 'طراحی نهایی');
+
+  await h.context.deleteDelegation('d2');
+  assert.equal(h.eval('TEAM.outbox.length'), 0);
+
+  // Verify file:// protocol never initiates fetch and storage errors do not throw
+  let fileFetched = false;
+  const hFile = createHarness({
+    locationObj: { protocol: 'file:' },
+    fetchImpl: async () => { fileFetched = true; return { ok: true, json: async () => ({}) }; },
+    storageOverride: {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('QuotaExceededError'); },
+    },
+  });
+  hFile.eval("TEAM.token = 'tok-file'");
+  await hFile.context.syncTeamData();
+  assert.equal(fileFetched, false);
+});
+
+test('sw.js handles delegation push payloads and calls showNotification', async () => {
+  const handlers = {};
+  const notifications = [];
+  const context = vm.createContext({
+    URL,
+    Intl,
+    Date,
+    Response,
+    caches: {
+      open: async () => ({
+        match: async () => null,
+        put: async () => {},
+      }),
+    },
+    self: {
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      registration: {
+        scope: 'https://example.com/karnama/',
+        showNotification: async (...args) => { notifications.push(args); },
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
+
+  let completion;
+  handlers.push({
+    data: {
+      json: () => ({
+        type: 'delegation',
+        id: 'd-99',
+        fromName: 'عباسی',
+        title: 'گزارش',
+        teamName: 'AI',
+      }),
+    },
+    waitUntil: work => { completion = work; },
+  });
+  await completion;
+
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][0], 'کار جدید از طرف عباسی');
+  assert.equal(notifications[0][1].body, 'گزارش · تیم AI');
+  assert.equal(notifications[0][1].tag, 'karnama-delegation-d-99');
+  assert.equal(notifications[0][1].data.page, 'https://example.com/karnama/index.html');
+  assert.equal(notifications[0][1].data.type, 'delegation');
+  assert.equal(notifications[0][1].data.id, 'd-99');
+
+  await context.showReminder({
+    data: {
+      json: () => ({
+        type: 'delegation-reschedule',
+        id: 'd-99',
+        toName: 'سارا',
+        title: 'گزارش',
+        teamName: 'AI',
+      }),
+    },
+  });
+  assert.equal(notifications.length, 2);
+  assert.match(notifications[1][0], /سارا/);
+  assert.equal(notifications[1][1].body, 'گزارش · تیم AI');
+
+  await context.showReminder({
+    data: {
+      json: () => ({
+        type: 'delegation-done',
+        id: 'd-99',
+        toName: 'سارا',
+        title: 'گزارش',
+      }),
+    },
+  });
+  assert.equal(notifications.length, 3);
+  assert.match(notifications[2][0], /سارا/);
+  assert.equal(notifications[2][1].body, 'گزارش');
+});
+
+test('toggleDelegatedDone reverts optimistic status if server PATCH fails', async () => {
+  const h = createHarness({
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  h.eval(`
+    TEAM.token = 'tok-1';
+    TEAM.inbox = [{
+      id: '123', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'عباسی',
+      toUserId: 'u2', toName: 'رضا', title: 'گزارش', note: '', date: TODAY(),
+      time: null, slot: 1, priority: 1, status: 'pending'
+    }];
+  `);
+
+  await assert.rejects(() => h.context.toggleDelegatedDone('123'), /offline/);
+  assert.equal(h.eval('TEAM.inbox[0].status'), 'pending');
+});
+
+test('syncTeamPush subscribes via /key and registers subscription on /team/push', async () => {
+  const calls = [];
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'p', auth: 'a' } };
+  const context = vm.createContext({
+    console,
+    Date,
+    Intl,
+    URL,
+    Promise,
+    Uint8Array,
+    crypto: require('node:crypto').webcrypto,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    location: { protocol: 'https:' },
+    Notification: { permission: 'granted' },
+    PushManager: function () {},
+    navigator: {
+      userAgent: 'Android',
+      serviceWorker: {
+        ready: Promise.resolve({
+          pushManager: {
+            getSubscription: async () => null,
+            subscribe: async () => ({ toJSON: () => sub }),
+          },
+        }),
+      },
+    },
+    atob: s => Buffer.from(s, 'base64').toString('binary'),
+    fetch: async (url, opts) => {
+      calls.push({ url, method: opts?.method || 'GET', body: opts?.body ? JSON.parse(opts.body) : null });
+      if (url.endsWith('/key')) return { ok: true, status: 200, json: async () => ({ publicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8' }) };
+      if (url.endsWith('/team/push')) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+  vm.runInContext(fs.readFileSync('core.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('team.js', 'utf8'), context);
+  vm.runInContext("TEAM.token = 'tok-push'", context);
+
+  const result = await context.syncTeamPush();
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /\/key$/);
+  assert.match(calls[1].url, /\/team\/push$/);
+  assert.deepEqual(calls[1].body, { subscription: sub });
+});
+
+test('sw.js notificationclick posts team-sync message to open window client', async () => {
+  const handlers = {};
+  const posted = [];
+  let focused = false;
+  let closed = false;
+  let completion;
+  const context = vm.createContext({
+    URL,
+    Intl,
+    Date,
+    Response,
+    caches: { open: async () => ({ match: async () => null, put: async () => {} }) },
+    self: {
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      registration: { scope: 'https://example.com/karnama/' },
+      clients: {
+        matchAll: async () => [{
+          url: 'https://example.com/karnama/index.html',
+          postMessage: msg => posted.push(msg),
+          focus: async () => { focused = true; },
+        }],
+        openWindow: async () => {},
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
+
+  handlers.notificationclick({
+    notification: {
+      data: { page: 'https://example.com/karnama/index.html', type: 'delegation', id: 'd-5' },
+      close: () => { closed = true; },
+    },
+    waitUntil: p => { completion = p; },
+  });
+  await completion;
+
+  assert.equal(closed, true);
+  assert.equal(focused, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ type: 'team-sync', delegationType: 'delegation', id: 'd-5' }]);
+});

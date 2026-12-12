@@ -1,5 +1,5 @@
 const C = 'karnama-v97';
-const FILES = ['./', './index.html', './core.js?v=97', './memory.js?v=97', './behavior.js?v=97', './study.js?v=97', './graph.js?v=97', './decision.js?v=97', './clarify.js?v=97', './views.js?v=97', './style.css?v=97', './manifest.json?v=97', './icon-192.png?v=97', './icon-512.png?v=97', './icon-maskable.png?v=97', './logo-karnama.png?v=97'];
+const FILES = ['./', './index.html', './core.js?v=97', './memory.js?v=97', './behavior.js?v=97', './study.js?v=97', './graph.js?v=97', './decision.js?v=97', './clarify.js?v=97', './team.js?v=97', './views.js?v=97', './style.css?v=97', './manifest.json?v=97', './icon-192.png?v=97', './icon-512.png?v=97', './icon-maskable.png?v=97', './logo-karnama.png?v=97'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -20,9 +20,49 @@ self.addEventListener('fetch', e => {
 });
 self.addEventListener('push', event => event.waitUntil(showReminder(event)));
 
+async function showDelegationNotification(data) {
+  let title;
+  if (data.type === 'delegation') {
+    title = `کار جدید از طرف ${data.fromName || 'هم‌تیمی'}`;
+  } else if (data.type === 'delegation-reschedule') {
+    title = `پیشنهاد تغییر زمان از طرف ${data.toName || 'هم‌تیمی'}`;
+  } else if (data.type === 'delegation-done') {
+    title = `انجام کار توسط ${data.toName || 'هم‌تیمی'}`;
+  } else {
+    return;
+  }
+  const body = data.teamName
+    ? `${data.title || ''} · تیم ${data.teamName}`
+    : (data.title || '');
+  await self.registration.showNotification(title, {
+    body,
+    icon: new URL('./icon-192.png', self.registration.scope).href,
+    tag: `karnama-${data.type}-${data.id || 'item'}`,
+    data: {
+      page: new URL('./index.html', self.registration.scope).href,
+      type: data.type,
+      id: data.id,
+    },
+  });
+  if (self.clients?.matchAll) {
+    try {
+      const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+      for (const client of windows) {
+        if (client.url.startsWith(self.registration.scope)) {
+          client.postMessage({type:'team-sync', delegationType:data.type, id:data.id});
+        }
+      }
+    } catch {}
+  }
+}
+
 async function showReminder(event) {
-  let due, stage;
-  try { ({due, minutes:stage} = event.data?.json() || {}); } catch { return; }
+  let data;
+  try { data = event.data?.json() || {}; } catch { return; }
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done') {
+    return showDelegationNotification(data);
+  }
+  const {due, minutes:stage} = data;
   if (!Number.isSafeInteger(due) || due <= Date.now()) return;
   const minutes = stage === 5 || stage === 15 ? stage : Math.ceil((due - Date.now()) / 60_000);
   const label = new Intl.NumberFormat('fa-IR').format(minutes);
@@ -49,13 +89,20 @@ async function showReminder(event) {
   await cache.put(new URL('./__push-receipt', self.registration.scope), Response.json(receipt));
 }
 self.addEventListener('notificationclick', event => {
-  const page = event.notification.data?.page;
+  const data = event.notification.data || {};
+  const page = data.page;
   if (!page) return;
   event.notification.close();
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
     const existing = windows.find(client => client.url.startsWith(self.registration.scope));
-    if (existing) await existing.focus();
-    else await self.clients.openWindow(page);
+    if (existing) {
+      if (typeof data.type === 'string' && data.type.startsWith('delegation')) {
+        try { existing.postMessage({type:'team-sync', delegationType:data.type, id:data.id}); } catch {}
+      }
+      await existing.focus();
+    } else {
+      await self.clients.openWindow(page);
+    }
   })());
 });
