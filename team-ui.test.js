@@ -1,0 +1,903 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const test = require('node:test');
+
+const VOID_TAGS = new Set(['input', 'img', 'br', 'hr', 'meta', 'link', 'path', 'circle']);
+
+function unescapeHtml(str) {
+  return String(str || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseAttributes(raw) {
+  const attrs = new Map();
+  const re = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(raw))) {
+    const name = m[1];
+    const val = m[2] ?? m[3] ?? m[4] ?? '';
+    attrs.set(name, unescapeHtml(val));
+  }
+  return attrs;
+}
+
+class MockClassList {
+  constructor(el) {
+    this.el = el;
+    this.set = new Set();
+  }
+  syncFromAttr(cls) {
+    this.set = new Set(String(cls || '').split(/\s+/).filter(Boolean));
+  }
+  syncToAttr() {
+    const val = [...this.set].join(' ');
+    if (val) this.el._attrs.set('class', val);
+    else this.el._attrs.delete('class');
+  }
+  add(...names) { names.forEach(n => n && this.set.add(n)); this.syncToAttr(); }
+  remove(...names) { names.forEach(n => this.set.delete(n)); this.syncToAttr(); }
+  contains(name) { return this.set.has(name); }
+  toggle(name, force) {
+    const has = this.set.has(name);
+    const next = force === undefined ? !has : Boolean(force);
+    if (next) this.set.add(name);
+    else this.set.delete(name);
+    this.syncToAttr();
+    return next;
+  }
+}
+
+class MockNode {
+  constructor(text = '') {
+    this.nodeType = 3;
+    this._text = text;
+    this.parentNode = null;
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+}
+
+class MockElement {
+  constructor(tagName = 'div', ownerDoc = null) {
+    this.nodeType = 1;
+    this.tagName = String(tagName).toUpperCase();
+    this.ownerDocument = ownerDoc;
+    this._attrs = new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.style = {};
+    this.classList = new MockClassList(this);
+    this._listeners = new Map();
+    this._value = '';
+    this.disabled = false;
+    this.hidden = false;
+    this.checked = false;
+    this.open = false;
+    this.dataset = new Proxy({}, {
+      get: (_, prop) => {
+        const attr = 'data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+        return this._attrs.get(attr);
+      },
+      set: (_, prop, value) => {
+        const attr = 'data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+        this._attrs.set(attr, String(value));
+        return true;
+      },
+    });
+  }
+  get id() { return this._attrs.get('id') || ''; }
+  set id(v) { this.setAttribute('id', v); }
+  get className() { return this._attrs.get('class') || ''; }
+  set className(v) { this.setAttribute('class', v); }
+  get value() { return this._value; }
+  set value(v) { this._value = String(v ?? ''); }
+
+  setAttribute(name, value) {
+    const k = String(name);
+    const v = String(value ?? '');
+    this._attrs.set(k, v);
+    if (k === 'class') this.classList.syncFromAttr(v);
+    if (k === 'value') this._value = v;
+    if (k === 'disabled') this.disabled = true;
+    if (k === 'hidden') this.hidden = true;
+    if (k === 'checked') this.checked = true;
+    if (k === 'open') this.open = true;
+  }
+  getAttribute(name) {
+    const k = String(name);
+    if (k === 'value') return this._value;
+    return this._attrs.has(k) ? this._attrs.get(k) : null;
+  }
+  hasAttribute(name) { return this._attrs.has(String(name)); }
+  removeAttribute(name) {
+    const k = String(name);
+    this._attrs.delete(k);
+    if (k === 'class') this.classList.syncFromAttr('');
+    if (k === 'disabled') this.disabled = false;
+    if (k === 'hidden') this.hidden = false;
+    if (k === 'checked') this.checked = false;
+    if (k === 'open') this.open = false;
+  }
+  appendChild(node) {
+    node.parentNode = this;
+    this.children.push(node);
+    return node;
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    nodes.forEach(n => this.appendChild(n));
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.children.indexOf(this);
+    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+    this.parentNode = null;
+  }
+  get textContent() {
+    if (this.tagName === 'TEXTAREA' && !this.children.length) return this._value;
+    return this.children.map(c => c.textContent).join('');
+  }
+  set textContent(v) {
+    const str = String(v ?? '');
+    this.children = str ? [new MockNode(str)] : [];
+    if (this.tagName === 'TEXTAREA') this._value = str;
+  }
+  get innerText() { return this.textContent; }
+  set innerText(v) { this.textContent = v; }
+  get innerHTML() { return this._innerHTML || ''; }
+  set innerHTML(html) {
+    this._innerHTML = String(html ?? '');
+    this.children = [];
+    const stack = [this];
+    const tokenRe = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/g;
+    let m;
+    while ((m = tokenRe.exec(this._innerHTML))) {
+      const parent = stack[stack.length - 1];
+      if (m[1]) {
+        const closeTag = m[1].toUpperCase();
+        for (let i = stack.length - 1; i > 0; i--) {
+          if (stack[i].tagName === closeTag) {
+            stack.length = i;
+            break;
+          }
+        }
+      } else if (m[2]) {
+        const tag = m[2].toLowerCase();
+        const el = new MockElement(tag, this.ownerDocument);
+        const attrs = parseAttributes(m[3] || '');
+        for (const [k, v] of attrs.entries()) el.setAttribute(k, v);
+        parent.appendChild(el);
+        const selfClose = Boolean(m[4]) || VOID_TAGS.has(tag);
+        if (!selfClose) stack.push(el);
+      } else if (m[5]) {
+        const text = unescapeHtml(m[5]);
+        if (parent.tagName === 'TEXTAREA') {
+          parent._value += text;
+        }
+        parent.appendChild(new MockNode(text));
+      }
+    }
+  }
+  addEventListener(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  }
+  dispatchEvent(type, event = {}) {
+    const ev = { target: this, currentTarget: this, preventDefault() {}, ...event };
+    const propHandler = this['on' + type];
+    if (typeof propHandler === 'function') propHandler.call(this, ev);
+    for (const fn of this._listeners.get(type) || []) fn.call(this, ev);
+  }
+  click() {
+    if (this.disabled) return;
+    this.dispatchEvent('click');
+  }
+  focus() {}
+  blur() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  matchesSimple(sel) {
+    let s = sel.trim();
+    if (!s) return false;
+    const attrMatches = [];
+    s = s.replace(/\[([^\]=]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/g, (_, name, v1, v2, v3) => {
+      attrMatches.push({ name: name.trim(), val: v1 ?? v2 ?? v3 ?? null });
+      return '';
+    });
+    const idMatch = s.match(/#([a-zA-Z0-9_-]+)/);
+    if (idMatch) {
+      if (this.id !== idMatch[1]) return false;
+      s = s.replace(idMatch[0], '');
+    }
+    const classes = [];
+    s = s.replace(/\.([a-zA-Z0-9_-]+)/g, (_, cls) => { classes.push(cls); return ''; });
+    for (const cls of classes) if (!this.classList.contains(cls)) return false;
+    if (s && s !== '*') {
+      if (this.tagName !== s.toUpperCase()) return false;
+    }
+    for (const a of attrMatches) {
+      if (a.val === null) {
+        if (!this._attrs.has(a.name)) return false;
+      } else if (this.getAttribute(a.name) !== a.val) {
+        return false;
+      }
+    }
+    return true;
+  }
+  matchesSelectorChain(chain) {
+    const parts = chain.trim().split(/\s+/);
+    if (!this.matchesSimple(parts[parts.length - 1])) return false;
+    let cur = this.parentNode;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (cur && cur.nodeType === 1 && !cur.matchesSimple(parts[i])) {
+        cur = cur.parentNode;
+      }
+      if (!cur || cur.nodeType !== 1) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  }
+  querySelectorAll(selector) {
+    const chains = String(selector).split(',').map(s => s.trim()).filter(Boolean);
+    const results = [];
+    const walk = node => {
+      for (const child of node.children) {
+        if (child.nodeType !== 1) continue;
+        if (chains.some(c => child.matchesSelectorChain(c))) results.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return results;
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+}
+
+function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = null, clipboardWrites = [] } = {}) {
+  const storage = {};
+  if (initialTeam) {
+    storage['karnama.team.v1'] = JSON.stringify(initialTeam);
+  }
+  const doc = {
+    hidden: false,
+    body: new MockElement('body'),
+    _listeners: new Map(),
+    createElement(tag) { return new MockElement(tag, doc); },
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    },
+    getElementById(id) {
+      return this.body.querySelector('#' + id);
+    },
+    querySelector(sel) {
+      return this.body.querySelector(sel);
+    },
+    querySelectorAll(sel) {
+      return this.body.querySelectorAll(sel);
+    },
+  };
+  doc.body.ownerDocument = doc;
+  const html = fs.readFileSync('index.html', 'utf8');
+  const bodyMatch = html.match(/<body>([\s\S]*)<script /);
+  doc.body.innerHTML = bodyMatch ? bodyMatch[1] : '';
+
+  const requests = [];
+  const wrappedFetch = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    requests.push({ url, method: opts.method || 'GET', body });
+    if (fetchImpl) {
+      const res = await fetchImpl(url, opts, body);
+      if (res) return res;
+    }
+    if (url.endsWith('/team/me') && initialTeam) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            user: initialTeam.user || null,
+            teams: initialTeam.teams || [],
+            teammates: initialTeam.teammates || [],
+          };
+        },
+      };
+    }
+    if (url.endsWith('/team/delegations') && (opts.method || 'GET') === 'GET' && initialTeam) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            inbox: initialTeam.inbox || [],
+            outbox: initialTeam.outbox || [],
+          };
+        },
+      };
+    }
+    return { ok: true, status: 200, async json() { return {}; } };
+  };
+
+  const context = vm.createContext({
+    console,
+    Date,
+    Intl,
+    URL,
+    URLSearchParams,
+    Promise,
+    Uint8Array,
+    crypto: require('node:crypto').webcrypto,
+    document: doc,
+    window: {
+      addEventListener() {},
+    },
+    navigator: {
+      userAgent: 'KarnamaTest/1.0',
+      clipboard: {
+        writeText: async text => { clipboardWrites.push(text); },
+      },
+    },
+    location: {
+      protocol: 'https:',
+      origin: 'https://karnama.example',
+      pathname: '/index.html',
+      href: 'https://karnama.example/index.html' + locationSearch,
+      search: locationSearch,
+    },
+    history: {
+      replaceState() {},
+    },
+    localStorage: {
+      getItem: key => (Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null),
+      setItem: (key, value) => { storage[key] = String(value); },
+      removeItem: key => { delete storage[key]; },
+    },
+    fetch: wrappedFetch,
+    confirm: () => { throw new Error('confirm() must not be called in team UI'); },
+    prompt: () => { throw new Error('prompt() must not be called in team UI'); },
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    atob: s => Buffer.from(s, 'base64').toString('binary'),
+  });
+  context.window.document = doc;
+
+  const scripts = ['core.js', 'memory.js', 'behavior.js', 'study.js', 'graph.js', 'decision.js', 'clarify.js', 'team.js'];
+  for (const file of scripts) {
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context);
+  }
+  const viewsHead = fs.readFileSync('views.js', 'utf8').split('/* Android background reminders */')[0];
+  vm.runInContext(viewsHead + '\nif (typeof handleInviteParam === "function") handleInviteParam();\nrender();\n', context);
+
+  return {
+    context,
+    doc,
+    storage,
+    requests,
+    clipboardWrites,
+    eval: code => vm.runInContext(code, context),
+  };
+}
+
+test('views.js action dispatcher handles string delegated ID del-42 without NaN', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [{ userId: 'u1', displayName: 'عباسی', teamId: 't1', teamName: 'فنی' }],
+      inbox: [{
+        id: '42',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'گزارش تیمی',
+        note: 'گزارش تیمی',
+        date: new Date().toISOString().slice(0, 10),
+        time: '14:00',
+        slot: 1,
+        priority: 2,
+        status: 'pending',
+      }],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.includes('/team/delegations/42') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: '42',
+                teamId: 't1',
+                teamName: 'فنی',
+                fromUserId: 'u1',
+                fromName: 'عباسی',
+                toUserId: 'u2',
+                toName: 'سارا',
+                title: 'گزارش تیمی',
+                note: 'گزارش تیمی',
+                date: new Date().toISOString().slice(0, 10),
+                time: '14:00',
+                slot: 1,
+                priority: 2,
+                status: 'done',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  h.eval("S.tab = 7; S.taskMode = 'today'; render();");
+  const toggleBtn = h.doc.querySelector('[data-act="toggle"][data-id="del-42"]');
+  assert.ok(toggleBtn, 'delegated task toggle button should be rendered');
+  toggleBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const patch = h.requests.find(c => c.url.includes('/team/delegations/') && c.method === 'PATCH');
+  assert.ok(patch, 'PATCH should be called on delegated toggle');
+  assert.match(patch.url, /\/team\/delegations\/42$/);
+  assert.doesNotMatch(patch.url, /NaN/);
+  assert.equal(patch.body.status, 'done');
+});
+
+test('clicking edit, decisionReject, and overdue actions enforce read-only and expose reschedule proposal for delegated tasks', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [{ userId: 'u1', displayName: 'عباسی', teamId: 't1', teamName: 'فنی' }],
+      inbox: [{
+        id: '42',
+        teamId: 't1',
+        teamName: 'فنی',
+        fromUserId: 'u1',
+        fromName: 'عباسی',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'بررسی سرور',
+        note: 'لطفاً لاگ‌ها را چک کن',
+        date: yesterday,
+        time: '15:00',
+        slot: 1,
+        priority: 1,
+        status: 'pending',
+      }],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/42') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: '42',
+                teamId: 't1',
+                teamName: 'فنی',
+                fromUserId: 'u1',
+                fromName: 'عباسی',
+                toUserId: 'u2',
+                toName: 'سارا',
+                title: 'بررسی سرور',
+                note: 'لطفاً لاگ‌ها را چک کن',
+                date: yesterday,
+                time: '15:00',
+                slot: 1,
+                priority: 1,
+                status: 'pending',
+                rescheduleDate: body.rescheduleDate,
+                rescheduleTime: body.rescheduleTime,
+                rescheduleNote: body.rescheduleNote,
+                rescheduleAt: '2026-12-12T12:00:00Z',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  // 1. Overdue section in todayView hides امروز/فردا/بی‌خیال for delegated tasks and shows پیشنهاد تغییر زمان
+  h.eval('S.tasks = []; S.tab = 1;');
+  const overdueHtml = h.eval(`todayView(tasksInSpace().filter(t=>!t.rep&&!t.done&&t.date<'${today}'), [], 0, '${today}')`);
+  assert.match(overdueHtml, /data-act="delegatedReschedule" data-id="del-42"/);
+  assert.doesNotMatch(overdueHtml, /data-act="today" data-id="del-42"/);
+  assert.doesNotMatch(overdueHtml, /data-act="tomorrow" data-id="del-42"/);
+  assert.doesNotMatch(overdueHtml, /data-act="drop" data-id="del-42"/);
+
+  // 2. Clicking edit opens read-only detail + reschedule proposal modal instead of #ov
+  h.eval("S.tab = 7; S.taskMode = 'today'; render();");
+  const editEl = h.doc.querySelector('[data-act="edit"][data-id="del-42"]');
+  assert.ok(editEl);
+  editEl.click();
+
+  const ov = h.doc.getElementById('ov');
+  const pick = h.doc.getElementById('pick');
+  assert.equal(ov.classList.contains('show'), false, '#ov must not open for delegated task');
+  assert.equal(pick.classList.contains('show'), true, '#pick should open read-only detail');
+  assert.match(pick.textContent, /بررسی سرور/);
+  assert.match(pick.textContent, /عباسی/);
+  assert.match(pick.textContent, /پیشنهاد تغییر زمان/);
+
+  const resBtn = pick.querySelector('#delegated-reschedule');
+  assert.ok(resBtn, 'reschedule proposal button should exist');
+  resBtn.click();
+
+  const timeInput = pick.querySelector('#reschedule-time');
+  const noteInput = pick.querySelector('#reschedule-note');
+  const submitBtn = pick.querySelector('#reschedule-submit');
+  assert.ok(timeInput && noteInput && submitBtn);
+  timeInput.value = '17:30';
+  noteInput.value = 'جلسه دارم';
+  submitBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const patch = h.requests.find(c => c.url.includes('/team/delegations/42') && c.method === 'PATCH');
+  assert.ok(patch);
+  assert.equal(patch.body.rescheduleTime, '17:30');
+  assert.equal(patch.body.rescheduleNote, 'جلسه دارم');
+
+  // 3. decisionRejectPicker on delegated task opens delegatedReschedulePicker directly
+  h.eval('pk.classList.remove("show"); decisionRejectPicker("del-42", decisionKey(byId("del-42")));');
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('#reschedule-submit'), 'decisionRejectPicker should open reschedule proposal modal');
+});
+
+test('capture sheet detects teammate, handles disambiguation, submits delegation, and keeps personal submission synchronous', async () => {
+  let shouldFail = false;
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [
+        { id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] },
+        { id: 't2', name: 'گرافیک', inviteCode: 'INV2', members: [] },
+      ],
+      teammates: [
+        { userId: 'u1', displayName: 'کریمی', teamId: 't1', teamName: 'فنی' },
+        { userId: 'u2', displayName: 'موسوی', teamId: 't1', teamName: 'فنی' },
+        { userId: 'u3', displayName: 'موسوی', teamId: 't2', teamName: 'گرافیک' },
+      ],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations') && opts.method === 'POST') {
+        if (shouldFail) throw new Error('offline');
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              delegation: {
+                id: 'del-new-1',
+                ...body,
+                fromUserId: 'u0',
+                fromName: 'مدیر',
+                toName: body.toUserId === 'u1' ? 'کریمی' : 'موسوی',
+                teamName: body.teamId === 't1' ? 'فنی' : 'گرافیک',
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  // 1. Default chip is برای خودم and [data-f="project"] is present
+  h.eval('S.tasks = []; openSheet();');
+  const assigneeChip = () => h.doc.querySelector('[data-f="assignee"]');
+  assert.ok(assigneeChip());
+  assert.match(assigneeChip().textContent, /برای خودم/);
+  assert.ok(h.doc.querySelector('[data-f="project"]'));
+
+  // 2. Auto-detect single teammate and strip title
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'گزارش هفتگی رو برای کریمی فردا ساعت ۱۰ ثبت کن';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee?.userId'), 'u1');
+  assert.match(assigneeChip().textContent, /کریمی/);
+  assert.match(h.doc.getElementById('pv-title').textContent, /گزارش هفتگی/);
+
+  // 3. Offline failure preserves draft and keeps #ov open
+  shouldFail = true;
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
+  assert.equal(draft.value, 'گزارش هفتگی رو برای کریمی فردا ساعت ۱۰ ثبت کن');
+  assert.equal(h.eval('S.tasks.length'), 0);
+
+  // 4. Online success submits delegation and closes #ov without adding to S.tasks
+  shouldFail = false;
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  const post1 = h.requests.filter(r => r.url.includes('/team/delegations') && r.method === 'POST');
+  assert.equal(post1.length, 2);
+  assert.equal(post1[1].body.toUserId, 'u1');
+  assert.equal(post1[1].body.title, 'گزارش هفتگی');
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), false);
+  assert.equal(h.eval('S.tasks.length'), 0);
+
+  // 5. Ambiguous teammate opens disambiguation picker on submit
+  h.eval('openSheet();');
+  draft.value = 'طراحی بنر برای موسوی';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee'), null);
+  assert.equal(h.eval('S.sheetAssigneeAmbiguous?.length'), 2);
+  h.doc.getElementById('submit').click();
+  assert.equal(h.doc.getElementById('pick').classList.contains('show'), true);
+  const grafikChoice = h.doc.querySelector('#pick [data-assignee-idx="1"]');
+  assert.ok(grafikChoice);
+  grafikChoice.click();
+  await new Promise(r => setTimeout(r, 20));
+  const post2 = h.requests.filter(r => r.url.includes('/team/delegations') && r.method === 'POST');
+  assert.equal(post2.length, 3);
+  assert.equal(post2[2].body.toUserId, 'u3');
+  assert.equal(post2[2].body.teamId, 't2');
+
+  // 6. Personal task submission remains synchronous
+  h.eval('openSheet();');
+  draft.value = 'خرید نان فردا';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee'), null);
+  assert.ok(h.doc.querySelector('[data-f="project"]'));
+  h.doc.getElementById('submit').click();
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), false);
+});
+
+test('outboxView renders pending/completed delegations, applies reschedule, edits, and deletes via in-app confirm', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'INV1', members: [] }],
+      teammates: [],
+      inbox: [],
+      outbox: [
+        {
+          id: 'out-1',
+          teamId: 't1',
+          teamName: 'فنی',
+          fromUserId: 'u1',
+          fromName: 'مدیر',
+          toUserId: 'u2',
+          toName: 'کریمی',
+          title: 'تست API',
+          date: today,
+          time: '10:00',
+          slot: 0,
+          priority: 1,
+          status: 'pending',
+          rescheduleDate: '2026-12-20',
+          rescheduleTime: '16:00',
+          rescheduleNote: 'بعدازظهر بهتر است',
+          rescheduleAt: '2026-12-12T10:00:00Z',
+        },
+        {
+          id: 'out-2',
+          teamId: 't1',
+          teamName: 'فنی',
+          fromUserId: 'u1',
+          fromName: 'مدیر',
+          toUserId: 'u3',
+          toName: 'رضایی',
+          title: 'مستندات',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'done',
+        },
+      ],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/out-1') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-1',
+                teamId: 't1',
+                teamName: 'فنی',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: 'u2',
+                toName: 'کریمی',
+                title: body.title || 'تست API',
+                date: body.date,
+                time: body.time,
+                slot: body.slot ?? 1,
+                priority: body.priority ?? 1,
+                status: 'pending',
+                rescheduleDate: null,
+                rescheduleTime: null,
+                rescheduleNote: '',
+                rescheduleAt: null,
+              },
+            };
+          },
+        };
+      }
+      if (url.includes('/team/delegations/out-2') && opts.method === 'DELETE') {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return null;
+    },
+  });
+
+  const menuOutbox = h.doc.getElementById('menu-outbox');
+  assert.ok(menuOutbox, 'menu-outbox link should exist');
+  menuOutbox.click();
+
+  assert.equal(h.eval('S.tab'), 10);
+  const viewText = h.doc.getElementById('view').textContent;
+  assert.match(viewText, /در انتظار/);
+  assert.match(viewText, /انجام‌شده/);
+  assert.match(viewText, /تست API/);
+  assert.match(viewText, /مستندات/);
+  assert.match(viewText, /بعدازظهر بهتر است/);
+
+  // 1-click apply reschedule
+  const applyBtn = h.doc.querySelector('[data-act="outboxApplyReschedule"][data-id="out-1"]');
+  assert.ok(applyBtn, '1-click apply reschedule button should render');
+  applyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const patch = h.requests.find(c => c.url.includes('/team/delegations/out-1') && c.method === 'PATCH');
+  assert.ok(patch);
+  assert.equal(patch.body.date, '2026-12-20');
+  assert.equal(patch.body.time, '16:00');
+  assert.equal(patch.body.clearReschedule, true);
+
+  // In-app delete confirmation (never confirm())
+  const delBtn = h.doc.querySelector('[data-act="outboxDelete"][data-id="out-2"]');
+  assert.ok(delBtn);
+  delBtn.click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  const confirmDel = pick.querySelector('#outbox-delete-confirm');
+  assert.ok(confirmDel);
+  confirmDel.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const delReq = h.requests.find(c => c.url.includes('/team/delegations/out-2') && c.method === 'DELETE');
+  assert.ok(delReq);
+  assert.equal(h.eval('TEAM.outbox.some(d => d.id === "out-2")'), false);
+});
+
+test('teamManageView handles registration, recovery tab, team create/join, copy link, and ?invite= flow', async () => {
+  // 1. Logged out + ?invite=JOIN99 -> registers and auto-joins JOIN99
+  const hOut = createUiHarness({
+    locationSearch: '?invite=JOIN99',
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/team/auth') && opts.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              user: { id: 'u9', displayName: body.displayName || 'کاربر' },
+              token: 'tok-new',
+              recoveryCode: 'NEW-REC-99',
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/join') && opts.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              team: { id: 't99', name: 'محصول', inviteCode: body.inviteCode, members: [{ userId: 'u9', displayName: 'مریم' }] },
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/me')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { user: { id: 'u9', displayName: 'مریم' }, teams: [], teammates: [] };
+          },
+        };
+      }
+      if (url.endsWith('/team/delegations')) {
+        return { ok: true, status: 200, async json() { return { inbox: [], outbox: [] }; } };
+      }
+      return null;
+    },
+  });
+  assert.equal(hOut.eval('S.tab'), 11);
+  assert.equal(hOut.eval('S.pendingInvite'), 'JOIN99');
+  assert.match(hOut.doc.getElementById('view').innerHTML, /ساخت حساب/);
+  assert.ok(hOut.doc.getElementById('team-auth-name'));
+
+  // Switch to recovery tab and verify recovery input exists, then switch back
+  hOut.doc.querySelector('[data-act="teamAuthMode"][data-v="recover"]').click();
+  assert.ok(hOut.doc.getElementById('team-auth-recovery'));
+  hOut.doc.querySelector('[data-act="teamAuthMode"][data-v="register"]').click();
+
+  hOut.doc.getElementById('team-auth-name').value = 'مریم';
+  hOut.doc.getElementById('team-auth-submit').click();
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.equal(hOut.eval('TEAM.token'), 'tok-new');
+  assert.ok(hOut.requests.some(r => r.url.endsWith('/team/join') && r.body.inviteCode === 'JOIN99'));
+
+  // 2. Logged in + ?invite=JOIN99
+  const clipboardWrites = [];
+  const hIn = createUiHarness({
+    locationSearch: '?invite=JOIN99',
+    clipboardWrites,
+    initialTeam: {
+      user: { id: 'u1', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'RECOVER-XYZ',
+      teams: [{
+        id: 't1',
+        name: 'فنی',
+        inviteCode: 'TECH42',
+        members: [
+          { userId: 'u1', displayName: 'سارا' },
+          { userId: 'u2', displayName: 'کریمی' },
+        ],
+      }],
+      teammates: [{ userId: 'u2', displayName: 'کریمی', teamId: 't1', teamName: 'فنی' }],
+      inbox: [],
+      outbox: [],
+    },
+  });
+  assert.equal(hIn.eval('S.tab'), 11);
+  const view = hIn.doc.getElementById('view');
+  assert.match(view.textContent, /سارا/);
+  assert.match(view.textContent, /RECOVER-XYZ/);
+  assert.match(view.textContent, /فنی/);
+  assert.match(view.textContent, /TECH42/);
+  assert.match(view.textContent, /کریمی/);
+  const joinInput = hIn.doc.getElementById('team-join-code');
+  assert.ok(joinInput);
+  assert.equal(joinInput.value, 'JOIN99');
+  assert.ok(hIn.doc.getElementById('team-create-name'));
+
+  // Copy invite link writes ?invite=TECH42
+  hIn.doc.querySelector('[data-act="copyInviteLink"][data-copy="TECH42"]').click();
+  assert.equal(clipboardWrites.at(-1), 'https://karnama.example/index.html?invite=TECH42');
+
+  // Side menu link works too
+  const menuTeams = hIn.doc.getElementById('menu-teams');
+  assert.ok(menuTeams);
+  hIn.eval('S.tab = 0; render();');
+  menuTeams.click();
+  assert.equal(hIn.eval('S.tab'), 11);
+});

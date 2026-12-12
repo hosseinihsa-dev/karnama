@@ -44,7 +44,7 @@ function render(){
   document.getElementById('settings-view').hidden=!showSettings;
   v.hidden=showSettings;
   if(showSettings){v.replaceChildren();return}
-  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView};
+  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
   if(upcomingDetails)upcomingDetails.addEventListener('toggle',()=>{
@@ -52,14 +52,15 @@ function render(){
   });
   v.querySelectorAll('[data-act]').forEach(el=>{
     el.onclick=()=>{
-      const id=+el.dataset.id,a=el.dataset.act;
+      const rawId=el.dataset.id,id=/^-?\d+$/.test(rawId)?+rawId:rawId,a=el.dataset.act;
       if(a==='toggle')toggle(id,el.dataset.date||TODAY());
       else if(a==='edit')openSheet(id);
-      else if(a==='today'){const t=byId(id),from=t&&t.date;if(t)recordTaskPostponedBehavior(t,from,TODAY(),'rescheduled');patch(id,{date:TODAY()})}
-      else if(a==='tomorrow'){const t=byId(id),to=addDays(TODAY(),1);if(t)recordTaskPostponedBehavior(t,t.date,to);patch(id,{date:to,moved:(byId(id).moved||0)+1})}
-      else if(a==='done'){const t=byId(id);if(t){recordTaskCompletedBehavior(t,TODAY());t.date=TODAY();t.done=true;save();askFollowupTask(t)}}
-      else if(a==='drop')removeWithUndo(id);
-      else if(a==='allToday'){overdue.forEach(t=>{recordTaskPostponedBehavior(t,t.date,TODAY(),'rescheduled');t.date=TODAY()});save();render()}
+      else if(a==='delegatedReschedule'){const t=byId(id);if(t?.meta?.delegated)delegatedReschedulePicker(t)}
+      else if(a==='today'){const t=byId(id),from=t&&t.date;if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,from,TODAY(),'rescheduled');patch(id,{date:TODAY()})}}
+      else if(a==='tomorrow'){const t=byId(id),to=addDays(TODAY(),1);if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,t.date,to);patch(id,{date:to,moved:(byId(id).moved||0)+1})}}
+      else if(a==='done'){const t=byId(id);if(t?.meta?.delegated){toggle(id,TODAY());return}if(t){recordTaskCompletedBehavior(t,TODAY());t.date=TODAY();t.done=true;save();askFollowupTask(t)}}
+      else if(a==='drop'){const t=byId(id);if(t&&!t.meta?.delegated)removeWithUndo(id)}
+      else if(a==='allToday'){overdue.filter(t=>!t.meta?.delegated).forEach(t=>{recordTaskPostponedBehavior(t,t.date,TODAY(),'rescheduled');t.date=TODAY()});save();render()}
       else if(a==='sort'){S.sort=+el.dataset.v;render()}
       else if(a==='day'){S.day=el.dataset.v;render()}
       else if(a==='mon'){S.month=el.dataset.v;render()}
@@ -86,9 +87,19 @@ function render(){
       else if(a==='planPreview'){S.planPreview=true;render()}
       else if(a==='planClose'){S.planPreview=false;S.tab=0;render()}
       else if(a==='planApprove'){approvePlan(list);S.planPreview=false;render();toast('برنامه امروز تأیید شد.',2800)}
+      else if(a==='goTeams'){S.tab=11;render()}
+      else if(a==='teamAuthMode'){S.teamAuthMode=el.dataset.v||'register';render()}
+      else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.resolve(syncTeamData()).then(()=>{el.disabled=false;toast('همگام‌سازی انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
+      else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
+      else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
+      else if(a==='copyInviteLink'){const code=el.dataset.copy||'';const url=(typeof location!=='undefined'&&location.origin&&location.protocol!=='file:')?`${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`:`?invite=${encodeURIComponent(code)}`;copyTeamText(url,'لینک دعوت کپی شد.')}
+      else if(a==='outboxApplyReschedule'){applyOutboxReschedule(rawId,el)}
+      else if(a==='outboxEdit'){openOutboxEditPicker(rawId)}
+      else if(a==='outboxDelete'){openOutboxDeletePicker(rawId)}
     };
   });
   bindAdvisorChat();
+  bindTeamViewEvents(v);
 }
 
 function advisorCountdownTarget(task){
@@ -246,14 +257,19 @@ function todayView(overdue,list,doneN,today){
       <button class="ov-all" data-act="allToday" data-id="0">همه به امروز</button></div>`;
     overdue.forEach(t=>{
       const late=diffDays(today,t.date);
+      const isDel=Boolean(t.meta?.delegated);
       h+=`<div class="ov-item"><div class="ov-row"><span class="dot" style="background:${col(CATS[t.c].h)}"></span>
         <span class="ov-name" data-act="edit" data-id="${t.id}">${esc(t.title)}</span><span class="ov-late">${fa(late)} روز عقب</span></div>`;
-      if((t.moved||0)>=3||late>=3)h+=`<div class="ov-nudge">سه بار جابه‌جا شده. یا به دو کار کوچک‌تر بشکنش، یا رهایش کن.</div>`;
-      h+=`<div class="ov-acts">
-        <button class="b-gold" data-act="today" data-id="${t.id}">امروز</button>
-        <button class="b-nu" data-act="tomorrow" data-id="${t.id}">فردا</button>
-        <button class="b-nu" data-act="done" data-id="${t.id}">انجام شد</button>
-        <button class="b-drop" data-act="drop" data-id="${t.id}">بی‌خیال</button></div></div>`;
+      if(!isDel&&((t.moved||0)>=3||late>=3))h+=`<div class="ov-nudge">سه بار جابه‌جا شده. یا به دو کار کوچک‌تر بشکنش، یا رهایش کن.</div>`;
+      h+=isDel
+        ? `<div class="ov-acts">
+            <button class="b-gold" data-act="delegatedReschedule" data-id="${t.id}">پیشنهاد تغییر زمان</button>
+            <button class="b-nu" data-act="done" data-id="${t.id}">انجام شد</button></div></div>`
+        : `<div class="ov-acts">
+            <button class="b-gold" data-act="today" data-id="${t.id}">امروز</button>
+            <button class="b-nu" data-act="tomorrow" data-id="${t.id}">فردا</button>
+            <button class="b-nu" data-act="done" data-id="${t.id}">انجام شد</button>
+            <button class="b-drop" data-act="drop" data-id="${t.id}">بی‌خیال</button></div></div>`;
     });
     h+='</div>';
   }
@@ -305,6 +321,7 @@ function postponeSuggestedTask(t,date,time){
 }
 function decisionRejectPicker(id,key){
   const t=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(x=>x.id===id&&decisionKey(x)===key)||byId(id);if(!t)return;
+  if(t.meta?.delegated){delegatedReschedulePicker(t);return}
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   const finish=()=>{pk.classList.remove('show');save();render()};
   let deferDate=addDays(TODAY(),1),deferTime='09:00';
@@ -410,6 +427,10 @@ function handleAdvisorMessage(raw){
     render();return
   }
   if(!base){advisorSay('assistant','این پیشنهاد از برنامه مطالعه آمده و ویرایشش از بخش «مطالعه» انجام می‌شود.');render();return}
+  if(base.meta?.delegated){
+    if(/(?:انجامش دادم|انجام شد|تموم شد|تمام شد)/.test(text)){toggle(t.id,TODAY());advisorSay('assistant','انجام کار ارجاع‌شده ثبت شد.');render();return}
+    advisorSay('assistant','این کار توسط هم‌تیمی ارجاع شده و فقط از طریق ثبت انجام یا پیشنهاد تغییر زمان قابل مدیریت است.');render();return;
+  }
   if(/چرا|دلیل/.test(text)){advisorSay('assistant',`دلیل پیشنهادم اینه که ${x.reason}.`);render();return}
   if(/بدون\s+.+(?:نمی|نمیشه|نمی‌شه)|اول\s+باید/.test(text)){
     setChatPrerequisite(t,text);recordDecisionEvent('reject',t,{code:'blocked',text});advisorSay('assistant',`این مانع را برای همین کار ثبت کردم. ${advisorNextText()}`);render();return
@@ -652,9 +673,14 @@ const ov=document.getElementById('ov'),dr=document.getElementById('draft'),
 
 function openSheet(id){
   const t=id?byId(id):null;
+  if(t&&t.meta?.delegated){delegatedTaskPicker(t);return}
   S.edit=t?t.id:null;
   S.sheetProject=t?taskProject(t):'';
   S.sheetProjectManual=Boolean(t);
+  S.sheetAssignee=null;
+  S.sheetAssigneeManual=Boolean(t);
+  S.sheetAssigneeAmbiguous=null;
+  sb.disabled=false;
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
   document.getElementById('sh-del').style.display=t?'block':'none';
@@ -685,23 +711,44 @@ function updatePv(){
   const parts=(g.time||':').split(':');document.getElementById('task-hour').value=parts[0]?fa(parts[0]):'';document.getElementById('task-minute').value=parts[1]?fa(parts[1]):'';
   document.getElementById('task-no-time').setAttribute('aria-pressed',String(!g.time));
   const scheduleIcon=path=>`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${path}"/></svg>`;
+  const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  if(!S.edit&&!S.sheetAssigneeManual){
+    const mention=typeof assigneeMention==='function'?assigneeMention(txt,teammates):{status:'none',match:null,candidates:[],matchedText:''};
+    if(mention.status==='matched'){S.sheetAssignee=mention.match;S.sheetAssigneeAmbiguous=null}
+    else if(mention.status==='ambiguous'){S.sheetAssignee=null;S.sheetAssigneeAmbiguous=mention.candidates}
+    else{S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null}
+  }
   if(!S.sheetProjectManual)S.sheetProject=projectMention(txt);
   const project=(S.projects||[]).find(item=>item.id===S.sheetProject);
   const projectIcon=project
     ? `<i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i>`
     : scheduleIcon('M3 7V5h6l2 2h10v12H3z');
+  const isDelegating=Boolean(!S.edit&&S.sheetAssignee);
+  let assigneeChip='';
+  if(!S.edit){
+    const ambNames=Array.isArray(S.sheetAssigneeAmbiguous)?[...new Set(S.sheetAssigneeAmbiguous.map(c=>c.displayName).filter(Boolean))]:[];
+    const assigneeLabel=S.sheetAssignee
+      ? `${esc(S.sheetAssignee.displayName)} (${esc(S.sheetAssignee.teamName||'تیم')})`
+      : ambNames.length
+        ? (ambNames.length===1?`انتخاب ${esc(ambNames[0])} (چند تیم)`:'انتخاب هم‌تیمی (چند مورد)')
+        : 'برای خودم';
+    const assigneeClass=S.sheetAssignee?'c-inf sheet-assignee-on':(ambNames.length?'c-rem sheet-assignee-ambiguous':'c-nu');
+    assigneeChip=`<button type="button" class="chip ${assigneeClass}" data-f="assignee">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${assigneeLabel}</span></button>`;
+  }
   pc.innerHTML=
     `<button class="chip c-nu" data-f="date">${scheduleIcon('M5 5h14v16H5zM8 3v4m8-4v4M5 10h14')}<span>${dl}</span></button>`+
-    `<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name) :'بدون پروژه'}</span></button>`+
-    `<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`;
-  document.getElementById('schedule-extra').innerHTML=g.rep?`<button class="chip c-inf" data-f="until">${g.until?'تا '+fa(jdate(g.until)):'بدون پایان'}</button>`:'';
+    (isDelegating?'':`<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name) :'بدون پروژه'}</span></button>`)+
+    (isDelegating?'':`<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`)+
+    assigneeChip;
+  document.getElementById('schedule-extra').innerHTML=(!isDelegating&&g.rep)?`<button class="chip c-inf" data-f="until">${g.until?'تا '+fa(jdate(g.until)):'بدون پایان'}</button>`:'';
   document.querySelectorAll('#schedule-extra [data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
   pc.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
+  const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||S.sheetAssignee||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
   const tl=document.getElementById('pv-title');
   tl.style.display=txt?'flex':'none';
-  tl.innerHTML=`<span>عنوان: </span><b>${esc(S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(txt))}</b><i>ویرایش</i>`;
+  tl.innerHTML=`<span>عنوان: </span><b>${esc(S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(txt,mentionTeammates))}</b><i>ویرایش</i>`;
   tl.onclick=()=>{
-    const cur=S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(dr.value.trim());
+    const cur=S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(dr.value.trim(),mentionTeammates);
     const v=prompt('عنوان کار:',cur);
     if(v&&v.trim()){S.pv.title=v.trim();S.pv.titleManual=true;S.pv.touched=true;updatePv()}
   };
@@ -821,6 +868,7 @@ function askFollowupTask(task){
 pk.querySelector('.bd').onclick=()=>{if(typeof pk._onDismiss==='function')pk._onDismiss();pk._onDismiss=null;pk.classList.remove('show');pkbx.classList.remove('memory-box')};
 function picker(f){
   if(f==='project'){chooseSheetProject();return}
+  if(f==='assignee'){chooseSheetAssignee();return}
   pk._onDismiss=null;
   pkbx.classList.remove('memory-box');
   const g=S.pv,today=TODAY();
@@ -1052,8 +1100,140 @@ function chooseSheetProject(){
     S.sheetProject=id;
     S.sheetProjectManual=true;
     updatePv();
-    pc.querySelector('[data-f="project"]').focus();
+    pc.querySelector('[data-f="project"]')?.focus();
   });
+}
+
+function chooseSheetAssignee(candidates=null,onPicked=null){
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  const list=Array.isArray(candidates)&&candidates.length
+    ? candidates
+    : (Array.isArray(S.sheetAssigneeAmbiguous)&&S.sheetAssigneeAmbiguous.length?S.sheetAssigneeAmbiguous:teammates);
+  const title=candidates?.length||S.sheetAssigneeAmbiguous?.length?'کدام هم‌تیمی؟':'سپردن کار به چه کسی؟';
+  let h=`<h4>${title}</h4>`;
+  if(!list.length){
+    h+='<p class="clarify-note">هنوز هم‌تیمی‌ای در تیم‌های شما نیست. برای ساخت تیم یا پیوستن به تیم، بخش «تیم‌ها» را باز کن.</p>';
+    h+='<button class="op" id="assignee-go-teams">باز کردن بخش تیم‌ها</button>';
+  }else{
+    h+=list.map((c,i)=>{
+      const active=S.sheetAssignee&&S.sheetAssignee.userId===c.userId&&S.sheetAssignee.teamId===c.teamId;
+      return `<button class="op ${active?'on':''}" data-assignee-idx="${i}"><span>${esc(c.displayName)}</span><small style="color:#858891;margin-inline-start:auto">${esc(c.teamName||'')}</small></button>`;
+    }).join('');
+  }
+  h+=`<button class="op ${!S.sheetAssignee&&!S.sheetAssigneeAmbiguous?.length?'on':''}" id="assignee-self">برای خودم (کار شخصی)</button>`;
+  pkbx.innerHTML=h;
+  pkbx.querySelectorAll('[data-assignee-idx]').forEach(b=>b.onclick=()=>{
+    const picked=list[+b.dataset.assigneeIdx];
+    if(!picked)return;
+    S.sheetAssignee=picked;
+    S.sheetAssigneeManual=true;
+    S.sheetAssigneeAmbiguous=null;
+    pk.classList.remove('show');
+    updatePv();
+    if(typeof onPicked==='function')onPicked(picked);
+  });
+  const selfBtn=pkbx.querySelector('#assignee-self');
+  if(selfBtn)selfBtn.onclick=()=>{
+    S.sheetAssignee=null;
+    S.sheetAssigneeManual=true;
+    S.sheetAssigneeAmbiguous=null;
+    pk.classList.remove('show');
+    updatePv();
+    if(typeof onPicked==='function')onPicked(null);
+  };
+  const teamsBtn=pkbx.querySelector('#assignee-go-teams');
+  if(teamsBtn)teamsBtn.onclick=()=>{
+    pk.classList.remove('show');
+    closeSheet();
+    S.tab=11;
+    render();
+  };
+  pk.classList.add('show');
+}
+
+function delegatedTaskPicker(t){
+  const d=t?.meta?.delegated;if(!d)return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  const when=`${dlabel(t.date)} · ${t.time?fa(t.time):SLOTS[t.s]}`;
+  const hasReschedule=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
+  const resText=hasReschedule
+    ? `<div class="delegated-reschedule-info"><b>پیشنهاد تغییر زمان ارسال‌شده:</b> ${d.rescheduleDate?dlabel(d.rescheduleDate):''}${d.rescheduleTime?' · ساعت '+fa(d.rescheduleTime):''}${d.rescheduleNote?` — ${esc(d.rescheduleNote)}`:''}</div>`
+    : '';
+  pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(d.teamName):''}</div>
+    <h4>${esc(t.title)}</h4>
+    <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
+    ${t.note&&t.note!==t.title?`<div class="delegated-note">${esc(t.note)}</div>`:''}
+    ${resText}
+    <div class="delegated-actions">
+      <button class="op ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
+      <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
+      <button class="op" id="delegated-close">بستن</button>
+    </div>`;
+  pkbx.querySelector('#delegated-toggle').onclick=()=>{
+    pk.classList.remove('show');
+    toggle(t.id,t.date||TODAY());
+  };
+  pkbx.querySelector('#delegated-reschedule').onclick=()=>delegatedReschedulePicker(t);
+  pkbx.querySelector('#delegated-close').onclick=()=>pk.classList.remove('show');
+  pk.classList.add('show');
+}
+
+function delegatedReschedulePicker(t){
+  const d=t?.meta?.delegated;if(!d)return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  const today=TODAY();
+  let resDate=d.rescheduleDate||t.date||addDays(today,1);
+  let resTime=d.rescheduleTime||t.time||'';
+  let resNote=d.rescheduleNote||'';
+  const draw=(anchor=resDate)=>{
+    const parts=jparts(anchor),first=addDays(anchor,1-parts.d),last=endOfJMonth(anchor),selectedLabel=fa(WD[wdIndex(resDate)]+' '+jdate(resDate));
+    let calendar='<div class="mgrid">'+WDS.map(w=>'<div class="mwd">'+w+'</div>').join('');
+    for(let i=0;i<wdIndex(first);i++)calendar+='<div class="mcell blank"></div>';
+    for(let day=first;day<=last;day=addDays(day,1))calendar+=`<button class="mcell ${day===resDate?'on':''}" data-res-day="${day}" ${day<today?'disabled':''}>${fa(jparts(day).d)}</button>`;
+    calendar+='</div>';
+    pkbx.innerHTML=`<div class="clarify-kicker">از طرف ${esc(d.fromName||'هم‌تیمی')}</div>
+      <h4>پیشنهاد تغییر زمان برای «${esc(t.title)}»</h4>
+      <div class="defer-calendar"><p class="defer-selected">${selectedLabel}</p>
+        <div class="date-quick"><button data-res-day="${today}" class="${resDate===today?'on':''}">امروز</button><button data-res-day="${addDays(today,1)}" class="${resDate===addDays(today,1)?'on':''}">فردا</button></div>
+        <div class="mhead"><button class="mnav" data-res-month="${addDays(first,-1)}" aria-label="ماه قبل">›</button><b>${JM[parts.m-1]}</b><button class="mnav" data-res-month="${addDays(last,1)}" aria-label="ماه بعد">‹</button></div>${calendar}
+      </div>
+      <div class="decision-custom">
+        <label for="reschedule-time">ساعت پیشنهادی (اختیاری)</label>
+        <input id="reschedule-time" class="team-input" type="time" step="60" value="${esc(resTime)}">
+        <label for="reschedule-note">توضیح کوتاه برای فرستنده (اختیاری)</label>
+        <textarea id="reschedule-note" rows="2" placeholder="مثلاً تداخل با جلسه دارم">${esc(resNote)}</textarea>
+        <div class="clarify-actions">
+          <button type="button" id="reschedule-cancel">بازگشت</button>
+          <button type="button" id="reschedule-submit">ارسال پیشنهاد تغییر زمان</button>
+        </div>
+      </div>`;
+    const timeEl=pkbx.querySelector('#reschedule-time');
+    const noteEl=pkbx.querySelector('#reschedule-note');
+    if(timeEl)timeEl.onchange=()=>{resTime=timeEl.value};
+    if(noteEl)noteEl.oninput=()=>{resNote=noteEl.value};
+    pkbx.querySelectorAll('[data-res-day]').forEach(b=>b.onclick=()=>{resTime=timeEl?.value||resTime;resNote=noteEl?.value||resNote;resDate=b.dataset.resDay;draw(resDate)});
+    pkbx.querySelectorAll('[data-res-month]').forEach(b=>b.onclick=()=>{resTime=timeEl?.value||resTime;resNote=noteEl?.value||resNote;draw(b.dataset.resMonth)});
+    pkbx.querySelector('#reschedule-cancel').onclick=()=>delegatedTaskPicker(t);
+    pkbx.querySelector('#reschedule-submit').onclick=()=>{
+      const submitBtn=pkbx.querySelector('#reschedule-submit');
+      const finalTime=(timeEl?.value||resTime||'').trim()||null;
+      const finalNote=(noteEl?.value||resNote||'').trim();
+      if(typeof proposeDelegatedReschedule!=='function'){toast('سرویس تیمی در دسترس نیست.',3500);return}
+      submitBtn.disabled=true;
+      Promise.resolve(proposeDelegatedReschedule(t.id,{date:resDate,time:finalTime,note:finalNote})).then(()=>{
+        submitBtn.disabled=false;
+        pk.classList.remove('show');
+        render();
+        toast('پیشنهاد تغییر زمان ارسال شد.',3500);
+      }).catch(()=>{
+        submitBtn.disabled=false;
+        toast('ارسال پیشنهاد انجام نشد؛ اتصال را بررسی کن.',4000);
+      });
+    };
+  };
+  draw();
+  pk.classList.add('show');
 }
 
 sb.onclick=saveTaskFromSheet;
@@ -1061,7 +1241,9 @@ function saveTaskFromSheet(){
   const txt=dr.value.trim();if(!txt)return;
   const g=S.pv||Object.assign({titleManual:false},classify(txt));
   const project=S.sheetProject;
-  const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt);
+  const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||S.sheetAssignee||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
+  const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt,mentionTeammates);
   const today=TODAY();
   const dl=g.date===today?'امروز':g.date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(g.date)]} ${jdate(g.date)}`);
   const analyzed=classify(txt);
@@ -1084,6 +1266,35 @@ function saveTaskFromSheet(){
     closeSheet();S.day=g.date;S.pv=null;S.edit=null;dr.value='';render();
     if(entry)setTimeout(()=>clarificationPicker(t,question,entry),80);else toast('تغییرات ذخیره شد.',2600);
     return;
+  }
+  if(S.sheetAssigneeAmbiguous?.length&&!S.sheetAssignee){
+    chooseSheetAssignee(S.sheetAssigneeAmbiguous,()=>saveTaskFromSheet());
+    return;
+  }
+  if(S.sheetAssignee){
+    if(typeof createDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
+    const assignee=S.sheetAssignee;
+    sb.disabled=true;
+    return Promise.resolve(createDelegation({
+      teamId:assignee.teamId,
+      toUserId:assignee.userId,
+      title:ttl,
+      note:txt,
+      date:g.date,
+      time:g.time||null,
+      slot:g.s,
+      priority:g.p,
+    })).then(()=>{
+      sb.disabled=false;
+      closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;dr.value='';render();
+      toast(`کار به ${assignee.displayName} ارجاع داده شد.`,3500);
+    }).catch(err=>{
+      sb.disabled=false;
+      const msg=err?.message==='team_unavailable_file_protocol'
+        ?'ارجاع تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
+        :'ارسال کار به هم‌تیمی انجام نشد؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن.';
+      toast(msg,4500);
+    });
   }
   const newTask={id:Date.now(),title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
   newTask.meta.domain=S.space;
@@ -1116,6 +1327,10 @@ sideMenu.querySelector('.side-scrim').onclick=closeMenu;
 document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();render()};
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();render()};
+const menuOutbox=document.getElementById('menu-outbox');
+if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();render()};
+const menuTeams=document.getElementById('menu-teams');
+if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();render()};
 document.getElementById('menu-settings').onclick=()=>{
   S.tab=9;closeMenu();render();
   document.getElementById('settings-title').focus();
@@ -1128,6 +1343,314 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sideMenu.classList.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+function copyTeamText(text,successMsg){
+  const val=String(text||'');
+  if(!val)return;
+  if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(val).then(()=>toast(successMsg,2500)).catch(()=>toast('کپی انجام نشد.',2500));
+    return;
+  }
+  toast(successMsg,2500);
+}
+
+function outboxView(){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const header=`<div class="tasks-head"><div><span>کارهای ارجاع‌شده</span><h2>پیگیری ارجاع‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">به‌روزرسانی</button>':''}</div>`;
+  if(!teamState?.token){
+    return header+`<div class="team-card"><p class="team-note">برای ارجاع کار به هم‌تیمی‌ها و پیگیری وضعیت آن‌ها، ابتدا وارد حساب تیمی شو.</p><button class="team-primary" data-act="goTeams" data-id="0">رفتن به بخش تیم‌ها</button></div>`;
+  }
+  const outbox=Array.isArray(teamState.outbox)?teamState.outbox:[];
+  if(!outbox.length){
+    return header+'<div class="empty">هنوز کاری به هم‌تیمی‌ها ارجاع نداده‌ای. هنگام افزودن کار می‌توانی گیرنده را انتخاب کنی.</div>';
+  }
+  const pending=outbox.filter(d=>d.status!=='done');
+  const done=outbox.filter(d=>d.status==='done');
+  const renderCard=d=>{
+    const when=`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):(Number.isInteger(d.slot)?' · '+SLOTS[d.slot]:'')}`;
+    const hasRes=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
+    const resWhen=[d.rescheduleDate?dlabel(d.rescheduleDate):'',d.rescheduleTime?'ساعت '+fa(d.rescheduleTime):''].filter(Boolean).join(' · ');
+    return `<div class="outbox-card ${d.status==='done'?'done':''}">
+      <div class="outbox-top">
+        <b>${esc(d.title)}</b>
+        <span class="chip ${d.status==='done'?'c-rem':'c-inf'}">${d.status==='done'?'انجام‌شده':'در انتظار'}</span>
+      </div>
+      <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(d.teamName):''} · ${when}</div>
+      ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
+      ${hasRes?`<div class="outbox-reschedule">
+        <div class="outbox-reschedule-title">پیشنهاد تغییر زمان از ${esc(d.toName||'گیرنده')}${resWhen?': '+resWhen:''}</div>
+        ${d.rescheduleNote?`<div class="outbox-reschedule-note">${esc(d.rescheduleNote)}</div>`:''}
+        <button class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">اعمال زمان پیشنهادی</button>
+      </div>`:''}
+      <div class="outbox-actions">
+        <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">ویرایش زمان</button>
+        <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
+      </div>
+    </div>`;
+  };
+  let h=header;
+  h+=`<div class="ghead"><b>در انتظار</b><i></i><span>${fa(pending.length)} کار</span></div>`;
+  h+=pending.length?`<div class="list">${pending.map(renderCard).join('')}</div>`:'<div class="empty">همه ارجاع‌ها انجام شده‌اند.</div>';
+  h+=`<div class="ghead"><b>انجام‌شده</b><i></i><span>${fa(done.length)} کار</span></div>`;
+  h+=done.length?`<div class="list">${done.map(renderCard).join('')}</div>`:'<div class="empty">هنوز کار انجام‌شده‌ای نیست.</div>';
+  return h;
+}
+
+function applyOutboxReschedule(rawId,btn){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d||typeof updateDelegation!=='function')return;
+  if(btn)btn.disabled=true;
+  const nextDate=d.rescheduleDate||d.date||TODAY();
+  const nextTime=d.rescheduleTime??d.time??null;
+  const patch={date:nextDate,time:nextTime,clearReschedule:true};
+  if(nextTime&&typeof slotOfTime==='function')patch.slot=slotOfTime(nextTime);
+  return Promise.resolve(updateDelegation(d.id,patch)).then(()=>{
+    if(btn)btn.disabled=false;
+    toast('زمان پیشنهادی اعمال شد.',3000);
+  }).catch(()=>{
+    if(btn)btn.disabled=false;
+    toast('اعمال زمان انجام نشد؛ اتصال را بررسی کن.',4000);
+  });
+}
+
+function openOutboxEditPicker(rawId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d)return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  pkbx.innerHTML=`<h4>ویرایش ارجاع</h4>
+    <div class="decision-custom" style="border-top:0;padding-top:0;margin-top:0">
+      <label for="outbox-edit-title">عنوان</label>
+      <input id="outbox-edit-title" class="team-input" value="${esc(d.title||'')}">
+      <label for="outbox-edit-date">تاریخ</label>
+      <input id="outbox-edit-date" class="team-input" type="date" value="${esc(d.date||TODAY())}">
+      <label for="outbox-edit-time">ساعت (اختیاری)</label>
+      <input id="outbox-edit-time" class="team-input" type="time" step="60" value="${esc(d.time||'')}">
+      <label for="outbox-edit-priority">اولویت</label>
+      <select id="outbox-edit-priority" class="team-input">
+        ${PRI.map((label,i)=>`<option value="${i}" ${toClientPriority(d.priority)===i?'selected':''}>${label}</option>`).join('')}
+      </select>
+      <div class="clarify-actions">
+        <button type="button" id="outbox-edit-cancel">انصراف</button>
+        <button type="button" id="outbox-edit-save">ذخیره تغییرات</button>
+      </div>
+    </div>`;
+  pkbx.querySelector('#outbox-edit-cancel').onclick=()=>pk.classList.remove('show');
+  pkbx.querySelector('#outbox-edit-save').onclick=()=>{
+    if(typeof updateDelegation!=='function')return;
+    const title=pkbx.querySelector('#outbox-edit-title').value.trim();
+    const date=pkbx.querySelector('#outbox-edit-date').value||d.date;
+    const time=pkbx.querySelector('#outbox-edit-time').value||null;
+    const priority=Number(pkbx.querySelector('#outbox-edit-priority').value);
+    if(!title){toast('عنوان کار نمی‌تواند خالی باشد.',2500);return}
+    const saveBtn=pkbx.querySelector('#outbox-edit-save');
+    saveBtn.disabled=true;
+    const patch={title,date,time,priority};
+    if(time&&typeof slotOfTime==='function')patch.slot=slotOfTime(time);
+    Promise.resolve(updateDelegation(d.id,patch)).then(()=>{
+      saveBtn.disabled=false;
+      pk.classList.remove('show');
+      toast('ارجاع به‌روزرسانی شد.',3000);
+    }).catch(()=>{
+      saveBtn.disabled=false;
+      toast('ذخیره تغییرات انجام نشد؛ اتصال را بررسی کن.',4000);
+    });
+  };
+  pk.classList.add('show');
+}
+
+function openOutboxDeletePicker(rawId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d)return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  pkbx.innerHTML=`<h4>حذف این ارجاع؟</h4>
+    <p class="clarify-note">«${esc(d.title)}» از فهرست ${esc(d.toName||'گیرنده')} هم حذف می‌شود.</p>
+    <div class="clarify-actions">
+      <button type="button" id="outbox-delete-cancel">انصراف</button>
+      <button type="button" id="outbox-delete-confirm">حذف ارجاع</button>
+    </div>`;
+  pkbx.querySelector('#outbox-delete-cancel').onclick=()=>pk.classList.remove('show');
+  pkbx.querySelector('#outbox-delete-confirm').onclick=()=>{
+    if(typeof deleteDelegation!=='function')return;
+    const btn=pkbx.querySelector('#outbox-delete-confirm');
+    btn.disabled=true;
+    Promise.resolve(deleteDelegation(d.id)).then(()=>{
+      btn.disabled=false;
+      pk.classList.remove('show');
+      toast('ارجاع حذف شد.',3000);
+    }).catch(()=>{
+      btn.disabled=false;
+      toast('حذف ارجاع انجام نشد؛ اتصال را بررسی کن.',4000);
+    });
+  };
+  pk.classList.add('show');
+}
+
+function teamManageView(){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const header=`<div class="tasks-head"><div><span>همکاری تیمی</span><h2>تیم‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">همگام‌سازی</button>':''}</div>`;
+  if(!teamState?.token){
+    const mode=S.teamAuthMode==='recover'?'recover':'register';
+    const inviteBanner=S.pendingInvite?`<div class="tasks-overdue-note">پس از ورود، به تیم با کد <b dir="ltr">${esc(S.pendingInvite)}</b> می‌پیوندید.</div>`:'';
+    return `${header}${inviteBanner}
+      <div class="team-card">
+        <div class="task-modes team-auth-modes">
+          <button type="button" class="${mode==='register'?'on':''}" data-act="teamAuthMode" data-v="register" data-id="0">ساخت حساب جدید</button>
+          <button type="button" class="${mode==='recover'?'on':''}" data-act="teamAuthMode" data-v="recover" data-id="0">ورود با کد بازیابی</button>
+        </div>
+        <div class="team-form">
+          ${mode==='register'
+            ? `<label class="field"><span>نام نمایشی شما</span><input id="team-auth-name" placeholder="مثلاً علی کریمی"></label>
+               <button type="button" id="team-auth-submit" class="team-primary">ساخت حساب تیمی</button>`
+            : `<label class="field"><span>کد بازیابی</span><input id="team-auth-recovery" dir="ltr" placeholder="مثلاً ABCD-1234"></label>
+               <button type="button" id="team-auth-submit" class="team-primary">ورود با کد بازیابی</button>`}
+        </div>
+      </div>`;
+  }
+  const teams=Array.isArray(teamState.teams)?teamState.teams:[];
+  const pendingJoin=S.pendingInvite||'';
+  const accountCard=`<section class="team-card">
+    <div class="team-account-row">
+      <div><b>${esc(teamState.user?.displayName||'کاربر')}</b><small>حساب تیمی فعال</small></div>
+      <button type="button" class="b-gold" data-act="teamPushEnable" data-id="0">فعال‌سازی اعلان کارهای تیمی</button>
+    </div>
+    <div class="team-recovery-row">
+      <div><span>کد بازیابی (برای اتصال دستگاه دیگر)</span><code id="team-recovery-code" dir="ltr">${esc(teamState.recoveryCode||'—')}</code></div>
+      ${teamState.recoveryCode?`<button type="button" class="b-nu" data-act="copyText" data-copy="${esc(teamState.recoveryCode)}" data-id="0">کپی کد</button>`:''}
+    </div>
+  </section>`;
+  const createCard=`<section class="team-card">
+    <h3>ساخت تیم جدید</h3>
+    <div class="team-inline-form">
+      <input id="team-create-name" placeholder="نام تیم، مثلاً فنی">
+      <button type="button" id="team-create-btn" class="team-primary">ساخت تیم</button>
+    </div>
+  </section>`;
+  const joinCard=`<section class="team-card">
+    <h3>پیوستن با کد دعوت</h3>
+    <div class="team-inline-form">
+      <input id="team-join-code" dir="ltr" value="${esc(pendingJoin)}" placeholder="کد دعوت">
+      <button type="button" id="team-join-btn" class="team-primary">پیوستن</button>
+    </div>
+  </section>`;
+  const teamCards=teams.length
+    ? teams.map(team=>{
+        const members=(Array.isArray(team.members)?team.members:[]).map(m=>esc(m.displayName)).filter(Boolean);
+        return `<div class="team-card">
+          <div class="team-item-head"><b>${esc(team.name)}</b><span>${fa(members.length)} عضو</span></div>
+          <div class="team-invite-row">
+            <span>کد دعوت: <code dir="ltr">${esc(team.inviteCode||'')}</code></span>
+            <div class="team-invite-btns">
+              <button type="button" class="b-nu" data-act="copyText" data-copy="${esc(team.inviteCode||'')}" data-id="0">کپی کد</button>
+              <button type="button" class="b-gold" data-act="copyInviteLink" data-copy="${esc(team.inviteCode||'')}" data-id="0">کپی لینک دعوت</button>
+            </div>
+          </div>
+          <div class="team-members">${members.length?'اعضا: '+members.join('، '):'هنوز عضو دیگری نیست.'}</div>
+        </div>`;
+      }).join('')
+    : '<div class="empty">هنوز عضو هیچ تیمی نیستی. یک تیم بساز یا با کد دعوت عضو شو.</div>';
+  return `${header}${accountCard}${createCard}${joinCard}<div class="ghead"><b>تیم‌های من</b><i></i><span>${fa(teams.length)} تیم</span></div><div class="list">${teamCards}</div>`;
+}
+
+function bindTeamViewEvents(v){
+  const authBtn=v.querySelector('#team-auth-submit');
+  if(authBtn){
+    authBtn.onclick=()=>{
+      if(typeof teamAuth!=='function')return;
+      const nameInput=v.querySelector('#team-auth-name');
+      const recInput=v.querySelector('#team-auth-recovery');
+      const displayName=nameInput?nameInput.value.trim():'';
+      const recoveryCode=recInput?recInput.value.trim():'';
+      if(!recoveryCode&&!displayName){toast('نام نمایشی یا کد بازیابی را وارد کن.',2800);return}
+      authBtn.disabled=true;
+      Promise.resolve(teamAuth(displayName,recoveryCode)).then(async()=>{
+        if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+        if(typeof syncTeamPush==='function')syncTeamPush({requestPermission:false}).catch(()=>{});
+        if(S.pendingInvite&&typeof teamJoin==='function'){
+          const invite=S.pendingInvite;
+          try{
+            await teamJoin(invite);
+            S.pendingInvite='';
+            if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+            toast('حساب آماده شد و به تیم پیوستی.',3500);
+          }catch{
+            toast('حساب آماده شد؛ برای پیوستن به تیم کد دعوت را تأیید کن.',4000);
+          }
+        }else{
+          toast('حساب تیمی آماده است.',3000);
+        }
+        authBtn.disabled=false;
+        render();
+      }).catch(err=>{
+        authBtn.disabled=false;
+        const msg=err?.message==='team_unavailable_file_protocol'
+          ?'بخش تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
+          :(err?.code==='invalid_recovery_code'?'کد بازیابی معتبر نیست.':'ورود یا ساخت حساب انجام نشد؛ اتصال را بررسی کن.');
+        toast(msg,4000);
+      });
+    };
+  }
+  const createBtn=v.querySelector('#team-create-btn');
+  if(createBtn){
+    createBtn.onclick=()=>{
+      if(typeof teamCreate!=='function')return;
+      const input=v.querySelector('#team-create-name');
+      const name=input?input.value.trim():'';
+      if(!name){toast('نام تیم را وارد کن.',2500);return}
+      createBtn.disabled=true;
+      Promise.resolve(teamCreate(name)).then(async()=>{
+        if(input)input.value='';
+        if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+        createBtn.disabled=false;
+        toast('تیم ساخته شد.',3000);
+      }).catch(()=>{
+        createBtn.disabled=false;
+        toast('ساخت تیم انجام نشد؛ اتصال را بررسی کن.',4000);
+      });
+    };
+  }
+  const joinBtn=v.querySelector('#team-join-btn');
+  if(joinBtn){
+    joinBtn.onclick=()=>{
+      if(typeof teamJoin!=='function')return;
+      const input=v.querySelector('#team-join-code');
+      const code=input?input.value.trim():'';
+      if(!code){toast('کد دعوت را وارد کن.',2500);return}
+      joinBtn.disabled=true;
+      Promise.resolve(teamJoin(code)).then(async()=>{
+        S.pendingInvite='';
+        if(input)input.value='';
+        if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+        joinBtn.disabled=false;
+        render();
+        toast('به تیم پیوستی.',3000);
+      }).catch(()=>{
+        joinBtn.disabled=false;
+        toast('پیوستن به تیم انجام نشد؛ کد دعوت یا اتصال را بررسی کن.',4000);
+      });
+    };
+  }
+}
+
+function handleInviteParam(){
+  if(typeof location==='undefined'||!location.search)return;
+  let code='';
+  try{code=new URLSearchParams(location.search).get('invite')||'';}catch{}
+  code=code.trim().toUpperCase();
+  if(!code)return;
+  S.pendingInvite=code;
+  S.tab=11;
+  if(typeof history!=='undefined'&&typeof history.replaceState==='function'){
+    try{
+      const url=new URL(location.href);
+      url.searchParams.delete('invite');
+      history.replaceState(null,'',url.pathname+url.search+url.hash);
+    }catch{}
+  }
+}
+handleInviteParam();
 
 /* Android background reminders */
 // Set to the HTTPS URL of the deployed reminder service, without a trailing slash.

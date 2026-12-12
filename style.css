@@ -335,7 +335,7 @@ body.advisor-mode main{padding-bottom:38px}
 .time-stepper label{text-align:center;color:#b8b9c0;font-size:11px;padding-top:6px}
 .time-stepper button{min-height:44px;background:none;border:0;color:#e5e5e9;font-size:25px;line-height:1;cursor:pointer}
 .time-stepper input{flex:1;min-height:30px;width:100%;min-width:0;padding:0;border:0;background:none;color:#f4c84a;text-align:center;font-family:inherit;font-size:28px;outline-offset:-3px;direction:ltr}
-#prev .schedule-options{display:grid;grid-template-rows:repeat(3,1fr);gap:10px;height:176px;min-width:0;direction:rtl}
+#prev .schedule-options{display:grid;grid-auto-rows:minmax(42px,1fr);gap:8px;min-height:176px;height:auto;min-width:0;direction:rtl}
 #prev .schedule-options .chip{display:flex;justify-content:flex-start;align-items:center;white-space:normal;text-align:right;border:1px solid #3a3b43;border-radius:12px;background:#202025;color:#ededf0;padding:8px 12px;font-size:13px;min-height:44px;width:100%;box-sizing:border-box;cursor:pointer}
 #prev .schedule-options [data-f="domain"]{color:#f4c84a;border-color:#d5ae3e;background:#26241c}
 #task-no-time{display:block;min-height:44px;padding:9px 0 0;margin-left:0;margin-right:auto;background:none;border:0;color:#f4c84a;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer}
@@ -405,3 +405,44 @@ body.advisor-mode main{padding-bottom:38px}
 .settings-actions button:focus-visible{outline:2px solid #f5d97d;outline-offset:2px}
 .settings-actions #settings-clear-tasks{color:#ff9999;border:1px solid #744343}
 #prev .sheet-project span{min-inline-size:0;overflow-wrap:anywhere}
+
+/* ---------- team delegation & management ---------- */
+#prev .schedule-options .sheet-assignee-on{color:#7FB2E8;border-color:rgba(127,178,232,.48);background:rgba(127,178,232,.11)}
+#prev .schedule-options .sheet-assignee-ambiguous{color:#f4c84a;border-color:rgba(244,200,74,.55);background:rgba(244,200,74,.11)}
+.delegated-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font:500 11px/1.6 inherit;color:#9A9DA5}
+.delegated-note,.delegated-reschedule-info{padding:10px 11px;border-radius:12px;background:#1b1d23;border:1px solid #2b2e37;font:400 12px/1.7 inherit;color:#D9D6CF}
+.delegated-reschedule-info{border-color:rgba(201,162,39,.35);background:rgba(201,162,39,.08);color:#e8c551}
+.delegated-actions{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.team-input{width:100%;min-height:44px;border-radius:12px;border:1px solid #30323a;background:#1b1d23;color:#eeece7;padding:8px 11px;font:500 12.5px inherit;outline:none;color-scheme:dark}
+.team-input:focus{border-color:#c9a227}
+
+.outbox-card,.team-card{padding:14px;border-radius:18px;background:#16171b;border:1px solid #24262d;display:flex;flex-direction:column;gap:10px}
+.outbox-card.done{opacity:.78}
+.outbox-top,.team-item-head,.team-account-row,.team-recovery-row,.team-invite-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.outbox-top b,.team-item-head b,.team-account-row b{font:700 14px/1.45 inherit;color:#EDEBE6}
+.outbox-meta,.team-members{font:400 11.5px/1.6 inherit;color:#8A8D95}
+.outbox-note{font:400 12px/1.65 inherit;color:#C8C6C0;padding:8px 10px;border-radius:11px;background:#1b1d23}
+.outbox-reschedule{padding:11px 12px;border-radius:14px;background:rgba(201,162,39,.09);border:1px solid rgba(201,162,39,.36);display:flex;flex-direction:column;gap:8px}
+.outbox-reschedule-title{font:700 12px/1.6 inherit;color:#E8C551}
+.outbox-reschedule-note{font:400 11.5px/1.6 inherit;color:#D9D6CF}
+.outbox-reschedule button{min-height:42px;padding:8px 12px;border-radius:11px;font:700 12px inherit;align-self:flex-start}
+.outbox-actions{display:flex;gap:8px}
+.outbox-actions button{min-height:42px;padding:8px 12px;border-radius:11px;font:650 11.5px inherit;flex:1}
+
+.team-note{margin:0;font:400 12.5px/1.7 inherit;color:#9A9DA5}
+.team-card h3{margin:0;font:700 13.5px inherit;color:#F2F0EB}
+.team-auth-modes{grid-template-columns:1fr 1fr}
+.team-form{display:flex;flex-direction:column;gap:10px}
+.team-inline-form{display:flex;gap:8px;align-items:stretch}
+.team-inline-form input{flex:1;min-width:0;height:44px;border-radius:12px;background:#1b1d23;border:1px solid #2d2f37;padding:0 11px;font:500 13px inherit;color:#EEECE7;outline:none}
+.team-inline-form input:focus{border-color:#C9A227}
+.team-primary{min-height:44px;padding:9px 14px;border-radius:12px;background:#C9A227;color:#151107;font:700 12.5px inherit;white-space:nowrap}
+.team-primary:disabled,.team-card button:disabled{opacity:.5;cursor:default}
+.team-account-row>div{display:flex;flex-direction:column;gap:2px}
+.team-account-row small{font:400 10.5px inherit;color:#7FB2E8}
+.team-account-row button,.team-recovery-row button,.team-invite-btns button{min-height:38px;padding:7px 11px;border-radius:11px;font:650 11.5px inherit}
+.team-recovery-row>div{display:flex;flex-direction:column;gap:4px}
+.team-recovery-row span,.team-invite-row span{font:400 11.5px inherit;color:#8A8D95}
+.team-recovery-row code,.team-invite-row code{display:inline-block;padding:3px 8px;border-radius:8px;background:#1b1d23;border:1px solid #2d2f37;color:#E8C551;font:700 12.5px ui-monospace,monospace}
+.team-invite-btns{display:flex;gap:6px}
+.team-item-head span{font:500 11px inherit;color:#8A8D95}
