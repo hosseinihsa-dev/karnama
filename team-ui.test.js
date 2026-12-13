@@ -1295,54 +1295,58 @@ test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s pollin
   await new Promise(r => setTimeout(r, 20));
   const base = countSyncs();
 
-  // Fresh lastSync -> menu click does not fetch
+  // Fresh lastSync -> #menu-tasks respects 5s throttle, while #menu-teams forces fresh sync immediately
   h.eval(`TEAM.lastSync = '${new Date().toISOString()}';`);
-  h.doc.getElementById('menu-teams').click();
+  h.doc.getElementById('menu-tasks').click();
   await new Promise(r => setTimeout(r, 10));
   assert.equal(countSyncs(), base);
 
-  // Stale lastSync -> #menu-outbox fetches
-  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}';`);
-  h.doc.getElementById('menu-outbox').click();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 1);
-
-  // Stale lastSync -> #menu-teams fetches
-  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}';`);
   h.doc.getElementById('menu-teams').click();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 2);
+  assert.equal(countSyncs(), base + 1);
+  const nextBase = base + 1;
+
+  // #menu-outbox forces fresh sync immediately
+  h.doc.getElementById('menu-outbox').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), nextBase + 1);
+
+  // Stale lastSync -> #menu-tasks & #menu-advisor & #menu-categories fetch
+  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}';`);
+  h.doc.getElementById('menu-tasks').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), nextBase + 2);
 
   // Stale lastSync -> openSheet() triggers non-blocking sync while remaining synchronous
   h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}'; openSheet();`);
   assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 3);
+  assert.equal(countSyncs(), nextBase + 3);
 
-  // 15-second interval polls only when visible and on tab 10 or 11
+  // 15-second interval polls only when visible on tick 1 for tab 10/11 (and 30s on other tabs)
   const poll = h.intervals.find(i => i.ms === 15000);
   assert.ok(poll, 'should register 15s team polling interval');
   h.eval('S.tab = 0;');
   h.doc.hidden = false;
   poll.fn();
   await new Promise(r => setTimeout(r, 15));
-  assert.equal(countSyncs(), base + 3);
+  assert.equal(countSyncs(), nextBase + 3);
 
   h.eval('S.tab = 10;');
   h.doc.hidden = true;
   poll.fn();
   await new Promise(r => setTimeout(r, 15));
-  assert.equal(countSyncs(), base + 3);
+  assert.equal(countSyncs(), nextBase + 3);
 
   h.doc.hidden = false;
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 4);
+  assert.equal(countSyncs(), nextBase + 4);
 
   h.eval('S.tab = 11;');
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 5);
+  assert.equal(countSyncs(), nextBase + 5);
 
   // 15s polling skips syncTeamData while user is focused in an INPUT/TEXTAREA/SELECT inside #view
   h.eval('render();');
@@ -1351,12 +1355,12 @@ test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s pollin
   teamInput.focus();
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 5);
+  assert.equal(countSyncs(), nextBase + 5);
 
   teamInput.blur();
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(countSyncs(), base + 6);
+  assert.equal(countSyncs(), nextBase + 6);
 });
 
 test('capture sheet picks کل تیم, toggles خودم هم هستم, attaches team project, and submits broadcast + personal team project', async () => {
@@ -1823,4 +1827,34 @@ test('outboxView batch card uses common schedule for header/batch edit and shows
   card0.querySelector('[data-act="outboxBatchEdit"][data-id="b1"]').click();
   assert.equal(h0.doc.getElementById('outbox-edit-date').value, baseDate);
   assert.equal(h0.doc.getElementById('outbox-edit-time').value, '10:00');
+});
+
+test('teamTitleName deduplicates leading تیم prefix across capture, outbox, and invite cards', () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'تیم AI', inviteCode: 'AI1', members: [{ userId: 'u0', displayName: 'مدیر' }, { userId: 'u1', displayName: 'علی' }] }],
+      teammates: [{ userId: 'u1', displayName: 'علی', teamId: 't1', teamName: 'تیم AI' }],
+      inbox: [],
+      outbox: [
+        { id: 'm1', batchId: 'b1', teamId: 't1', teamName: 'تیم AI', fromUserId: 'u0', toUserId: 'u1', toName: 'علی', title: 'جلسه', date: '2026-12-13', time: '18:00', slot: 2, priority: 1, status: 'pending' },
+      ],
+    },
+  });
+
+  h.eval(`S.space = 'work'; openSheet();`);
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه با تیم AI خودم هم هستم 18';
+  draft.dispatchEvent('input');
+  assert.equal(h.doc.querySelector('[data-f="assignee"]').textContent, 'کل تیم AI');
+  assert.doesNotMatch(h.doc.querySelector('[data-f="assignee"]').textContent, /تیم تیم/);
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  assert.equal(h.doc.querySelector('#pv-title b').textContent, 'جلسه');
+
+  h.eval('S.tab = 10; render();');
+  const meta = h.doc.querySelector('.outbox-batch-card .outbox-meta').textContent;
+  assert.match(meta, /^تیم AI/);
+  assert.doesNotMatch(meta, /تیم تیم/);
 });

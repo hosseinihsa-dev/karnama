@@ -52,9 +52,12 @@ function isFileProtocol() {
 }
 
 function teamBaseUrl() {
-  return typeof REMINDER_SERVICE_URL === 'string' && REMINDER_SERVICE_URL
-    ? REMINDER_SERVICE_URL
-    : TEAM_SERVICE_URL;
+  try {
+    if (typeof REMINDER_SERVICE_URL === 'string' && REMINDER_SERVICE_URL) {
+      return REMINDER_SERVICE_URL;
+    }
+  } catch {}
+  return TEAM_SERVICE_URL;
 }
 
 function upsertTeamEntry(list, item) {
@@ -172,7 +175,17 @@ async function teamJoin(inviteCode) {
     body: JSON.stringify({ inviteCode: code }),
   });
   if (data.team) {
-    upsertTeamEntry(TEAM.teams, data.team);
+    const team = {
+      ...data.team,
+      members: Array.isArray(data.team.members)
+        ? data.team.members
+        : (TEAM.user ? [{ userId: TEAM.user.id, displayName: TEAM.user.displayName }] : []),
+    };
+    upsertTeamEntry(TEAM.teams, team);
+    if (typeof S !== 'undefined' && S && S.pendingInvite === code) {
+      S.pendingInvite = '';
+      S.invitePreview = null;
+    }
     saveTeam();
     rerenderTeam();
   }
@@ -261,7 +274,7 @@ let syncPromise = null;
 function ensureTeamSync(maxAgeMs = 5000) {
   if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);
   const last = Date.parse(TEAM.lastSync || '');
-  if (Number.isFinite(last) && Date.now() - last <= maxAgeMs) return Promise.resolve(TEAM);
+  if (maxAgeMs > 0 && Number.isFinite(last) && Date.now() - last < maxAgeMs) return Promise.resolve(TEAM);
   return syncTeamData();
 }
 

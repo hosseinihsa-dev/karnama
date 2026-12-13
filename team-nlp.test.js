@@ -366,3 +366,24 @@ test('explicit teamMention preempts bare teammate match, while prep teammate mat
     'گزارش را ارسال کند'
   );
 });
+
+test('titleFrom strips bare clocks and self-inclusion phrases while keeping non-clock numbers', () => {
+  const abolfazlAbbasi = { userId: 'u4', displayName: 'ابوالفضل عباسی', teamId: 't-ai', teamName: 'تیم AI' };
+  const allTeams = [{ id: 't-ai', name: 'تیم AI' }];
+
+  assert.equal(ctx.titleFrom('جلسه هوش مصنوعی 18'), 'جلسه هوش مصنوعی');
+  assert.equal(ctx.titleFrom('خرید 2 عدد نان صفحه 12'), 'خرید 2 عدد نان صفحه 12');
+  assert.equal(ctx.titleFrom('ارسال گزارش برای ابولفضل ۱۴:۳۰', [abolfazlAbbasi], allTeams), 'ارسال گزارش');
+  assert.equal(ctx.titleFrom('تماس با ابولفضل 16', [abolfazlAbbasi], allTeams), 'تماس');
+
+  for (const phrase of [
+    'جلسه اسکرام برای تیم ai خودم هم هستم 18',
+    'جلسه اسکرام برای تیم ai من هم هستم',
+    'جلسه اسکرام برای تیم ai با حضور خودم 18',
+  ]) {
+    const m = ctx.teamMention(phrase, allTeams);
+    assert.equal(m.status, 'matched', phrase);
+    assert.equal(m.includeSelfHint, true, phrase);
+    assert.equal(ctx.titleFrom(phrase, [abolfazlAbbasi], allTeams), 'جلسه اسکرام');
+  }
+});

@@ -103,7 +103,7 @@ function render(){
       else if(a==='planPreview'){S.planPreview=true;render()}
       else if(a==='planClose'){S.planPreview=false;S.tab=0;render()}
       else if(a==='planApprove'){approvePlan(list);S.planPreview=false;render();toast('برنامه امروز تأیید شد.',2800)}
-      else if(a==='goTeams'){S.tab=11;if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()}
+      else if(a==='goTeams'){S.tab=11;if(typeof ensureTeamSync==='function')ensureTeamSync(0).catch(()=>{});render()}
       else if(a==='teamAuthMode'){S.teamAuthMode=el.dataset.v||'register';render()}
       else if(a==='joinPendingInvite'){
         if(typeof teamJoin==='function'&&S.pendingInvite){
@@ -938,7 +938,7 @@ function updatePv(){
     const assigneeLabel=S.sheetAssignee
       ? `${esc(S.sheetAssignee.displayName)} (${esc(S.sheetAssignee.teamName||'تیم')})`
       : S.sheetAssigneeTeam
-        ? `کل تیم ${esc(S.sheetAssigneeTeam.name)}`
+        ? `کل تیم ${esc(teamTitleName(S.sheetAssigneeTeam.name))}`
         : ambNames.length
           ? (ambNames.length===1?`انتخاب ${esc(ambNames[0])} (چند تیم)`:'انتخاب هم‌تیمی (چند مورد)')
           : ambTeams.length
@@ -1395,7 +1395,7 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     let h='<h4>کدام تیم؟</h4>';
     h+=teamList.map((tm,i)=>{
       const active=S.sheetAssigneeTeam&&S.sheetAssigneeTeam.id===tm.id;
-      return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(tm.name)}</span></button>`;
+      return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(teamTitleName(tm.name))}</span></button>`;
     }).join('');
     h+=`<button class="op" id="assignee-self">برای خودم (کار شخصی)</button>`;
     pkbx.innerHTML=h;
@@ -1434,7 +1434,7 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
       h+=`<div class="assignee-group-label">کل تیم‌ها</div>`;
       h+=teams.map((tm,i)=>{
         const active=S.sheetAssigneeTeam&&S.sheetAssigneeTeam.id===tm.id;
-        return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(tm.name)}</span></button>`;
+        return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(teamTitleName(tm.name))}</span></button>`;
       }).join('');
     }
   }
@@ -1516,7 +1516,7 @@ function delegatedTaskPicker(t){
   const resText=hasReschedule
     ? `<div class="delegated-reschedule-info"><b>پیشنهاد تغییر زمان ارسال‌شده:</b> ${d.rescheduleDate?dlabel(d.rescheduleDate):''}${d.rescheduleTime?' · ساعت '+fa(d.rescheduleTime):''}${d.rescheduleNote?` — ${esc(d.rescheduleNote)}`:''}</div>`
     : '';
-  pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(d.teamName):''}</div>
+  pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
     <h4>${esc(t.title)}</h4>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
     ${t.note&&t.note!==t.title?`<div class="delegated-note">${esc(t.note)}</div>`:''}
@@ -1715,7 +1715,7 @@ document.getElementById('sh-del').onclick=()=>{
   const id=S.edit;S.edit=null;closeSheet();removeWithUndo(id);
 };
 
-document.querySelectorAll('nav button[data-tab]').forEach(b=>b.onclick=()=>{S.tab=+b.dataset.tab;if(S.tab===7&&!S.taskMode)S.taskMode='today';if(S.tab===3){S.month=TODAY();S.day=TODAY()}if(S.tab===4)S.cat=null;render()});
+document.querySelectorAll('nav button[data-tab]').forEach(b=>b.onclick=()=>{S.tab=+b.dataset.tab;if(S.tab===7&&!S.taskMode)S.taskMode='today';if(S.tab===3){S.month=TODAY();S.day=TODAY()}if(S.tab===4)S.cat=null;if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()});
 
 
 const sideMenu=document.getElementById('side-menu'),menuBtn=document.getElementById('menu-btn');
@@ -1724,13 +1724,13 @@ function closeMenu(){sideMenu.classList.remove('show');sideMenu.setAttribute('ar
 menuBtn.onclick=openMenu;
 document.getElementById('menu-close').onclick=closeMenu;
 sideMenu.querySelector('.side-scrim').onclick=closeMenu;
-document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();render()};
-document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();render()};
-document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();render()};
+document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
+document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
+document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 const menuOutbox=document.getElementById('menu-outbox');
-if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
+if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync(0).catch(()=>{});render()};
 const menuTeams=document.getElementById('menu-teams');
-if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
+if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync(0).catch(()=>{});render()};
 document.getElementById('menu-settings').onclick=()=>{
   S.tab=9;closeMenu();render();
   document.getElementById('settings-title').focus();
@@ -1740,10 +1740,14 @@ document.getElementById('settings-restore').onclick=()=>impEl?.click();
 document.getElementById('settings-clear-tasks').onclick=clearAllTasks;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sideMenu.classList.contains('show'))closeMenu()});
 
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()}});
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
+function teamTitleName(name){
+  const raw=String(name||'').trim();
+  return raw.replace(/^تیم[\s\u200c]+/,'').trim()||raw;
+}
 function copyTeamText(text,successMsg){
   const val=String(text||'');
   if(!val)return;
@@ -1822,7 +1826,7 @@ function outboxView(){
       <b>${esc(d.title)}</b>
       <span class="chip ${d.status==='done'?'c-rem':'c-inf'}">${d.status==='done'?'انجام‌شده':'در انتظار'}</span>
     </div>
-    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(d.teamName):''} · ${whenText(d)} ${projectPill(d)}</div>
+    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)} ${projectPill(d)}</div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
     ${renderRescheduleBox(d)}
     <div class="outbox-actions">
@@ -1851,7 +1855,7 @@ function outboxView(){
         <b>${esc(lead.title)}</b>
         <span class="chip ${allDone?'c-rem':'c-inf'}">${badge}</span>
       </div>
-      <div class="outbox-meta">تیم ${esc(lead.teamName||'تیم')} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
+      <div class="outbox-meta">تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
       ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
       <div class="outbox-batch-members">${memberRows}</div>
       <div class="outbox-actions">
@@ -2038,7 +2042,7 @@ function teamManageView(){
             </div>
           </div>`;
       }
-      const welcomeTitle=preview?.teamName?`دعوت به تیم «${esc(preview.teamName)}»`:'دعوت به تیم';
+      const welcomeTitle=preview?.teamName?`دعوت به تیم «${esc(teamTitleName(preview.teamName))}»`:'دعوت به تیم';
       const memberMeta=Number.isFinite(preview?.memberCount)?`<div class="team-welcome-meta">${fa(preview.memberCount)} عضو فعال در این تیم</div>`:'';
       return `${header}
         <div class="team-card team-welcome-card">
@@ -2053,7 +2057,7 @@ function teamManageView(){
           </div>
         </div>`;
     }
-    const inviteLabel=preview?.teamName?`تیم «${esc(preview.teamName)}» (<b dir="ltr">${esc(S.pendingInvite)}</b>)`:`تیم با کد <b dir="ltr">${esc(S.pendingInvite)}</b>`;
+    const inviteLabel=preview?.teamName?`تیم «${esc(teamTitleName(preview.teamName))}» (<b dir="ltr">${esc(S.pendingInvite)}</b>)`:`تیم با کد <b dir="ltr">${esc(S.pendingInvite)}</b>`;
     const inviteBanner=S.pendingInvite?`<div class="tasks-overdue-note">پس از ورود، به ${inviteLabel} می‌پیوندید.</div>`:'';
     return `${header}${inviteBanner}
       <div class="team-card">
@@ -2089,7 +2093,7 @@ function teamManageView(){
       </div>
     </section>`;
   }else if(pendingJoin){
-    const joinTitle=preview?.teamName?`دعوت به پیوستن به تیم «${esc(preview.teamName)}»`:'دعوت به پیوستن به تیم';
+    const joinTitle=preview?.teamName?`دعوت به پیوستن به تیم «${esc(teamTitleName(preview.teamName))}»`:'دعوت به پیوستن به تیم';
     const memberInfo=Number.isFinite(preview?.memberCount)?` · ${fa(preview.memberCount)} عضو`:'';
     pendingInviteCard=`<section class="team-card team-welcome-card">
       <div class="team-welcome-kicker">دعوت‌نامه تیمی</div>
@@ -2292,16 +2296,25 @@ function handleInviteParam(){
     }catch{}
   }
 }
+
 handleInviteParam();
+if(typeof queueMicrotask==='function'&&typeof ensureTeamSync==='function'){
+  queueMicrotask(()=>{if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{})});
+}
 
 if(typeof document!=='undefined'&&typeof setInterval==='function'){
+  let teamPollTick=0;
   setInterval(()=>{
-    if((S.tab===10||S.tab===11)&&!document.hidden&&typeof syncTeamData==='function'){
-      const viewEl=document.getElementById('view');
-      const active=document.activeElement;
-      if(viewEl&&active&&typeof viewEl.contains==='function'&&viewEl.contains(active)&&/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))return;
-      syncTeamData().catch(()=>{});
-    }
+    teamPollTick=(teamPollTick+1)%2;
+    if(document.hidden)return;
+    const onTeamView=S.tab===10||S.tab===11;
+    if(!onTeamView&&teamPollTick!==0)return;
+    if(typeof syncTeamData!=='function'||(typeof TEAM!=='undefined'&&!TEAM?.token))return;
+    const viewEl=document.getElementById('view');
+    const active=document.activeElement;
+    if(viewEl&&active&&typeof viewEl.contains==='function'&&viewEl.contains(active)&&/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))return;
+    if(!onTeamView&&(ov?.classList.contains('show')||pk?.classList.contains('show')))return;
+    syncTeamData().catch(()=>{});
   },15000);
 }
 
@@ -2360,7 +2373,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v98');
+    const cache = await caches.open('karnama-v99');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
