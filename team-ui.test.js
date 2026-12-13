@@ -1864,3 +1864,82 @@ test('teamTitleName deduplicates leading تیم prefix across capture, outbox, a
   assert.match(meta, /^تیم AI/);
   assert.doesNotMatch(meta, /تیم تیم/);
 });
+
+test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for custom date/time/note via calendar picker', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const h = createUiHarness();
+  const tomorrow = h.eval('addDays(TODAY(), 1)');
+  const day3 = h.eval('addDays(TODAY(), 3)');
+
+  h.eval(`
+    S.space = 'work';
+    S.projects = [{ id: 'p1', name: 'فروش', parentId: null, color: '#ffb3ba' }];
+    S.tasks = [{
+      id: 100,
+      title: 'پیگیری از فاضلی',
+      note: 'پیگیری از فاضلی',
+      c: 4,
+      p: 0,
+      s: 1,
+      date: '${today}',
+      time: '11:00',
+      done: false,
+      rep: null,
+      meta: { domain: 'work', project: 'p1' },
+    }];
+    save();
+    render();
+    toggle(100, '${today}');
+  `);
+
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('#followup-tomorrow'));
+  assert.ok(pick.querySelector('#followup-pick'));
+  assert.match(pick.textContent, /نوبت ۲/);
+
+  // 1-click tomorrow follow-up -> keeps task 100 done, adds round 2 for tomorrow
+  pick.querySelector('#followup-tomorrow').click();
+  assert.equal(pick.classList.contains('show'), false);
+  const afterR2 = JSON.parse(h.eval('JSON.stringify(S.tasks)'));
+  assert.equal(afterR2.length, 2);
+  assert.equal(afterR2[0].done, true);
+  const r2 = afterR2[1];
+  assert.equal(r2.title, 'پیگیری از فاضلی');
+  assert.equal(r2.date, tomorrow);
+  assert.equal(r2.time, '11:00');
+  assert.equal(r2.done, false);
+  assert.equal(r2.meta.project, 'p1');
+  assert.equal(r2.meta.followupRound, 2);
+  assert.equal(r2.meta.followupRootId, 100);
+  assert.equal(r2.meta.followupParentId, 100);
+  assert.match(h.eval(`taskChips(S.tasks[1])`), /پیگیری ۲/);
+
+  // Mark round 2 done -> opens picker with نوبت ۳ -> choose custom date via calendar + time + note (including same-day/custom-day!)
+  h.eval(`toggle(${r2.id}, '${tomorrow}');`);
+  assert.match(pick.textContent, /نوبت ۳/);
+  pick.querySelector('#followup-pick').click();
+  const quickBtns = pick.querySelectorAll('[data-fup-day]');
+  assert.equal(quickBtns.length, 1, 'should show only فردا quick button above calendar');
+  assert.match(quickBtns[0].textContent, /فردا/);
+  const dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);
+  assert.ok(dayCell, 'calendar should contain day3 cell');
+  dayCell.click();
+  pick.querySelector('#followup-time').value = '15:30';
+  pick.querySelector('#followup-note').value = 'جواب نداد، دوباره زنگ بزنم';
+  pick.querySelector('#followup-save').click();
+
+  assert.equal(pick.classList.contains('show'), false);
+  const afterR3 = JSON.parse(h.eval('JSON.stringify(S.tasks)'));
+  assert.equal(afterR3.length, 3);
+  const r3 = afterR3[2];
+  assert.equal(r3.date, day3);
+  assert.equal(r3.time, '15:30');
+  assert.equal(r3.note, 'جواب نداد، دوباره زنگ بزنم');
+  assert.equal(r3.meta.followupRound, 3);
+  assert.equal(r3.meta.followupRootId, 100);
+  assert.equal(r3.meta.followupParentId, r2.id);
+
+  // duplicateOf permits round 2 even if scheduled on same day as done round 1
+  assert.equal(h.eval(`Boolean(duplicateOf({ ...S.tasks[0], meta: { domain: 'work', project: 'p1', followupRound: 2 } }))`), false);
+});

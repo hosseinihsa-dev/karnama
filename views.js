@@ -231,8 +231,9 @@ function advisorMetadata(task){
   const when=task.time?`<time class="chip c-nu task-meta-chip" datetime="${esc(task.time)}">ساعت <bdi>${esc(fa(task.time))}</bdi></time>`:'';
   // A returning tab may briefly have the previous core.js in its service worker cache.
   const repeat=typeof taskRepeatChip==='function'?taskRepeatChip(task):'';
+  const followup=typeof taskFollowupChip==='function'?taskFollowupChip(task):'';
   const sender=task.meta?.delegated?`<span class="chip c-inf">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
-  return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${sender}</div>`;
+  return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${followup}${sender}</div>`;
 }
 
 function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowMin)){
@@ -1074,12 +1075,117 @@ if(mic){
 
 /* --- picker --- */
 const pk=document.getElementById('pick'),pkbx=pk.querySelector('.bx');
+function createFollowupRetry(task,options={}){
+  if(!task)return null;
+  const today=TODAY();
+  const date=options.date||addDays(today,1);
+  const rawTime=options.time!==undefined?options.time:(task.time||'');
+  const time=String(rawTime||'').trim()||null;
+  const nextRound=Math.max(1,Number(task.meta?.followupRound)||1)+1;
+  const extraNote=String(options.note||'').trim();
+  const nextNote=extraNote||(task.note&&task.note!==task.title?task.note:task.title);
+  const baseMeta={domain:taskSpace(task)};
+  const proj=taskProject(task);
+  if(proj)baseMeta.project=proj;
+  else if(task.meta?.teamProject?.id)baseMeta.teamProject=Object.assign({},task.meta.teamProject);
+  if(task.meta?.durationMin)baseMeta.durationMin=task.meta.durationMin;
+  baseMeta.followupRound=nextRound;
+  baseMeta.followupRootId=task.meta?.followupRootId||task.id;
+  baseMeta.followupParentId=task.id;
+  const nextId=Math.max(Date.now(),...S.tasks.map(x=>Number(x.id)||0))+1;
+  const nextTask={
+    id:nextId,
+    title:task.title,
+    note:nextNote,
+    c:task.c,
+    p:task.p,
+    s:time?slotOfTime(time):task.s,
+    date,
+    done:false,
+    rep:null,
+    every:null,
+    until:null,
+    time,
+    rem:task.p===0||Boolean(time),
+    meta:baseMeta,
+  };
+  if(duplicateOf(nextTask)){toast('این پیگیری قبلاً برای همین زمان ثبت شده است.',4000);return null}
+  if(!persistTask(nextTask))return null;
+  pk._onDismiss=null;pk.classList.remove('show');
+  S.awaitingFollowup=false;S.followupParent=null;S.onboardingGuide=null;
+  render();
+  const whenLbl=date===today?'امروز':date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(date)]} ${jdate(date)}`);
+  toast(`پیگیری ${fa(nextRound)} برای ${whenLbl} ثبت شد.`,3500);
+  return nextTask;
+}
+
+function followupRetryPicker(task){
+  const today=TODAY();
+  const tomorrow=addDays(today,1);
+  const nextRound=Math.max(1,Number(task?.meta?.followupRound)||1)+1;
+  let pickDate=tomorrow;
+  let pickTime=task?.time||'';
+  let pickNote='';
+  const draw=(anchor=pickDate)=>{
+    const parts=jparts(anchor),first=addDays(anchor,1-parts.d),last=endOfJMonth(anchor),selectedLabel=fa(WD[wdIndex(pickDate)]+' '+jdate(pickDate));
+    let calendar='<div class="mgrid">'+WDS.map(w=>'<div class="mwd">'+w+'</div>').join('');
+    for(let i=0;i<wdIndex(first);i++)calendar+='<div class="mcell blank"></div>';
+    for(let day=first;day<=last;day=addDays(day,1))calendar+=`<button type="button" class="mcell ${day===pickDate?'on':''}" data-fup-cal="${day}" aria-label="${fa(WD[wdIndex(day)]+' '+jdate(day))}" ${day<today?'disabled':''}>${fa(jparts(day).d)}</button>`;
+    calendar+='</div>';
+    pkbx.innerHTML=`<div class="clarify-kicker">پیگیری نوبت ${fa(nextRound)}</div>
+      <h4>زمان پیگیری «${esc(task.title)}»</h4>
+      <div class="defer-calendar"><p class="defer-selected">${selectedLabel}</p>
+        <div class="date-quick"><button type="button" data-fup-day="${tomorrow}" class="${pickDate===tomorrow?'on':''}">فردا</button></div>
+        <div class="mhead"><button type="button" class="mnav" data-fup-month="${addDays(first,-1)}" aria-label="ماه قبل">›</button><b>${JM[parts.m-1]}</b><button type="button" class="mnav" data-fup-month="${addDays(last,1)}" aria-label="ماه بعد">‹</button></div>${calendar}
+      </div>
+      <div class="decision-custom">
+        <label for="followup-time">ساعت پیگیری (اختیاری)</label>
+        <input id="followup-time" class="team-input" type="time" step="60" value="${esc(pickTime)}">
+        <label for="followup-note">یادداشت کوتاه (اختیاری)</label>
+        <textarea id="followup-note" rows="2" placeholder="مثلاً جواب نداد، دوباره پیگیری کنم">${esc(pickNote)}</textarea>
+        <div class="clarify-actions">
+          <button type="button" id="followup-back">بازگشت</button>
+          <button type="button" id="followup-save">ثبت پیگیری نوبت ${fa(nextRound)}</button>
+        </div>
+      </div>`;
+    const timeEl=pkbx.querySelector('#followup-time');
+    const noteEl=pkbx.querySelector('#followup-note');
+    if(timeEl)timeEl.onchange=()=>{pickTime=timeEl.value};
+    if(noteEl)noteEl.oninput=()=>{pickNote=noteEl.value};
+    pkbx.querySelectorAll('[data-fup-day],[data-fup-cal]').forEach(b=>b.onclick=()=>{
+      pickTime=timeEl?timeEl.value:pickTime;pickNote=noteEl?noteEl.value:pickNote;
+      pickDate=b.dataset.fupDay||b.dataset.fupCal;draw(pickDate);
+    });
+    pkbx.querySelectorAll('[data-fup-month]').forEach(b=>b.onclick=()=>{
+      pickTime=timeEl?timeEl.value:pickTime;pickNote=noteEl?noteEl.value:pickNote;
+      draw(b.dataset.fupMonth);
+    });
+    pkbx.querySelector('#followup-back').onclick=()=>askFollowupTask(task);
+    pkbx.querySelector('#followup-save').onclick=()=>{
+      createFollowupRetry(task,{
+        date:pickDate,
+        time:timeEl?timeEl.value:pickTime,
+        note:noteEl?noteEl.value:pickNote,
+      });
+    };
+  };
+  draw();
+}
+
 function askFollowupTask(task){
   S.awaitingFollowup=true;
   pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   const finish=()=>{pk._onDismiss=null;pk.classList.remove('show');S.awaitingFollowup=false;S.followupParent=null;render()};
   pk._onDismiss=finish;
-  pkbx.innerHTML='<h4>کار انجام شد ✓</h4><p>آیا بعد از این کار، کار دیگری می‌خواهی ثبت کنی؟</p><button class="op" id="followup-yes">بله، کار بعدی را ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>';
+  const canRetry=Boolean(task&&!task.meta?.delegated&&!task.meta?.advisorStudy);
+  const nextRound=Math.max(1,Number(task?.meta?.followupRound)||1)+1;
+  if(canRetry){
+    pkbx.innerHTML=`<h4>کار انجام شد ✓</h4><p>اگر به نتیجه نرسید، پیگیری بعدی را ثبت کن یا کار تازه‌ای بساز:</p><button class="op on" id="followup-tomorrow">به نتیجه نرسید · پیگیری فردا (نوبت ${fa(nextRound)})</button><button class="op" id="followup-pick">پیگیری در تاریخ دیگر… (نوبت ${fa(nextRound)})</button><button class="op" id="followup-yes">کار بعدی دیگری ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>`;
+    pkbx.querySelector('#followup-tomorrow').onclick=()=>createFollowupRetry(task,{date:addDays(TODAY(),1)});
+    pkbx.querySelector('#followup-pick').onclick=()=>followupRetryPicker(task);
+  }else{
+    pkbx.innerHTML='<h4>کار انجام شد ✓</h4><p>آیا بعد از این کار، کار دیگری می‌خواهی ثبت کنی؟</p><button class="op" id="followup-yes">بله، کار بعدی را ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>';
+  }
   pkbx.querySelector('#followup-no').onclick=finish;
   pkbx.querySelector('#followup-yes').onclick=()=>{pk._onDismiss=null;pk.classList.remove('show');S.followupParent=task.id>0&&!task.rep&&!task.meta?.advisorStudy?task.id:null;openSheet()};
   pk.classList.add('show');
@@ -2385,7 +2491,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v100');
+    const cache = await caches.open('karnama-v101');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

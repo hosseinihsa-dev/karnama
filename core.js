@@ -1063,11 +1063,16 @@ function catChip(task){
 function taskRepeatChip(t){
   return t.rep?`<span class="chip c-inf task-meta-chip">${repLabel(t)}${t.until?' تا '+fa(jdate(t.until)):''}</span>`:'';
 }
+function taskFollowupChip(t){
+  const r=Number(t?.meta?.followupRound);
+  return r>=2?`<span class="chip c-inf task-meta-chip">پیگیری ${fa(r)}</span>`:'';
+}
 function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu task-meta-chip">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
   if(t.meta?.delegated)h+=`<span class="chip c-inf">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
   if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu">${esc(graphReadiness(t).reason)}</span>`;
   h+=taskRepeatChip(t);
+  h+=taskFollowupChip(t);
   if(t.rem)h+=`<span class="chip c-rem">یادآور</span>`;
   return h;
 }
@@ -1105,5 +1110,5 @@ function removeWithUndo(id){
 const norm=s=>String(s||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim().toLowerCase();
 function duplicateOf(task,exceptId=null){
   return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&taskProject(t)===taskProject(task)&&(taskTeamProject(t)?.id||'')===(taskTeamProject(task)?.id||'')&&norm(t.title)===norm(task.title)&&t.date===task.date&&
-    normalizedStoredTime(t.time)===normalizedStoredTime(task.time)&&(t.rep||null)===(task.rep||null));
+    normalizedStoredTime(t.time)===normalizedStoredTime(task.time)&&(t.rep||null)===(task.rep||null)&&(Number(t.meta?.followupRound)||1)===(Number(task.meta?.followupRound)||1));
 }
