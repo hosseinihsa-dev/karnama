@@ -144,6 +144,14 @@ class MockElement {
     if (idx >= 0) this.parentNode.children.splice(idx, 1);
     this.parentNode = null;
   }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   get textContent() {
     if (this.tagName === 'TEXTAREA' && !this.children.length) return this._value;
     return this.children.map(c => c.textContent).join('');
@@ -203,8 +211,8 @@ class MockElement {
     if (this.disabled) return;
     this.dispatchEvent('click');
   }
-  focus() {}
-  blur() {}
+  focus() { if (this.ownerDocument) this.ownerDocument.activeElement = this; }
+  blur() { if (this.ownerDocument && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null; }
   showModal() { this.open = true; }
   close() { this.open = false; }
   matchesSimple(sel) {
@@ -276,6 +284,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
   }
   const doc = {
     hidden: false,
+    activeElement: null,
     body: new MockElement('body'),
     _listeners: new Map(),
     createElement(tag) { return new MockElement(tag, doc); },
@@ -1334,6 +1343,20 @@ test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s pollin
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(countSyncs(), base + 5);
+
+  // 15s polling skips syncTeamData while user is focused in an INPUT/TEXTAREA/SELECT inside #view
+  h.eval('render();');
+  const teamInput = h.doc.getElementById('team-create-name');
+  assert.ok(teamInput, 'team-create-name input should exist inside #view on tab 11');
+  teamInput.focus();
+  poll.fn();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 5);
+
+  teamInput.blur();
+  poll.fn();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 6);
 });
 
 test('capture sheet picks کل تیم, toggles خودم هم هستم, attaches team project, and submits broadcast + personal team project', async () => {
@@ -1663,4 +1686,141 @@ test('projectView groups both personal and delegated tasks under shared team pro
   assert.match(teamGroup.textContent, /کار شخصی پروژه تیمی/);
   assert.match(teamGroup.textContent, /ارزیابی مدل ارجاع‌شده/);
   assert.doesNotMatch(teamGroup.textContent, /کار پروژه شخصی/);
+});
+
+test('capture sheet prioritizes explicit teamMention over bare teammate match, strips bare honorifics, and resets stale state', () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [
+        { id: 't1', name: 'فنی', inviteCode: 'FANI', members: [{ userId: 'u0', displayName: 'مدیر' }, { userId: 'u1', displayName: 'علی' }] },
+        { id: 't2', name: 'هوش مصنوعی', inviteCode: 'AI1', members: [{ userId: 'u0', displayName: 'مدیر' }, { userId: 'u2', displayName: 'ابولفضل عباسی' }] },
+      ],
+      teammates: [
+        { userId: 'u1', displayName: 'علی', teamId: 't1', teamName: 'فنی' },
+        { userId: 'u2', displayName: 'ابولفضل عباسی', teamId: 't2', teamName: 'هوش مصنوعی' },
+      ],
+      teamProjects: [
+        { id: 'tp1', teamId: 't2', teamName: 'هوش مصنوعی', name: 'مدل پایه', color: '#b8d5fa' },
+      ],
+      inbox: [],
+      outbox: [],
+    },
+  });
+
+  h.eval(`
+    S.space = 'work';
+    S.projects = [{ id: 'p-own', name: 'شخصی', parentId: null, color: '#ffb3ba' }];
+    openSheet();
+  `);
+  const draft = h.doc.getElementById('draft');
+
+  // 1. Explicit team mention wins over bare teammate name
+  draft.value = 'بررسی گزارش علی برای تیم فنی';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee'), null);
+  assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't1');
+  assert.match(h.doc.getElementById('pv-title').textContent, /بررسی گزارش علی/);
+
+  draft.value = 'جلسه با تیم هوش مصنوعی با علی';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee'), null);
+  assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't2');
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  assert.match(h.doc.getElementById('pv-title').textContent, /جلسه با علی/);
+
+  // 2. Manual includeSelf toggle resets when draft is cleared so retyping 'با تیم هوش مصنوعی' auto-applies includeSelfHint
+  h.doc.querySelector('[data-f="includeSelf"]').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), false);
+  assert.equal(h.eval('S.sheetIncludeSelfManual'), true);
+  draft.value = '';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetIncludeSelfManual'), false);
+  draft.value = 'مرور اسپرینت با تیم هوش مصنوعی';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+
+  // 3. Bare honorific preceding teammate name is stripped cleanly
+  draft.value = 'آقای ابوالفضل گزارش را ارسال کند';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee?.userId'), 'u2');
+  assert.match(h.doc.getElementById('pv-title').textContent, /گزارش را ارسال کند/);
+  assert.doesNotMatch(h.doc.getElementById('pv-title').textContent, /آقای/);
+
+  // 4. Selecting a team or teammate clears personal S.sheetProject/S.sheetProjectManual; switching back to self clears S.sheetTeamProject
+  h.eval(`openSheet(); S.sheetProject = 'p-own'; S.sheetProjectManual = true; updatePv();`);
+  h.doc.querySelector('[data-f="assignee"]').click();
+  h.doc.querySelector('#pick [data-assignee-team-idx="1"]').click();
+  assert.equal(h.eval('S.sheetProject'), '');
+  assert.equal(h.eval('S.sheetProjectManual'), false);
+
+  // Pick a team project while delegating, then switch back to self -> clears S.sheetTeamProject
+  h.doc.querySelector('[data-f="project"]').click();
+  h.doc.querySelector('#pick [data-team-project-id="tp1"]').click();
+  assert.equal(h.eval('S.sheetTeamProject?.id'), 'tp1');
+
+  h.doc.querySelector('[data-f="assignee"]').click();
+  h.doc.querySelector('#pick #assignee-self').click();
+  assert.equal(h.eval('S.sheetTeamProject'), null);
+
+  // Selecting a teammate also clears personal S.sheetProject/S.sheetProjectManual
+  h.eval(`openSheet(); S.sheetProject = 'p-own'; S.sheetProjectManual = true; updatePv();`);
+  h.doc.querySelector('[data-f="assignee"]').click();
+  h.doc.querySelector('#pick [data-assignee-idx="1"]').click();
+  assert.equal(h.eval('S.sheetProject'), '');
+  assert.equal(h.eval('S.sheetProjectManual'), false);
+});
+
+test('outboxView batch card uses common schedule for header/batch edit and shows diff schedule chip per rescheduled member (items[0] and items[1])', () => {
+  const baseDate = '2026-12-13';
+  const movedDate = '2026-12-15';
+  const makeHarness = outbox => createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'AI', inviteCode: 'AI1', members: [] }],
+      teammates: [],
+      inbox: [],
+      outbox,
+    },
+  });
+
+  // Case A: items[1] rescheduled (majority 2 vs 1 on baseDate 10:00)
+  const h1 = makeHarness([
+    { id: 'm1', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u1', toName: 'عباسی', title: 'اسکرام', date: baseDate, time: '10:00', slot: 0, priority: 1, status: 'pending' },
+    { id: 'm2', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u2', toName: 'کریمی', title: 'اسکرام', date: movedDate, time: '16:30', slot: 1, priority: 1, status: 'pending' },
+    { id: 'm3', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u3', toName: 'رضایی', title: 'اسکرام', date: baseDate, time: '10:00', slot: 0, priority: 1, status: 'pending' },
+  ]);
+  h1.eval('S.tab = 10; render();');
+  const card1 = h1.doc.querySelector('.outbox-batch-card');
+  const meta1 = card1.querySelector('.outbox-meta').textContent;
+  assert.match(meta1, /۱۰:۰۰/);
+  assert.doesNotMatch(meta1, /۱۶:۳۰/);
+  const rows1 = card1.querySelectorAll('.outbox-member-row');
+  assert.equal(rows1[0].querySelector('.outbox-member-when'), null);
+  assert.ok(rows1[1].querySelector('.outbox-member-when'));
+  assert.match(rows1[1].querySelector('.outbox-member-when').textContent, /۱۶:۳۰/);
+  assert.equal(rows1[2].querySelector('.outbox-member-when'), null);
+
+  // Case B: items[0] rescheduled (header & batch edit must still show common baseDate 10:00, not items[0]'s movedDate 16:30)
+  const h0 = makeHarness([
+    { id: 'm1', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u1', toName: 'عباسی', title: 'اسکرام', date: movedDate, time: '16:30', slot: 1, priority: 1, status: 'pending', createdAt: '2026-12-12T08:00:00Z', updatedAt: '2026-12-13T09:00:00Z' },
+    { id: 'm2', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u2', toName: 'کریمی', title: 'اسکرام', date: baseDate, time: '10:00', slot: 0, priority: 1, status: 'pending', createdAt: '2026-12-12T08:00:00Z', updatedAt: '2026-12-12T08:00:00Z' },
+  ]);
+  h0.eval('S.tab = 10; render();');
+  const card0 = h0.doc.querySelector('.outbox-batch-card');
+  const meta0 = card0.querySelector('.outbox-meta').textContent;
+  assert.match(meta0, /۱۰:۰۰/);
+  assert.doesNotMatch(meta0, /۱۶:۳۰/);
+  const rows0 = card0.querySelectorAll('.outbox-member-row');
+  assert.ok(rows0[0].querySelector('.outbox-member-when'));
+  assert.match(rows0[0].querySelector('.outbox-member-when').textContent, /۱۶:۳۰/);
+  assert.equal(rows0[1].querySelector('.outbox-member-when'), null);
+
+  card0.querySelector('[data-act="outboxBatchEdit"][data-id="b1"]').click();
+  assert.equal(h0.doc.getElementById('outbox-edit-date').value, baseDate);
+  assert.equal(h0.doc.getElementById('outbox-edit-time').value, '10:00');
 });

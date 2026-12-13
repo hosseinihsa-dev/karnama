@@ -1180,3 +1180,75 @@ test('migration-v2.sql upgrades v1 schema cleanly without dropping existing data
   assert.equal(projRow.name, 'پروژه ۱');
 });
 
+test('worker hygiene: batch method check before DB, COALESCE(completed_at), updated_at on project delete, and concurrent push cleanup', async () => {
+  const {api, db, pushed} = loadWorker({
+    fetchImpl: async (url) => {
+      if (String(url).includes('stale-one') || String(url).includes('stale-two')) {
+        return new Response(null, {status: 410});
+      }
+      return new Response(null, {status: 201});
+    },
+  });
+
+  const sender = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر'}})).data;
+  const m2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const m3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'فنی'}})).data.team;
+  await api('/team/join', {method: 'POST', token: m2.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: m3.token, body: {inviteCode: team.inviteCode}});
+  await api(`/team/teams/${team.id}/members/${sender.user.id}`, {method: 'PATCH', token: sender.token, body: {isLead: true}});
+  const proj = (await api(`/team/teams/${team.id}/projects`, {method: 'POST', token: sender.token, body: {name: 'اسپرینت'}})).data.project;
+
+  // Register valid and stale devices across recipients
+  for (const [u, ep] of [
+    [m2, 'https://fcm.googleapis.com/wp/stale-one'],
+    [m2, 'https://fcm.googleapis.com/wp/live-one'],
+    [m3, 'https://fcm.googleapis.com/wp/stale-two'],
+  ]) {
+    await api('/team/push', {
+      method: 'POST',
+      token: u.token,
+      body: {subscription: {endpoint: ep, keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+    });
+  }
+
+  // Unsupported method on batch returns 405 even when batchId does not exist
+  const badMethod = await api('/team/delegations/batch/nonexistent', {method: 'GET', token: sender.token});
+  assert.equal(badMethod.status, 405);
+
+  // Broadcast pushes concurrently to all devices and cleans up both 410 stale devices
+  const broadcast = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toTeam: true, projectId: proj.id, title: 'گزارش'},
+  });
+  assert.equal(broadcast.status, 201);
+  assert.equal(pushed.length, 3);
+  assert.equal(db.sqlite.prepare('SELECT id FROM push_devices WHERE user_id = ?').all(m2.user.id).length, 1);
+  assert.equal(db.sqlite.prepare('SELECT id FROM push_devices WHERE user_id = ?').all(m3.user.id).length, 0);
+
+  // Deleting team project bumps updated_at on cleared delegated_tasks
+  const beforeRows = db.sqlite.prepare('SELECT id, updated_at FROM delegated_tasks WHERE batch_id = ?').all(broadcast.data.batchId);
+  await new Promise(r => setTimeout(r, 15));
+  await api(`/team/teams/${team.id}/projects/${proj.id}`, {method: 'DELETE', token: sender.token});
+  const afterRows = db.sqlite.prepare('SELECT id, updated_at FROM delegated_tasks WHERE batch_id = ?').all(broadcast.data.batchId);
+  for (let i = 0; i < beforeRows.length; i++) {
+    assert.notEqual(afterRows[i].updated_at, beforeRows[i].updated_at);
+  }
+
+  // Batch PATCH status='done' preserves existing completed_at via COALESCE(completed_at, ?)
+  const m2Row = broadcast.data.delegations.find(d => d.toUserId === m2.user.id);
+  const m3Row = broadcast.data.delegations.find(d => d.toUserId === m3.user.id);
+  await api(`/team/delegations/${m2Row.id}`, {method: 'PATCH', token: m2.token, body: {status: 'done'}});
+  const m2DoneFirst = db.sqlite.prepare('SELECT completed_at FROM delegated_tasks WHERE id = ?').get(m2Row.id).completed_at;
+  assert.ok(m2DoneFirst);
+  await new Promise(r => setTimeout(r, 15));
+  await api(`/team/delegations/batch/${broadcast.data.batchId}`, {method: 'PATCH', token: sender.token, body: {status: 'done'}});
+  const m2DoneAfter = db.sqlite.prepare('SELECT completed_at FROM delegated_tasks WHERE id = ?').get(m2Row.id).completed_at;
+  const m3DoneAfter = db.sqlite.prepare('SELECT completed_at FROM delegated_tasks WHERE id = ?').get(m3Row.id).completed_at;
+  assert.equal(m2DoneAfter, m2DoneFirst);
+  assert.ok(m3DoneAfter);
+  assert.notEqual(m3DoneAfter, m2DoneFirst);
+});
+

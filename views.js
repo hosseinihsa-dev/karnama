@@ -863,27 +863,36 @@ function updatePv(){
   const teams=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams:[];
   const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
   if(!S.edit&&!S.sheetAssigneeManual){
-    const mention=typeof assigneeMention==='function'?assigneeMention(txt,teammates):{status:'none',match:null,candidates:[],matchedText:''};
-    if(mention.status==='matched'){
-      S.sheetAssignee=mention.match;S.sheetAssigneeAmbiguous=null;
+    const prepMention=typeof assigneeMention==='function'?assigneeMention(txt,teammates,{allowBare:false}):{status:'none',match:null,candidates:[],matchedText:''};
+    if(prepMention.status==='matched'){
+      S.sheetAssignee=prepMention.match;S.sheetAssigneeAmbiguous=null;
       S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
-      if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
-    }else if(mention.status==='ambiguous'){
-      S.sheetAssignee=null;S.sheetAssigneeAmbiguous=mention.candidates;
+      S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
+    }else if(prepMention.status==='ambiguous'){
+      S.sheetAssignee=null;S.sheetAssigneeAmbiguous=prepMention.candidates;
       S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
-      if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
+      S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
     }else{
-      S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null;
       const tMention=typeof teamMention==='function'?teamMention(txt,teams):{status:'none',match:null,candidates:[],includeSelfHint:false};
       if(tMention.status==='matched'){
+        S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null;
         S.sheetAssigneeTeam=tMention.match;S.sheetAssigneeTeamAmbiguous=null;
         if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=Boolean(tMention.includeSelfHint);
       }else if(tMention.status==='ambiguous'){
+        S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null;
         S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=tMention.candidates;
         if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=Boolean(tMention.includeSelfHint);
       }else{
         S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
-        if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
+        S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
+        const bareMention=typeof assigneeMention==='function'?assigneeMention(txt,teammates,{allowBare:true}):{status:'none',match:null,candidates:[],matchedText:''};
+        if(bareMention.status==='matched'){
+          S.sheetAssignee=bareMention.match;S.sheetAssigneeAmbiguous=null;
+        }else if(bareMention.status==='ambiguous'){
+          S.sheetAssignee=null;S.sheetAssigneeAmbiguous=bareMention.candidates;
+        }else{
+          S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null;
+        }
       }
     }
   }
@@ -1395,7 +1404,9 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
       if(!picked)return;
       S.sheetAssigneeTeam=picked;S.sheetAssignee=null;S.sheetAssigneeManual=true;
       S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;
-      if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id){S.sheetTeamProject=null;S.sheetProject=''}
+      S.sheetProject='';
+      if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id)S.sheetTeamProject=null;
+      if(!S.sheetTeamProject)S.sheetProjectManual=false;
       pk.classList.remove('show');updatePv();
       if(typeof onPicked==='function')onPicked(picked);
     });
@@ -1403,6 +1414,7 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
       S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=true;
       S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;
       S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
+      S.sheetTeamProject=null;
       pk.classList.remove('show');updatePv();
       if(typeof onPicked==='function')onPicked(null);
     };
@@ -1448,7 +1460,9 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     S.sheetAssigneeManual=true;
     S.sheetAssigneeAmbiguous=null;
     S.sheetAssigneeTeamAmbiguous=null;
-    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id){S.sheetTeamProject=null;S.sheetProject=''}
+    S.sheetProject='';
+    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id)S.sheetTeamProject=null;
+    if(!S.sheetTeamProject)S.sheetProjectManual=false;
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(picked);
@@ -1463,7 +1477,9 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     S.sheetAssigneeTeamAmbiguous=null;
     S.sheetIncludeSelf=false;
     S.sheetIncludeSelfManual=false;
-    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.teamId){S.sheetTeamProject=null;S.sheetProject=''}
+    S.sheetProject='';
+    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.teamId)S.sheetTeamProject=null;
+    if(!S.sheetTeamProject)S.sheetProjectManual=false;
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(picked);
@@ -1477,6 +1493,7 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     S.sheetAssigneeTeamAmbiguous=null;
     S.sheetIncludeSelf=false;
     S.sheetIncludeSelfManual=false;
+    S.sheetTeamProject=null;
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(null);
@@ -1737,6 +1754,29 @@ function copyTeamText(text,successMsg){
   toast(successMsg,2500);
 }
 
+function batchCommonSchedule(items){
+  if(!Array.isArray(items)||!items.length)return null;
+  const keyOf=m=>`${m.date||''}\0${m.time||''}\0${Number.isInteger(m.slot)?m.slot:''}`;
+  const groups=new Map();
+  items.forEach((m,idx)=>{
+    const k=keyOf(m);
+    let g=groups.get(k);
+    if(!g){g={key:k,count:0,firstIdx:idx,item:m};groups.set(k,g)}
+    g.count++;
+  });
+  return [...groups.values()].sort((a,b)=>{
+    if(b.count!==a.count)return b.count-a.count;
+    const aUpdated=a.item.updatedAt&&a.item.createdAt&&a.item.updatedAt!==a.item.createdAt?1:0;
+    const bUpdated=b.item.updatedAt&&b.item.createdAt&&b.item.updatedAt!==b.item.createdAt?1:0;
+    if(aUpdated!==bUpdated)return aUpdated-bUpdated;
+    const ad=a.item.date||'9999-99-99',bd=b.item.date||'9999-99-99';
+    if(ad!==bd)return ad.localeCompare(bd);
+    const at=a.item.time||'',bt=b.item.time||'';
+    if(at!==bt)return at.localeCompare(bt);
+    return a.firstIdx-b.firstIdx;
+  })[0].item;
+}
+
 function outboxView(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const header=`<div class="tasks-head"><div><span>کارهای ارجاع‌شده</span><h2>پیگیری ارجاع‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">به‌روزرسانی</button>':''}</div>`;
@@ -1793,19 +1833,25 @@ function outboxView(){
   const renderBatch=group=>{
     const items=group.items;
     const lead=items[0];
+    const common=batchCommonSchedule(items)||lead;
+    const commonKey=`${common.date||''}\0${common.time||''}\0${Number.isInteger(common.slot)?common.slot:''}`;
     const doneCount=items.filter(m=>m.status==='done').length;
     const allDone=doneCount===items.length;
     const badge=allDone?'انجام‌شده':(doneCount>0?`${fa(doneCount)} از ${fa(items.length)} انجام‌شده`:'در انتظار');
-    const memberRows=items.map(m=>`<div class="outbox-member-row">
-      <span class="outbox-member-pill ${m.status==='done'?'done':'pending'}">${esc(m.toName||'هم‌تیمی')} ${m.status==='done'?'✓':'⏳'}</span>
-      ${renderRescheduleBox(m)}
-    </div>`).join('');
+    const memberRows=items.map(m=>{
+      const mKey=`${m.date||''}\0${m.time||''}\0${Number.isInteger(m.slot)?m.slot:''}`;
+      const diffWhen=mKey!==commonKey?`<span class="chip c-nu outbox-member-when">${whenText(m)}</span>`:'';
+      return `<div class="outbox-member-row">
+        <div class="outbox-member-top"><span class="outbox-member-pill ${m.status==='done'?'done':'pending'}">${esc(m.toName||'هم‌تیمی')} ${m.status==='done'?'✓':'⏳'}</span>${diffWhen}</div>
+        ${renderRescheduleBox(m)}
+      </div>`;
+    }).join('');
     return `<div class="outbox-card outbox-batch-card ${allDone?'done':''}">
       <div class="outbox-top">
         <b>${esc(lead.title)}</b>
         <span class="chip ${allDone?'c-rem':'c-inf'}">${badge}</span>
       </div>
-      <div class="outbox-meta">تیم ${esc(lead.teamName||'تیم')} · ${fa(items.length)} نفر · ${whenText(lead)} ${projectPill(lead)}</div>
+      <div class="outbox-meta">تیم ${esc(lead.teamName||'تیم')} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
       ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
       <div class="outbox-batch-members">${memberRows}</div>
       <div class="outbox-actions">
@@ -1912,9 +1958,10 @@ function openOutboxBatchEditPicker(batchId){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const items=(teamState?.outbox||[]).filter(item=>String(item.batchId||'')===String(batchId));
   if(!items.length||typeof updateDelegationBatch!=='function')return;
+  const common=batchCommonSchedule(items)||items[0];
   openOutboxEditModal({
     heading:'ویرایش ارجاع گروهی',
-    sample:items[0],
+    sample:{...items[0],date:common.date,time:common.time,slot:common.slot},
     onSave:patch=>updateDelegationBatch(batchId,patch),
     successMsg:'ارجاع گروهی به‌روزرسانی شد.',
   });
@@ -2250,6 +2297,9 @@ handleInviteParam();
 if(typeof document!=='undefined'&&typeof setInterval==='function'){
   setInterval(()=>{
     if((S.tab===10||S.tab===11)&&!document.hidden&&typeof syncTeamData==='function'){
+      const viewEl=document.getElementById('view');
+      const active=document.activeElement;
+      if(viewEl&&active&&typeof viewEl.contains==='function'&&viewEl.contains(active)&&/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))return;
       syncTeamData().catch(()=>{});
     }
   },15000);

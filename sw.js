@@ -35,7 +35,10 @@ async function showDelegationNotification(data) {
     title = 'لغو کار تیمی';
   } else if (data.type === 'team-joined') {
     title = 'عضو جدید در تیم';
-    body = `${data.memberName || 'هم‌تیمی'} به تیم ${data.teamName || ''} پیوست`;
+    const member = data.memberName || 'هم‌تیمی';
+    body = data.teamName
+      ? `${member} به تیم ${data.teamName} پیوست`
+      : `${member} به تیم پیوست`;
   } else {
     return;
   }
@@ -48,7 +51,7 @@ async function showDelegationNotification(data) {
     body,
     icon: new URL('./icon-192.png', self.registration.scope).href,
     tag: data.type === 'team-joined'
-      ? `karnama-team-joined-${data.teamId || 'team'}-${data.memberName || 'member'}`
+      ? `karnama-team-joined-${data.teamId || 'team'}-${data.memberId || data.memberName || 'member'}`
       : `karnama-${data.type}-${data.id || 'item'}`,
     data: {
       page: new URL('./index.html', self.registration.scope).href,

@@ -198,16 +198,23 @@ async function pushToUserDevices(db, env, userIds, payload) {
     ).bind(...chunk).all();
     if (results?.length) devices.push(...results);
   }
-  for (const device of devices) {
-    try {
-      const subscription = JSON.parse(device.subscription_json);
-      const response = await sendPushNotification(subscription, payload, pushEnv, {TTL: 86400, urgency: 'high'});
-      if (response && [404, 410].includes(response.status)) {
-        await db.prepare('DELETE FROM push_devices WHERE id = ?').bind(device.id).run();
-      }
-    } catch (error) {
-      console.error('team push failed', error?.name || 'Error');
+  const results = await Promise.allSettled(devices.map(async device => {
+    const subscription = JSON.parse(device.subscription_json);
+    const response = await sendPushNotification(subscription, payload, pushEnv, {TTL: 86400, urgency: 'high'});
+    return {deviceId: device.id, status: response?.status};
+  }));
+  const staleIds = [];
+  for (const res of results) {
+    if (res.status === 'fulfilled') {
+      if ([404, 410].includes(res.value.status)) staleIds.push(res.value.deviceId);
+    } else {
+      console.error('team push failed', res.reason?.name || 'Error');
     }
+  }
+  for (let i = 0; i < staleIds.length; i += 50) {
+    const chunk = staleIds.slice(i, i + 50);
+    const placeholders = chunk.map(() => '?').join(', ');
+    await db.prepare(`DELETE FROM push_devices WHERE id IN (${placeholders})`).bind(...chunk).run();
   }
 }
 
@@ -435,9 +442,10 @@ async function handleTeamProjectItem(request, db, user, teamId, projectId) {
     .bind(projectId, teamId).first();
   if (!project) return json({error: 'not_found'}, 404);
 
+  const now = new Date().toISOString();
   await db.prepare(
-    'UPDATE delegated_tasks SET project_id = NULL, project_name = NULL, project_color = NULL WHERE team_id = ? AND project_id = ?'
-  ).bind(teamId, projectId).run();
+    'UPDATE delegated_tasks SET project_id = NULL, project_name = NULL, project_color = NULL, updated_at = ? WHERE team_id = ? AND project_id = ?'
+  ).bind(now, teamId, projectId).run();
   await db.prepare('DELETE FROM team_projects WHERE id = ? AND team_id = ?')
     .bind(projectId, teamId).run();
 
@@ -619,17 +627,15 @@ async function handleDelegationsCollection(request, db, env, user) {
       }
 
       const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
-      for (const d of delegations) {
-        await pushToUserDevices(db, env, [d.toUserId], {
-          type: 'delegation',
-          id: d.id,
-          batchId,
-          fromName: d.fromName,
-          toName: d.toName,
-          title: d.title,
-          teamName: d.teamName,
-        });
-      }
+      await Promise.allSettled(delegations.map(d => pushToUserDevices(db, env, [d.toUserId], {
+        type: 'delegation',
+        id: d.id,
+        batchId,
+        fromName: d.fromName,
+        toName: d.toName,
+        title: d.title,
+        teamName: d.teamName,
+      })));
       return json({batchId, delegations, delegation: delegations[0]}, 201);
     }
 
@@ -714,27 +720,25 @@ async function validateSenderPatchFields(db, body, teamId) {
 }
 
 async function handleDelegationBatch(request, db, env, user, batchId) {
+  if (!['PATCH', 'DELETE'].includes(request.method)) return json({}, 405);
   const rows = await getDelegationsByBatchId(db, batchId);
   if (!rows.length) return json({error: 'not_found'}, 404);
   if (!rows.every(r => r.from_user_id === user.id)) return json({error: 'forbidden'}, 403);
 
   if (request.method === 'DELETE') {
     await db.prepare('DELETE FROM delegated_tasks WHERE batch_id = ?').bind(batchId).run();
-    for (const r of rows) {
-      await pushToUserDevices(db, env, [r.to_user_id], {
-        type: 'delegation-deleted',
-        id: r.id,
-        batchId,
-        fromName: r.from_name,
-        toName: r.to_name,
-        title: r.title,
-        teamName: r.team_name,
-      });
-    }
+    await Promise.allSettled(rows.map(r => pushToUserDevices(db, env, [r.to_user_id], {
+      type: 'delegation-deleted',
+      id: r.id,
+      batchId,
+      fromName: r.from_name,
+      toName: r.to_name,
+      title: r.title,
+      teamName: r.team_name,
+    })));
     return json({ok: true, deleted: rows.length});
   }
 
-  if (request.method !== 'PATCH') return json({}, 405);
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return json({}, parsed.status);
   const body = parsed.data || {};
@@ -745,8 +749,13 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
 
   if (body.status !== undefined) {
     if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
-    patch.sets.push('status = ?', 'completed_at = ?');
-    patch.binds.push(body.status, body.status === 'done' ? now : null);
+    if (body.status === 'done') {
+      patch.sets.push('status = ?', 'completed_at = COALESCE(completed_at, ?)');
+      patch.binds.push('done', now);
+    } else {
+      patch.sets.push('status = ?', 'completed_at = NULL');
+      patch.binds.push('pending');
+    }
   }
 
   patch.sets.push('updated_at = ?');
@@ -756,17 +765,15 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
     .bind(...patch.binds).run();
 
   const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
-  for (const d of delegations) {
-    await pushToUserDevices(db, env, [d.toUserId], {
-      type: 'delegation-updated',
-      id: d.id,
-      batchId,
-      fromName: d.fromName,
-      toName: d.toName,
-      title: d.title,
-      teamName: d.teamName,
-    });
-  }
+  await Promise.allSettled(delegations.map(d => pushToUserDevices(db, env, [d.toUserId], {
+    type: 'delegation-updated',
+    id: d.id,
+    batchId,
+    fromName: d.fromName,
+    toName: d.toName,
+    title: d.title,
+    teamName: d.teamName,
+  })));
   return json({batchId, delegations});
 }
 

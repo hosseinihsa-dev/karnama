@@ -469,6 +469,8 @@ body.advisor-mode main{padding-bottom:38px}
 .team-project-badge{display:inline-flex;margin-inline-start:6px;vertical-align:middle}
 .outbox-batch-members{display:flex;flex-direction:column;gap:8px;padding-top:2px}
 .outbox-member-row{display:flex;flex-direction:column;gap:6px}
+.outbox-member-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.outbox-member-when{font-size:10.5px}
 .outbox-member-pill{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:5px 10px;border-radius:999px;font:650 11.5px/1.4 inherit;background:#1b1d23;border:1px solid #2d2f37;color:#D9D6CF}
 .outbox-member-pill.done{border-color:rgba(129,199,132,.45);background:rgba(129,199,132,.1);color:#A5D6A7}
 .outbox-member-pill.pending{border-color:rgba(127,178,232,.38);background:rgba(127,178,232,.08);color:#BFD8F5}

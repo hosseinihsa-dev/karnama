@@ -1226,4 +1226,20 @@ test('sw.js handles delegation-updated and delegation-deleted push payloads', as
   assert.equal(posted.length, 2);
   assert.equal(posted[0].delegationType, 'delegation-updated');
   assert.equal(posted[1].delegationType, 'delegation-deleted');
+
+  // team-joined without teamName avoids double space and includes memberId in tag when available
+  await context.showReminder({
+    data: {
+      json: () => ({
+        type: 'team-joined',
+        teamId: 't1',
+        teamName: '',
+        memberId: 'u99',
+        memberName: 'کریمی',
+      }),
+    },
+  });
+  assert.equal(notifications.length, 3);
+  assert.equal(notifications[2][1].body, 'کریمی به تیم پیوست');
+  assert.equal(notifications[2][1].tag, 'karnama-team-joined-t1-u99');
 });

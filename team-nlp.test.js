@@ -326,3 +326,43 @@ test('titleFrom strips teamMention when assigneeMention did not match and matche
   ];
   assert.equal(ctx.projectMention('طراحی در پروژه نسخه دوم فردا', combinedProjects), 'tp1');
 });
+
+test('explicit teamMention preempts bare teammate match, while prep teammate match keeps top priority and bare honorifics strip cleanly', () => {
+  const faniTeam = { id: 't1', name: 'فنی' };
+  const aiTeam = { id: 't-ai', name: 'هوش مصنوعی' };
+  const allTeams = [faniTeam, aiTeam];
+
+  // 'بررسی گزارش علی برای تیم فنی' -> explicit team 'فنی' wins over bare 'علی', preserving 'علی' in title
+  assert.equal(
+    ctx.assigneeMention('بررسی گزارش علی برای تیم فنی', teammates, { allowBare: false }).status,
+    'none'
+  );
+  assert.equal(
+    ctx.teamMention('بررسی گزارش علی برای تیم فنی', allTeams).match.id,
+    't1'
+  );
+  assert.equal(
+    ctx.titleFrom('بررسی گزارش علی برای تیم فنی', teammates, allTeams),
+    'بررسی گزارش علی'
+  );
+
+  // 'جلسه با تیم هوش مصنوعی با علی' -> explicit team 'هوش مصنوعی' (with includeSelfHint) wins over bare 'علی'
+  const aiMatch = ctx.teamMention('جلسه با تیم هوش مصنوعی با علی', allTeams);
+  assert.equal(aiMatch.status, 'matched');
+  assert.equal(aiMatch.match.id, 't-ai');
+  assert.equal(aiMatch.includeSelfHint, true);
+  assert.equal(
+    ctx.titleFrom('جلسه با تیم هوش مصنوعی با علی', teammates, allTeams),
+    'جلسه با علی'
+  );
+
+  // Bare honorific preceding matched bare teammate is stripped cleanly without leaving dangling 'آقای'
+  const bareHonorific = ctx.assigneeMention('آقای ابوالفضل گزارش را ارسال کند', [...teammates, abolfazlAbbasi]);
+  assert.equal(bareHonorific.status, 'matched');
+  assert.equal(bareHonorific.match.userId, abolfazlAbbasi.userId);
+  assert.equal(bareHonorific.matchedText, 'آقای ابوالفضل');
+  assert.equal(
+    ctx.titleFrom('آقای ابوالفضل گزارش را ارسال کند', [...teammates, abolfazlAbbasi], allTeams),
+    'گزارش را ارسال کند'
+  );
+});

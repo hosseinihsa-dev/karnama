@@ -274,7 +274,7 @@ function taskSpace(task){
 }
 const tasksInSpace=()=>[...S.tasks,...(typeof delegatedInboxTasks==='function'?delegatedInboxTasks():[])].filter(task=>taskSpace(task)===S.space);
 
-const BARE_CLOCK_BEFORE=/(?:^|[^\p{L}\p{N}])(?:فصل|صفحه|شماره|کد|پلاک|اتاق|طبقه|خط|روز|ماه|سال|هر|تا)(?:[ِ\u200c ]*(?:ی|ٔ)?)?\s*$/u;
+const BARE_CLOCK_BEFORE=/(?:^|[^\p{L}\p{N}])(?:فصل|صفحه|شماره|کد|پلاک|اتاق|طبقه|خط|روز|ماه|سال|هر|تا|ساعت[\s\u200c]*کاری)(?:[ِ\u200c ]*(?:ی|ٔ)?)?\s*$/u;
 const BARE_CLOCK_AFTER=/^(?:[\s\u200c])*(?:%|٪|(?:روزه?|هفته(?:‌ای|ای)?|ماهه?|ساله?|دقیقه(?:‌ای|ای)?|دقه|ثانیه|ساعته?|فصل|صفحه|درصد|تومان|تومانی|تومن|تومنی|ریال|میلیون|هزار|میلیارد|نفره?|بار|نوبت|تا|عدد|فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند)(?![\p{L}\p{N}]))/u;
 
 // A conversational meeting time such as «جلسه ساعت ۴» defaults to the afternoon.
@@ -382,7 +382,7 @@ function scheduleDigits(text){
 
 function scanClockMatch(text){
   // Consume the complete numeric token before validating its components.
-  const tokens=/(?<![\p{L}\p{N}:٫/+-])(?:(ساعت)\s*)?(\d+)(?:\s*([:٫]|\.(?=\s*\d)|و(?=\s*(?:نیم|\d)))\s*(نیم|\d*))?(?![\p{L}\p{N}:٫/])/gu;
+  const tokens=/(?<![\p{L}\p{N}:٫/+-])(?:(ساعت)\s*)?(\d+)(?:\s*([:٫]|\.(?=\s*\d)|و(?=\s*(?:نیم|\d)))\s*(نیم|\d*))?(?![\p{L}\p{N}:٫/+-])/gu;
   const digits=scheduleDigits(String(text||''));
   const explicit=[],bare=[];
   for(const m of digits.matchAll(tokens)){
@@ -562,7 +562,8 @@ function mapNormalizedText(rawText){
   return {source:outChars.join(''),spans:outSpans,text};
 }
 
-function analyzeAssigneeMention(text,teammates){
+function analyzeAssigneeMention(text,teammates,options={}){
+  const allowBare=options?.allowBare!==false;
   const empty={status:'none',match:null,candidates:[],matchedText:'',span:null};
   if(!Array.isArray(teammates)||!teammates.length)return empty;
   const entries=teammates.map(t=>{
@@ -660,7 +661,8 @@ function analyzeAssigneeMention(text,teammates){
     const qualified=applyTeamQualifier(best,bestEnd);
     found.push({start:prepStart,end:qualified.end,entries:qualified.entries});
   }
-  if(!found.length){
+  if(!found.length&&allowBare){
+    const bareHonorificRe=/(?:^|[^\p{L}\p{N}])((?:اقای|خانم|دکتر|مهندس|استاد) +)$/u;
     const scanBare=matcher=>{
       const starts=[0];
       for(let i=0;i<source.length-1;i++){
@@ -676,7 +678,16 @@ function analyzeAssigneeMention(text,teammates){
             else if(cand.length===bestLen&&!best.includes(entry)){best.push(entry);}
           }
         }
-        if(best.length)hits.push({start:offset,end:offset+bestLen,entries:best});
+        if(best.length){
+          let hitStart=offset;
+          const hm=source.slice(0,offset).match(bareHonorificRe);
+          if(hm){
+            const candStart=offset-hm[1].length;
+            const hSpan=spans[candStart];
+            if(!hSpan||!/[\p{L}\p{N}][\u200c\u200d]$/u.test(raw.slice(0,hSpan.start)))hitStart=candStart;
+          }
+          hits.push({start:hitStart,end:offset+bestLen,entries:best});
+        }
       }
       return hits.filter(h=>!hits.some(o=>o!==h&&o.start<=h.start&&h.end<=o.end&&(o.start<h.start||o.end>h.end)));
     };
@@ -705,8 +716,8 @@ function analyzeAssigneeMention(text,teammates){
   const matchedText=span?raw.slice(span.start,span.end):'';
   return {status:'ambiguous',match:null,candidates,matchedText,span};
 }
-function assigneeMention(text,teammates){
-  const {status,match,candidates,matchedText}=analyzeAssigneeMention(text,teammates);
+function assigneeMention(text,teammates,options){
+  const {status,match,candidates,matchedText}=analyzeAssigneeMention(text,teammates,options);
   return {status,match,candidates,matchedText};
 }
 function analyzeTeamMention(text,teams){
@@ -781,13 +792,15 @@ function titleFrom(text,teammates,teams){
   let source=String(text||'');
   let strippedAssignee=false;
   let assigneeMatched=false;
-  if(Array.isArray(teammates)&&teammates.length){
-    const mention=analyzeAssigneeMention(source,teammates);
-    if((mention.status==='matched'||mention.status==='ambiguous')&&mention.span){
-      source=source.slice(0,mention.span.start)+' '+source.slice(mention.span.end);
+  let teamMatched=false;
+  const hasTeammates=Array.isArray(teammates)&&teammates.length>0;
+  if(hasTeammates){
+    const prepMention=analyzeAssigneeMention(source,teammates,{allowBare:false});
+    if((prepMention.status==='matched'||prepMention.status==='ambiguous')&&prepMention.span){
+      source=source.slice(0,prepMention.span.start)+' '+source.slice(prepMention.span.end);
       strippedAssignee=true;
       assigneeMatched=true;
-    }else if(mention.status==='ambiguous'){
+    }else if(prepMention.status==='ambiguous'){
       assigneeMatched=true;
     }
   }
@@ -795,6 +808,16 @@ function titleFrom(text,teammates,teams){
     const tMention=analyzeTeamMention(source,teams);
     if((tMention.status==='matched'||tMention.status==='ambiguous')&&tMention.span){
       source=source.slice(0,tMention.span.start)+' '+source.slice(tMention.span.end);
+      strippedAssignee=true;
+      teamMatched=true;
+    }else if(tMention.status==='ambiguous'){
+      teamMatched=true;
+    }
+  }
+  if(!assigneeMatched&&!teamMatched&&hasTeammates){
+    const bareMention=analyzeAssigneeMention(source,teammates,{allowBare:true});
+    if((bareMention.status==='matched'||bareMention.status==='ambiguous')&&bareMention.span){
+      source=source.slice(0,bareMention.span.start)+' '+source.slice(bareMention.span.end);
       strippedAssignee=true;
     }
   }
