@@ -289,6 +289,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
   doc.body.innerHTML = bodyMatch ? bodyMatch[1] : '';
 
   const requests = [];
+  const intervals = [];
   const wrappedFetch = async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
     requests.push({ url, method: opts.method || 'GET', body });
@@ -361,7 +362,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
     fetch: wrappedFetch,
     confirm: () => { throw new Error('confirm() must not be called in team UI'); },
     prompt: () => { throw new Error('prompt() must not be called in team UI'); },
-    setInterval: () => 0,
+    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
     setTimeout: () => 0,
     clearTimeout: () => {},
     atob: s => Buffer.from(s, 'base64').toString('binary'),
@@ -380,6 +381,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
     doc,
     storage,
     requests,
+    intervals,
     clipboardWrites,
     eval: code => vm.runInContext(code, context),
   };
@@ -1147,4 +1149,176 @@ test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates 
   assert.equal(h.eval('TEAM.outbox[0].date'), nextDate);
   assert.equal(h.eval('TEAM.outbox[0].time'), '18:30');
   assert.equal(pick.classList.contains('show'), false);
+});
+
+test('?invite= welcome onboarding card previews team name, handles invalid invite, and supports 1-click join when logged in', async () => {
+  // 1. Logged out + valid invite preview
+  const hNew = createUiHarness({
+    locationSearch: '?invite=INV-123',
+    fetchImpl: async url => {
+      if (url.endsWith('/team/invite/INV-123')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { inviteCode: 'INV-123', teamName: 'هوش مصنوعی', memberCount: 4 };
+          },
+        };
+      }
+      return null;
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  const previewReq = hNew.requests.find(r => r.url.endsWith('/team/invite/INV-123'));
+  assert.ok(previewReq, 'should fetch invite preview');
+  const html = hNew.doc.getElementById('view').innerHTML;
+  assert.match(html, /دعوت به تیم «هوش مصنوعی»/);
+  assert.match(html, /۴/);
+  assert.match(html, /برای پیوستن به این تیم، فقط اسمت را بنویس و دکمه را بزن/);
+  assert.ok(hNew.doc.getElementById('team-auth-name'));
+  assert.equal(hNew.doc.getElementById('team-auth-submit').textContent.trim(), 'ورود و پیوستن به تیم');
+  const recoverBtn = hNew.doc.querySelector('[data-act="teamAuthMode"][data-v="recover"]');
+  assert.ok(recoverBtn);
+  assert.match(recoverBtn.textContent, /کد بازیابی/);
+
+  // 2. Logged out + invalid invite code (404)
+  const hBad = createUiHarness({
+    locationSearch: '?invite=DEAD99',
+    fetchImpl: async url => {
+      if (url.endsWith('/team/invite/DEAD99')) {
+        return { ok: false, status: 404, async json() { return { error: 'invalid_invite_code' }; } };
+      }
+      return null;
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  const badHtml = hBad.doc.getElementById('view').innerHTML;
+  assert.match(badHtml, /معتبر نیست|منقضی/);
+  assert.ok(hBad.doc.getElementById('team-invite-retry-code'));
+  assert.ok(hBad.doc.querySelector('[data-act="dismissPendingInvite"]'));
+
+  // 3. Logged in + not yet a member -> 1-click join card
+  const hLogged = createUiHarness({
+    locationSearch: '?invite=INV-123',
+    initialTeam: {
+      user: { id: 'u1', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'TECH42', members: [] }],
+      teammates: [],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/team/invite/INV-123')) {
+        return { ok: true, status: 200, async json() { return { inviteCode: 'INV-123', teamName: 'هوش مصنوعی', memberCount: 4 }; } };
+      }
+      if (url.endsWith('/team/join') && opts.method === 'POST') {
+        return { ok: true, status: 200, async json() { return { team: { id: 't2', name: 'هوش مصنوعی', inviteCode: body.inviteCode, members: [] } }; } };
+      }
+      return null;
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  const loggedHtml = hLogged.doc.getElementById('view').innerHTML;
+  assert.match(loggedHtml, /دعوت به پیوستن به تیم «هوش مصنوعی»/);
+  const joinBtn = hLogged.doc.querySelector('[data-act="joinPendingInvite"]');
+  assert.ok(joinBtn);
+  assert.match(joinBtn.textContent, /عضویت در تیم/);
+  joinBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(hLogged.requests.some(r => r.url.endsWith('/team/join') && r.body.inviteCode === 'INV-123'));
+  assert.equal(hLogged.eval('S.pendingInvite'), '');
+
+  // 4. Logged in + already a member -> info banner, no joinPendingInvite button
+  const hMember = createUiHarness({
+    locationSearch: '?invite=TECH42',
+    initialTeam: {
+      user: { id: 'u1', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [{ id: 't1', name: 'فنی', inviteCode: 'TECH42', members: [] }],
+      teammates: [],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async url => {
+      if (url.endsWith('/team/invite/TECH42')) {
+        return { ok: true, status: 200, async json() { return { inviteCode: 'TECH42', teamName: 'فنی', memberCount: 2 }; } };
+      }
+      return null;
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(hMember.doc.querySelector('[data-act="joinPendingInvite"]'), null);
+  assert.match(hMember.doc.getElementById('view').innerHTML, /هم‌اکنون عضو تیم «فنی» هستی/);
+});
+
+test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s polling when visible on tabs 10/11', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [],
+      teammates: [],
+      inbox: [],
+      outbox: [],
+      lastSync: new Date(Date.now() - 10_000).toISOString(),
+    },
+  });
+  const countSyncs = () => h.requests.filter(r => r.url.endsWith('/team/me')).length;
+
+  // Ignore initial startup microtask sync by marking lastSync stale again after draining
+  await new Promise(r => setTimeout(r, 20));
+  const base = countSyncs();
+
+  // Fresh lastSync -> menu click does not fetch
+  h.eval(`TEAM.lastSync = '${new Date().toISOString()}';`);
+  h.doc.getElementById('menu-teams').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(countSyncs(), base);
+
+  // Stale lastSync -> #menu-outbox fetches
+  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}';`);
+  h.doc.getElementById('menu-outbox').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 1);
+
+  // Stale lastSync -> #menu-teams fetches
+  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}';`);
+  h.doc.getElementById('menu-teams').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 2);
+
+  // Stale lastSync -> openSheet() triggers non-blocking sync while remaining synchronous
+  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 10_000).toISOString()}'; openSheet();`);
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 3);
+
+  // 15-second interval polls only when visible and on tab 10 or 11
+  const poll = h.intervals.find(i => i.ms === 15000);
+  assert.ok(poll, 'should register 15s team polling interval');
+  h.eval('S.tab = 0;');
+  h.doc.hidden = false;
+  poll.fn();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(countSyncs(), base + 3);
+
+  h.eval('S.tab = 10;');
+  h.doc.hidden = true;
+  poll.fn();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(countSyncs(), base + 3);
+
+  h.doc.hidden = false;
+  poll.fn();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 4);
+
+  h.eval('S.tab = 11;');
+  poll.fn();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(countSyncs(), base + 5);
 });

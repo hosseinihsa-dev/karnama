@@ -154,6 +154,13 @@ async function teamCreate(name) {
   return data.team;
 }
 
+async function fetchInvitePreview(inviteCode) {
+  const code = String(inviteCode || '').trim().toUpperCase();
+  if (!code) throw new Error('invalid_invite_code');
+  if (isFileProtocol() || typeof fetch !== 'function') return null;
+  return teamRequest('/team/invite/' + encodeURIComponent(code), { auth: false });
+}
+
 async function teamJoin(inviteCode) {
   const code = String(inviteCode || '').trim().toUpperCase();
   if (!code) throw new Error('invalid_invite_code');
@@ -170,6 +177,13 @@ async function teamJoin(inviteCode) {
 }
 
 let syncPromise = null;
+
+function ensureTeamSync(maxAgeMs = 5000) {
+  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);
+  const last = Date.parse(TEAM.lastSync || '');
+  if (Number.isFinite(last) && Date.now() - last <= maxAgeMs) return Promise.resolve(TEAM);
+  return syncTeamData();
+}
 
 function syncTeamData() {
   if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);

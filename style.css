@@ -454,3 +454,13 @@ body.advisor-mode main{padding-bottom:38px}
 .team-recovery-row code,.team-invite-row code{display:inline-block;padding:3px 8px;border-radius:8px;background:#1b1d23;border:1px solid #2d2f37;color:#E8C551;font:700 12.5px ui-monospace,monospace}
 .team-invite-btns{display:flex;gap:6px}
 .team-item-head span{font:500 11px inherit;color:#8A8D95}
+.team-welcome-card{border-color:rgba(201,162,39,.45);background:linear-gradient(180deg,rgba(201,162,39,.08),#16171b 55%)}
+.team-welcome-card.team-welcome-error{border-color:rgba(229,115,115,.45);background:linear-gradient(180deg,rgba(229,115,115,.08),#16171b 55%)}
+.team-welcome-kicker{font:700 10.5px inherit;color:#E8C551}
+.team-welcome-error .team-welcome-kicker{color:#EF9A9A}
+.team-welcome-meta{font:600 11.5px inherit;color:#7FB2E8}
+.team-welcome-actions{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.team-link-btn{background:none;padding:6px 2px;font:600 11.5px inherit;color:#C9A227;text-align:right}
+.team-invite-confirm-actions{display:flex;gap:8px;align-items:center}
+.team-invite-confirm-actions .b-nu{min-height:44px;padding:9px 14px;border-radius:12px;font:650 12px inherit}
+.team-invite-banner{border-color:rgba(127,178,232,.4);background:rgba(127,178,232,.07)}

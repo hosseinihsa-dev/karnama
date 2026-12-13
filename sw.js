@@ -1,5 +1,5 @@
-const C = 'karnama-v97';
-const FILES = ['./', './index.html', './core.js?v=97', './memory.js?v=97', './behavior.js?v=97', './study.js?v=97', './graph.js?v=97', './decision.js?v=97', './clarify.js?v=97', './team.js?v=97', './views.js?v=97', './style.css?v=97', './manifest.json?v=97', './icon-192.png?v=97', './icon-512.png?v=97', './icon-maskable.png?v=97', './logo-karnama.png?v=97'];
+const C = 'karnama-v98';
+const FILES = ['./', './index.html', './core.js?v=98', './memory.js?v=98', './behavior.js?v=98', './study.js?v=98', './graph.js?v=98', './decision.js?v=98', './clarify.js?v=98', './team.js?v=98', './views.js?v=98', './style.css?v=98', './manifest.json?v=98', './icon-192.png?v=98', './icon-512.png?v=98', './icon-maskable.png?v=98', './logo-karnama.png?v=98'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -22,26 +22,34 @@ self.addEventListener('push', event => event.waitUntil(showReminder(event)));
 
 async function showDelegationNotification(data) {
   let title;
+  let body;
   if (data.type === 'delegation') {
     title = `کار جدید از طرف ${data.fromName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-reschedule') {
     title = `پیشنهاد تغییر زمان از طرف ${data.toName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-done') {
     title = `انجام کار توسط ${data.toName || 'هم‌تیمی'}`;
+  } else if (data.type === 'team-joined') {
+    title = 'عضو جدید در تیم';
+    body = `${data.memberName || 'هم‌تیمی'} به تیم ${data.teamName || ''} پیوست`;
   } else {
     return;
   }
-  const body = data.teamName
-    ? `${data.title || ''} · تیم ${data.teamName}`
-    : (data.title || '');
+  if (body === undefined) {
+    body = data.teamName
+      ? `${data.title || ''} · تیم ${data.teamName}`
+      : (data.title || '');
+  }
   await self.registration.showNotification(title, {
     body,
     icon: new URL('./icon-192.png', self.registration.scope).href,
-    tag: `karnama-${data.type}-${data.id || 'item'}`,
+    tag: data.type === 'team-joined'
+      ? `karnama-team-joined-${data.teamId || 'team'}-${data.memberName || 'member'}`
+      : `karnama-${data.type}-${data.id || 'item'}`,
     data: {
       page: new URL('./index.html', self.registration.scope).href,
       type: data.type,
-      id: data.id,
+      id: data.id || data.teamId,
     },
   });
   if (self.clients?.matchAll) {
@@ -49,7 +57,7 @@ async function showDelegationNotification(data) {
       const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
       for (const client of windows) {
         if (client.url.startsWith(self.registration.scope)) {
-          client.postMessage({type:'team-sync', delegationType:data.type, id:data.id});
+          client.postMessage({type:'team-sync', delegationType:data.type, id:data.id || data.teamId});
         }
       }
     } catch {}
@@ -59,7 +67,7 @@ async function showDelegationNotification(data) {
 async function showReminder(event) {
   let data;
   try { data = event.data?.json() || {}; } catch { return; }
-  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done') {
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'team-joined') {
     return showDelegationNotification(data);
   }
   const {due, minutes:stage} = data;
@@ -97,7 +105,7 @@ self.addEventListener('notificationclick', event => {
     const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
     const existing = windows.find(client => client.url.startsWith(self.registration.scope));
     if (existing) {
-      if (typeof data.type === 'string' && data.type.startsWith('delegation')) {
+      if (typeof data.type === 'string' && (data.type.startsWith('delegation') || data.type === 'team-joined')) {
         try { existing.postMessage({type:'team-sync', delegationType:data.type, id:data.id}); } catch {}
       }
       await existing.focus();

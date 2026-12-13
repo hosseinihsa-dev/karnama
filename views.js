@@ -103,8 +103,21 @@ function render(){
       else if(a==='planPreview'){S.planPreview=true;render()}
       else if(a==='planClose'){S.planPreview=false;S.tab=0;render()}
       else if(a==='planApprove'){approvePlan(list);S.planPreview=false;render();toast('برنامه امروز تأیید شد.',2800)}
-      else if(a==='goTeams'){S.tab=11;render()}
+      else if(a==='goTeams'){S.tab=11;if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()}
       else if(a==='teamAuthMode'){S.teamAuthMode=el.dataset.v||'register';render()}
+      else if(a==='joinPendingInvite'){
+        if(typeof teamJoin==='function'&&S.pendingInvite){
+          el.disabled=true;
+          Promise.resolve(teamJoin(S.pendingInvite)).then(async()=>{
+            S.pendingInvite='';S.invitePreview=null;
+            if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+            el.disabled=false;render();toast('به تیم پیوستی.',3000);
+          }).catch(()=>{
+            el.disabled=false;toast('پیوستن به تیم انجام نشد؛ کد دعوت یا اتصال را بررسی کن.',4000);
+          });
+        }
+      }
+      else if(a==='dismissPendingInvite'){S.pendingInvite='';S.invitePreview=null;render()}
       else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.resolve(syncTeamData()).then(()=>{el.disabled=false;toast('همگام‌سازی انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
       else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
       else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
@@ -742,6 +755,7 @@ const ov=document.getElementById('ov'),dr=document.getElementById('draft'),
       pv=document.getElementById('prev'),pc=document.getElementById('pvchips'),sb=document.getElementById('submit');
 
 function openSheet(id){
+  if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   const t=id?byId(id):null;
   if(t&&t.meta?.delegated){delegatedTaskPicker(t);return}
   S.edit=t?t.id:null;
@@ -1398,9 +1412,9 @@ document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();render(
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();render()};
 const menuOutbox=document.getElementById('menu-outbox');
-if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();render()};
+if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 const menuTeams=document.getElementById('menu-teams');
-if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();render()};
+if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 document.getElementById('menu-settings').onclick=()=>{
   S.tab=9;closeMenu();render();
   document.getElementById('settings-title').focus();
@@ -1561,9 +1575,43 @@ function openOutboxDeletePicker(rawId){
 function teamManageView(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const header=`<div class="tasks-head"><div><span>همکاری تیمی</span><h2>تیم‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">همگام‌سازی</button>':''}</div>`;
+  const preview=S.invitePreview&&S.invitePreview.inviteCode===S.pendingInvite?S.invitePreview:null;
   if(!teamState?.token){
     const mode=S.teamAuthMode==='recover'?'recover':'register';
-    const inviteBanner=S.pendingInvite?`<div class="tasks-overdue-note">پس از ورود، به تیم با کد <b dir="ltr">${esc(S.pendingInvite)}</b> می‌پیوندید.</div>`:'';
+    if(S.pendingInvite&&mode!=='recover'){
+      if(preview?.error){
+        return `${header}
+          <div class="team-card team-welcome-card team-welcome-error">
+            <div class="team-welcome-kicker">کد دعوت نامعتبر</div>
+            <h3>کد دعوت معتبر نیست یا منقضی شده است</h3>
+            <p class="team-note">کد دعوت <b dir="ltr">${esc(S.pendingInvite)}</b> پیدا نشد. می‌توانی کد دیگری را امتحان کنی یا بدون دعوت‌نامه ادامه دهی.</p>
+            <div class="team-inline-form">
+              <input id="team-invite-retry-code" dir="ltr" placeholder="کد دعوت دیگر">
+              <button type="button" id="team-invite-retry-btn" class="team-primary">بررسی کد</button>
+            </div>
+            <div class="team-welcome-actions">
+              <button type="button" class="team-link-btn" data-act="dismissPendingInvite" data-id="0">ادامه بدون دعوت‌نامه (ساخت حساب)</button>
+              <button type="button" class="team-link-btn" data-act="teamAuthMode" data-v="recover" data-id="0">قبلاً حساب داشته‌ام (ورود با کد بازیابی)</button>
+            </div>
+          </div>`;
+      }
+      const welcomeTitle=preview?.teamName?`دعوت به تیم «${esc(preview.teamName)}»`:'دعوت به تیم';
+      const memberMeta=Number.isFinite(preview?.memberCount)?`<div class="team-welcome-meta">${fa(preview.memberCount)} عضو فعال در این تیم</div>`:'';
+      return `${header}
+        <div class="team-card team-welcome-card">
+          <div class="team-welcome-kicker">دعوت‌نامه تیمی · ساخت حساب سریع</div>
+          <h3>${welcomeTitle}</h3>
+          ${memberMeta}
+          <p class="team-note">برای پیوستن به این تیم، فقط اسمت را بنویس و دکمه را بزن:</p>
+          <div class="team-form">
+            <label class="field"><span>نام نمایشی شما</span><input id="team-auth-name" placeholder="مثلاً علی کریمی"></label>
+            <button type="button" id="team-auth-submit" class="team-primary">ورود و پیوستن به تیم</button>
+            <button type="button" class="team-link-btn" data-act="teamAuthMode" data-v="recover" data-id="0">قبلاً حساب داشته‌ام (ورود با کد بازیابی)</button>
+          </div>
+        </div>`;
+    }
+    const inviteLabel=preview?.teamName?`تیم «${esc(preview.teamName)}» (<b dir="ltr">${esc(S.pendingInvite)}</b>)`:`تیم با کد <b dir="ltr">${esc(S.pendingInvite)}</b>`;
+    const inviteBanner=S.pendingInvite?`<div class="tasks-overdue-note">پس از ورود، به ${inviteLabel} می‌پیوندید.</div>`:'';
     return `${header}${inviteBanner}
       <div class="team-card">
         <div class="task-modes team-auth-modes">
@@ -1580,7 +1628,36 @@ function teamManageView(){
       </div>`;
   }
   const teams=Array.isArray(teamState.teams)?teamState.teams:[];
-  const pendingJoin=S.pendingInvite||'';
+  const pendingJoin=String(S.pendingInvite||'').trim().toUpperCase();
+  const alreadyMemberTeam=pendingJoin?teams.find(t=>String(t.inviteCode||'').trim().toUpperCase()===pendingJoin):null;
+  let pendingInviteCard='';
+  if(alreadyMemberTeam){
+    pendingInviteCard=`<section class="team-card team-invite-banner">
+      <div class="team-item-head">
+        <b>هم‌اکنون عضو تیم «${esc(alreadyMemberTeam.name)}» هستی</b>
+        <button type="button" class="b-nu" data-act="dismissPendingInvite" data-id="0">بستن</button>
+      </div>
+    </section>`;
+  }else if(pendingJoin&&preview?.error){
+    pendingInviteCard=`<section class="team-card team-welcome-card team-welcome-error">
+      <div class="team-item-head">
+        <b>کد دعوت <span dir="ltr">${esc(pendingJoin)}</span> معتبر نیست یا منقضی شده</b>
+        <button type="button" class="b-nu" data-act="dismissPendingInvite" data-id="0">بستن</button>
+      </div>
+    </section>`;
+  }else if(pendingJoin){
+    const joinTitle=preview?.teamName?`دعوت به پیوستن به تیم «${esc(preview.teamName)}»`:'دعوت به پیوستن به تیم';
+    const memberInfo=Number.isFinite(preview?.memberCount)?` · ${fa(preview.memberCount)} عضو`:'';
+    pendingInviteCard=`<section class="team-card team-welcome-card">
+      <div class="team-welcome-kicker">دعوت‌نامه تیمی</div>
+      <h3>${joinTitle}</h3>
+      <p class="team-note">کد دعوت: <b dir="ltr">${esc(pendingJoin)}</b>${memberInfo}</p>
+      <div class="team-invite-confirm-actions">
+        <button type="button" class="team-primary" data-act="joinPendingInvite" data-id="0">عضویت در تیم</button>
+        <button type="button" class="b-nu" data-act="dismissPendingInvite" data-id="0">رد کردن</button>
+      </div>
+    </section>`;
+  }
   const accountCard=`<section class="team-card">
     <div class="team-account-row">
       <div><b>${esc(teamState.user?.displayName||'کاربر')}</b><small>حساب تیمی فعال</small></div>
@@ -1621,10 +1698,22 @@ function teamManageView(){
         </div>`;
       }).join('')
     : '<div class="empty">هنوز عضو هیچ تیمی نیستی. یک تیم بساز یا با کد دعوت عضو شو.</div>';
-  return `${header}${accountCard}${createCard}${joinCard}<div class="ghead"><b>تیم‌های من</b><i></i><span>${fa(teams.length)} تیم</span></div><div class="list">${teamCards}</div>`;
+  return `${header}${pendingInviteCard}${accountCard}${createCard}${joinCard}<div class="ghead"><b>تیم‌های من</b><i></i><span>${fa(teams.length)} تیم</span></div><div class="list">${teamCards}</div>`;
 }
 
 function bindTeamViewEvents(v){
+  const retryBtn=v.querySelector('#team-invite-retry-btn');
+  if(retryBtn){
+    retryBtn.onclick=()=>{
+      const input=v.querySelector('#team-invite-retry-code');
+      const code=input?input.value.trim().toUpperCase():'';
+      if(!code){toast('کد دعوت را وارد کن.',2500);return}
+      S.pendingInvite=code;
+      S.invitePreview=null;
+      loadInvitePreview(code);
+      render();
+    };
+  }
   const authBtn=v.querySelector('#team-auth-submit');
   if(authBtn){
     authBtn.onclick=()=>{
@@ -1642,7 +1731,7 @@ function bindTeamViewEvents(v){
           const invite=S.pendingInvite;
           try{
             await teamJoin(invite);
-            S.pendingInvite='';
+            S.pendingInvite='';S.invitePreview=null;
             if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
             toast('حساب آماده شد و به تیم پیوستی.',3500);
           }catch{
@@ -1690,7 +1779,7 @@ function bindTeamViewEvents(v){
       if(!code){toast('کد دعوت را وارد کن.',2500);return}
       joinBtn.disabled=true;
       Promise.resolve(teamJoin(code)).then(async()=>{
-        S.pendingInvite='';
+        S.pendingInvite='';S.invitePreview=null;
         if(input)input.value='';
         if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
         joinBtn.disabled=false;
@@ -1704,6 +1793,23 @@ function bindTeamViewEvents(v){
   }
 }
 
+function loadInvitePreview(code){
+  const normalized=String(code||'').trim().toUpperCase();
+  if(!normalized||typeof fetchInvitePreview!=='function')return;
+  S.invitePreview={inviteCode:normalized,loading:true};
+  Promise.resolve(fetchInvitePreview(normalized)).then(info=>{
+    if(S.pendingInvite!==normalized)return;
+    S.invitePreview=(info&&info.teamName)?{...info,loading:false}:null;
+    if(S.tab===11&&typeof render==='function')render();
+  }).catch(err=>{
+    if(S.pendingInvite!==normalized)return;
+    S.invitePreview=(err?.code==='invalid_invite_code'||err?.status===404)
+      ?{inviteCode:normalized,loading:false,error:'invalid_invite_code'}
+      :null;
+    if(S.tab===11&&typeof render==='function')render();
+  });
+}
+
 function handleInviteParam(){
   if(typeof location==='undefined'||!location.search)return;
   let code='';
@@ -1712,6 +1818,7 @@ function handleInviteParam(){
   if(!code)return;
   S.pendingInvite=code;
   S.tab=11;
+  loadInvitePreview(code);
   if(typeof history!=='undefined'&&typeof history.replaceState==='function'){
     try{
       const url=new URL(location.href);
@@ -1721,6 +1828,14 @@ function handleInviteParam(){
   }
 }
 handleInviteParam();
+
+if(typeof document!=='undefined'&&typeof setInterval==='function'){
+  setInterval(()=>{
+    if((S.tab===10||S.tab===11)&&!document.hidden&&typeof syncTeamData==='function'){
+      syncTeamData().catch(()=>{});
+    }
+  },15000);
+}
 
 /* Android background reminders */
 // Set to the HTTPS URL of the deployed reminder service, without a trailing slash.
@@ -1777,7 +1892,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v97');
+    const cache = await caches.open('karnama-v98');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

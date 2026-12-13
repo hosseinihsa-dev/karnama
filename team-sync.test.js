@@ -804,3 +804,143 @@ test('decision.js tie-breaker handles string del-* IDs deterministically without
   `, context);
   assert.equal(picked, 'del-1');
 });
+
+test('fetchInvitePreview normalizes code, skips Authorization, handles 404 and file:// guard', async () => {
+  const calls = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts) => {
+      calls.push({ url, headers: opts?.headers || {} });
+      if (url.endsWith('/team/invite/INV-123')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ inviteCode: 'INV-123', teamName: 'هوش مصنوعی', memberCount: 3 }),
+        };
+      }
+      if (url.endsWith('/team/invite/BAD999')) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({ error: 'invalid_invite_code' }),
+        };
+      }
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+  h.eval("TEAM.token = 'tok-existing';");
+
+  const info = await h.context.fetchInvitePreview(' inv-123 ');
+  assert.deepEqual(JSON.parse(JSON.stringify(info)), {
+    inviteCode: 'INV-123',
+    teamName: 'هوش مصنوعی',
+    memberCount: 3,
+  });
+  assert.match(calls[0].url, /\/team\/invite\/INV-123$/);
+  assert.equal('Authorization' in calls[0].headers, false);
+
+  await assert.rejects(() => h.context.fetchInvitePreview('bad999'), err => err.code === 'invalid_invite_code');
+
+  let fileFetched = false;
+  const hFile = createHarness({
+    locationObj: { protocol: 'file:' },
+    fetchImpl: async () => { fileFetched = true; return { ok: true, json: async () => ({}) }; },
+  });
+  const fileRes = await hFile.context.fetchInvitePreview('INV-123');
+  assert.equal(fileRes, null);
+  assert.equal(fileFetched, false);
+});
+
+test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when stale or missing', async () => {
+  let fetchCount = 0;
+  const h = createHarness({
+    fetchImpl: async url => {
+      fetchCount++;
+      if (url.endsWith('/team/me')) {
+        return { ok: true, status: 200, json: async () => ({ user: { id: 'u1', displayName: 'سارا' }, teams: [], teammates: [] }) };
+      }
+      if (url.endsWith('/team/delegations')) {
+        return { ok: true, status: 200, json: async () => ({ inbox: [], outbox: [] }) };
+      }
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+
+  // Logged out -> returns null without fetch
+  assert.equal(await h.context.ensureTeamSync(5000), null);
+  assert.equal(fetchCount, 0);
+
+  // Fresh lastSync (1s old) -> skips fetch
+  h.eval(`TEAM.token = 'tok-1'; TEAM.lastSync = '${new Date(Date.now() - 1000).toISOString()}';`);
+  const cached = await h.context.ensureTeamSync(5000);
+  assert.equal(cached.token, 'tok-1');
+  assert.equal(fetchCount, 0);
+
+  // Stale lastSync (6s old) -> syncs
+  h.eval(`TEAM.lastSync = '${new Date(Date.now() - 6000).toISOString()}';`);
+  await h.context.ensureTeamSync(5000);
+  assert.equal(fetchCount, 2);
+
+  // Missing lastSync -> syncs
+  h.eval('TEAM.lastSync = null;');
+  await h.context.ensureTeamSync(5000);
+  assert.equal(fetchCount, 4);
+});
+
+test('sw.js uses karnama-v98 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+  const handlers = {};
+  const notifications = [];
+  const posted = [];
+  const context = vm.createContext({
+    URL,
+    Intl,
+    Date,
+    Response,
+    caches: {
+      open: async () => ({
+        match: async () => null,
+        put: async () => {},
+      }),
+    },
+    self: {
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      registration: {
+        scope: 'https://example.com/karnama/',
+        showNotification: async (...args) => { notifications.push(args); },
+      },
+      clients: {
+        matchAll: async () => [{
+          url: 'https://example.com/karnama/index.html',
+          postMessage: msg => posted.push(msg),
+        }],
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
+
+  assert.equal(vm.runInContext('C', context), 'karnama-v98');
+  const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
+  assert.ok(files.some(f => f === './team.js?v=98'));
+  assert.equal(files.some(f => f.includes('v=97')), false);
+
+  let completion;
+  handlers.push({
+    data: {
+      json: () => ({
+        type: 'team-joined',
+        teamId: 't-ai',
+        teamName: 'AI',
+        memberName: 'عباسی',
+      }),
+    },
+    waitUntil: work => { completion = work; },
+  });
+  await completion;
+
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][0], 'عضو جدید در تیم');
+  assert.equal(notifications[0][1].body, 'عباسی به تیم AI پیوست');
+  assert.equal(notifications[0][1].data.type, 'team-joined');
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { type: 'team-sync', delegationType: 'team-joined', id: 't-ai' },
+  ]);
+});
