@@ -34,7 +34,7 @@ def open_menu(page, touch):
     use(trigger, touch)
     expect(trigger).to_have_attribute('aria-expanded', 'true')
     expect(page.locator('#side-menu')).to_have_attribute('aria-hidden', 'false')
-    expect(page.get_by_role('complementary',name='منوی کارنما')).to_be_visible()
+    expect(page.get_by_role('complementary',name='منوی chika')).to_be_visible()
 
 
 def go(page, destination, touch):

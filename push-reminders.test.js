@@ -62,7 +62,7 @@ test('the service worker can display the reminder without an open page', async (
   await context.showReminder({data:{json:()=>({due,minutes:5})}});
   assert.equal(notification, undefined);
   const testDue=due+60_000;
-  titles[testDue]=['آزمون یادآور کارنما'];
+  titles[testDue]=['آزمون یادآور chika'];
   await context.showReminder({data:{json:()=>({due:testDue,minutes:15})}});
   assert.equal(notification[0],titles[testDue][0]);
 });

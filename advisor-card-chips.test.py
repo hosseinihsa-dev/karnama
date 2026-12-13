@@ -84,6 +84,18 @@ with sync_playwright() as pw:
         assert_palette(late,'rgb(71, 40, 49)','rgb(255, 215, 221)')
         expect(late.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(201, 162, 39)')
         assert page.evaluate(KEY)==before
+        page.evaluate("""()=>{
+          TEAM.inbox=[{
+            id:'del-901',teamId:'t-m',teamName:'تولید محتوا',fromUserId:'u-s',fromName:'سمانه نظریان',
+            toUserId:'u-me',title:'ساخت اکانت فیس‌بوک',note:'',date:'2026-12-10',time:'10:30',slot:0,priority:1,status:'pending'
+          }];
+          render();
+        }""")
+        late_del=page.locator('.advisor-late-tasks .task').filter(has_text='ساخت اکانت فیس‌بوک')
+        for chip_txt in ('تولید محتوا','۱۰:۳۰','از طرف سمانه نظریان'):
+            ch=late_del.get_by_text(chip_txt,exact=True)
+            expect(ch).to_have_css('background-color','rgb(71, 40, 49)')
+            expect(ch).to_have_css('color','rgb(255, 215, 221)')
         page.close()
         print(f'{width}×{height}: neutral → scheduled → overdue colors and intact task metadata passed.')
     browser.close()

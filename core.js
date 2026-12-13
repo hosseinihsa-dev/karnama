@@ -1039,7 +1039,7 @@ function catChip(task){
   if(taskSpace(task)!=='work')return typeof domainChip==='function'?domainChip(task):'';
   if(task.meta?.delegated){
     const d=task.meta.delegated;
-    const teamBadge=d.teamName?`<span class="chip c-nu">${esc(d.teamName)}</span>`:'';
+    const teamBadge=d.teamName?`<span class="chip c-nu task-meta-chip">${esc(d.teamName)}</span>`:'';
     if(d.projectName){
       return `${teamBadge}<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(d.projectColor)}" aria-hidden="true"></i><span>${esc(d.projectName)}</span></span>`;
     }
@@ -1055,7 +1055,7 @@ function catChip(task){
     const live=hasSyncedProjects?TEAM.teamProjects.find(p=>p.id===tp.id):null;
     if(hasSyncedProjects&&!live)return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
     const resolved=live||tp;
-    const teamBadge=resolved.teamName?`<span class="chip c-nu">${esc(resolved.teamName)}</span>`:'';
+    const teamBadge=resolved.teamName?`<span class="chip c-nu task-meta-chip">${esc(resolved.teamName)}</span>`:'';
     return `${teamBadge}<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(resolved.color)}" aria-hidden="true"></i><span>${esc(resolved.name)}</span></span>`;
   }
   return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
@@ -1069,8 +1069,8 @@ function taskFollowupChip(t){
 }
 function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu task-meta-chip">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
-  if(t.meta?.delegated)h+=`<span class="chip c-inf">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
-  if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu">${esc(graphReadiness(t).reason)}</span>`;
+  if(t.meta?.delegated)h+=`<span class="chip c-inf task-meta-chip">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
+  if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu task-meta-chip">${esc(graphReadiness(t).reason)}</span>`;
   h+=taskRepeatChip(t);
   h+=taskFollowupChip(t);
   if(t.rem)h+=`<span class="chip c-rem">یادآور</span>`;

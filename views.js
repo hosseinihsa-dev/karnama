@@ -53,7 +53,7 @@ function render(){
   const list=spaceInstancesOn(today);
   const doneN=list.filter(t=>t.done).length;
   document.body.classList.toggle('advisor-mode',S.tab===0);
-  const greetEl=document.getElementById('greet'),subEl=document.getElementById('sub');if(greetEl)greetEl.textContent=S.tab===0?'کارنما':S.tab===7?'کارها':'سلام! امروز مال توست';if(subEl)subEl.textContent=S.tab===0?fa(`${WD[wdIndex(today)]} ${jdate(today)}`):fa(`${list.length} کار برای امروز · ${doneN} انجام شده`);
+  const greetEl=document.getElementById('greet'),subEl=document.getElementById('sub');if(greetEl)greetEl.textContent=S.tab===0?'chika':S.tab===7?'کارها':'سلام! امروز مال توست';if(subEl)subEl.textContent=S.tab===0?fa(`${WD[wdIndex(today)]} ${jdate(today)}`):fa(`${list.length} کار برای امروز · ${doneN} انجام شده`);
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',+b.dataset.tab===S.tab));
   const v=document.getElementById('view');
   const showSettings=S.tab===9;
@@ -232,7 +232,7 @@ function advisorMetadata(task){
   // A returning tab may briefly have the previous core.js in its service worker cache.
   const repeat=typeof taskRepeatChip==='function'?taskRepeatChip(task):'';
   const followup=typeof taskFollowupChip==='function'?taskFollowupChip(task):'';
-  const sender=task.meta?.delegated?`<span class="chip c-inf">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
+  const sender=task.meta?.delegated?`<span class="chip c-inf task-meta-chip">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
   return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${followup}${sender}</div>`;
 }
 
@@ -424,7 +424,7 @@ function decisionPanel(today,x=chooseNextTask(tasksInSpace(),today),advisor=fals
   const t=x.task,key=decisionKey(t),when=t.time?` · ${fa(t.time)}`:'';
   recordSuggestedBehavior(t,x);
   return `<section class="decision-card ${advisor?'advisor-decision':''}"><div class="decision-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span>${advisor?'پیشنهاد من برای الآن':'الان چیکار کنم؟'}</span></div>
-    <div class="decision-label">${advisor?'به نظرم الآن بهتره روی این تمرکز کنی':'پیشنهاد کارنما'}</div><h2>${esc(t.title)}</h2>
+    <div class="decision-label">${advisor?'به نظرم الآن بهتره روی این تمرکز کنی':'پیشنهاد chika'}</div><h2>${esc(t.title)}</h2>
     <div class="decision-meta"><span>${taskDomainLabel(t)}${when}</span>${x.duration?`<span>${fa(x.duration)} دقیقه</span>`:''}</div>
     <p class="decision-reason">${esc(x.reason)}</p>
     <div class="decision-actions"><button class="decision-later" data-act="decisionReject" data-id="${t.id}" data-key="${esc(key)}">الان نمی‌تونم</button><button class="decision-start" data-act="decisionStart" data-id="${t.id}" data-key="${esc(key)}">شروع می‌کنم</button></div>
@@ -467,7 +467,7 @@ function decisionRejectPicker(id,key){
   pk.classList.add('show');
 }
 function checkTaskReminders(){
-  const now=new Date();for(const task of tasksInSpace()){const meta=task.meta||{};if(!task.done&&!graphReadiness(task).blocked&&meta.reminderAt&&!meta.reminderShown&&new Date(meta.reminderAt)<=now){meta.reminderShown=true;save();toast('وقت انجام «'+task.title+'» رسیده است.',7000);if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('کارنما',{body:task.title,tag:'task-'+task.id})).catch(()=>{});render();break}}
+  const now=new Date();for(const task of tasksInSpace()){const meta=task.meta||{};if(!task.done&&!graphReadiness(task).blocked&&meta.reminderAt&&!meta.reminderShown&&new Date(meta.reminderAt)<=now){meta.reminderShown=true;save();toast('وقت انجام «'+task.title+'» رسیده است.',7000);if(window.Notification&&Notification.permission==='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('chika',{body:task.title,tag:'task-'+task.id})).catch(()=>{});render();break}}
 }
 setInterval(updateAdvisorCountdown,1000);setInterval(checkTaskReminders,30000);setTimeout(checkTaskReminders,1500);
 function advisorNextText(){const n=chooseAdvisorTask();return n?`پیشنهاد بعدی من «${n.task.title}» است؛ ${n.reason}.`:'فعلاً کار مشخص دیگری ندارم که با اطمینان پیشنهاد بدهم.'}
@@ -803,7 +803,7 @@ function doRestore(file){
       if(Array.isArray(d.advisorChat)){S.advisorChat=d.advisorChat.slice(-24);try{localStorage.setItem(ADVISOR_CHAT_KEY,JSON.stringify(S.advisorChat))}catch(e){}}
       save();S.cat=null;render();
       toast('بازیابی شد.',3000);
-    }catch(e){toast('این فایل پشتیبانِ کارنما نیست.',3500)}
+    }catch(e){toast('این فایل پشتیبانِ chika نیست.',3500)}
   };
   r.readAsText(file);
 }
@@ -1334,7 +1334,7 @@ function clarificationPicker(t,q,entry){
 function userMemoryPicker(){
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode');pkbx.classList.add('memory-box');
   const items=activeUserMemories().sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||''));
-  pkbx.innerHTML=`<div class="memory-head"><div><div class="clarify-kicker">حافظه محلی و خصوصی</div><h4>چیزهایی که کارنما درباره من یاد گرفته</h4></div><span>${fa(items.length)} مورد</span></div>
+  pkbx.innerHTML=`<div class="memory-head"><div><div class="clarify-kicker">حافظه محلی و خصوصی</div><h4>چیزهایی که chika درباره من یاد گرفته</h4></div><span>${fa(items.length)} مورد</span></div>
     <div class="memory-note">این اطلاعات فقط روی همین دستگاه است و برای بهترشدن پیشنهادها استفاده می‌شود.</div>
     <div class="memory-list">${items.length?items.map(m=>`<div class="memory-item"><div><span class="memory-source ${m.source}">${m.source==='explicit'?'خودت گفتی':'از چند رفتار مشابه'}</span><b>${esc(m.label)}</b><small>${m.source==='inferred'?`اطمینان ${fa(Math.round((m.confidence||0)*100))}٪ · ${fa(m.support||0)} شاهد`:'اطلاعات صریح با اعتبار بالا'}</small></div><button data-memory-delete="${esc(m.id)}" aria-label="حذف این حافظه">حذف</button></div>`).join(''):'<div class="memory-empty">هنوز الگوی قابل اتکایی یاد نگرفته‌ام.</div>'}</div>
     <button class="memory-close" data-memory-close="1">بستن</button>`;
@@ -2486,12 +2486,12 @@ function syncAndroidReminders() {
     const tasks = reminderTasks();
     const times = [...tasks.keys()];
     if (testDue > Date.now() && !times.includes(testDue)) {
-      tasks.set(testDue,['آزمون یادآور کارنما']);
+      tasks.set(testDue,['آزمون یادآور chika']);
       times.push(testDue);
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v101');
+    const cache = await caches.open('karnama-v102');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
