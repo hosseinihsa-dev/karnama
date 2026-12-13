@@ -118,6 +118,8 @@ function render(){
         }
       }
       else if(a==='dismissPendingInvite'){S.pendingInvite='';S.invitePreview=null;render()}
+      else if(a==='onboardingAddTask'){S.onboardingGuide=null;openSheet()}
+      else if(a==='dismissOnboarding'){S.onboardingGuide=null;render()}
       else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.resolve(syncTeamData()).then(()=>{el.disabled=false;toast('همگام‌سازی انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
       else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
       else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
@@ -343,7 +345,8 @@ function advisorHome(overdue,list,doneN,today){
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
   const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorMetadata(x.task)}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
-  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
+  const guide=S.onboardingGuide?`<div class="team-card team-welcome-card onboarding-guide"><div class="team-welcome-kicker">خوش آمدی${S.onboardingGuide.teamName?' به تیم «'+esc(teamTitleName(S.onboardingGuide.teamName))+'»':''}</div><p class="team-note">حسابت آماده شد و عضو تیم شدی. از همین صفحه می‌توانی اولین کارت را برای خودت یا اعضای تیم ثبت کنی.</p><div class="team-invite-confirm-actions"><button type="button" class="team-primary" data-act="onboardingAddTask" data-id="0">ثبت اولین کار</button><button type="button" class="b-nu" data-act="dismissOnboarding" data-id="0">متوجه شدم</button></div></div>`:'';
+  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 7c6 0 10 3 13 8 3-5 7-8 13-8v7c-6 0-9 4-9 10v10h-8V24c0-6-3-10-9-10z"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${guide}${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
 
 function tasksView(overdue,list,doneN,today){
@@ -1656,6 +1659,7 @@ function saveTaskFromSheet(){
       c:g.c,
     })).then(()=>{
       sb.disabled=false;
+      S.onboardingGuide=null;
       closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;S.sheetTeamProject=null;dr.value='';render();
       toast(includeSelf?`کار به تیم ${team.name} و خودت ثبت شد.`:`کار به تیم ${team.name} ارجاع داده شد.`,3500);
     }).catch(err=>{
@@ -1685,6 +1689,7 @@ function saveTaskFromSheet(){
       priority:g.p,
     })).then(()=>{
       sb.disabled=false;
+      S.onboardingGuide=null;
       closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;S.sheetTeamProject=null;dr.value='';render();
       toast(`کار به ${assignee.displayName} ارجاع داده شد.`,3500);
     }).catch(err=>{
@@ -1705,6 +1710,7 @@ function saveTaskFromSheet(){
   const question=detectImportantAmbiguity(newTask),entry=question?registerClarificationQuestion(newTask,question):null;
   if(!persistTask(newTask))return;
   if(g.c!==analyzed.c)learnCat(txt,g.c);
+  S.onboardingGuide=null;
   closeSheet();S.tab=0;S.day=g.date;S.pv=null;S.sheetTeamProject=null;dr.value='';render();
   if(entry)setTimeout(()=>clarificationPicker(newTask,question,entry),80);
   else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl} ${g.time?fa(g.time):SLOTS[g.s]}`);
@@ -2199,10 +2205,16 @@ function bindTeamViewEvents(v){
         if(S.pendingInvite&&typeof teamJoin==='function'){
           const invite=S.pendingInvite;
           try{
-            await teamJoin(invite);
+            const joined=await teamJoin(invite);
             S.pendingInvite='';S.invitePreview=null;
             if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
-            toast('حساب آماده شد و به تیم پیوستی.',3500);
+            if(!recoveryCode){
+              S.tab=0;
+              S.onboardingGuide={teamName:joined?.name||''};
+              toast('عضو تیم شدی! از همین صفحه اولین کارت را ثبت کن.',4500);
+            }else{
+              toast('حساب آماده شد و به تیم پیوستی.',3500);
+            }
           }catch{
             toast('حساب آماده شد؛ برای پیوستن به تیم کد دعوت را تأیید کن.',4000);
           }
@@ -2373,7 +2385,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v99');
+    const cache = await caches.open('karnama-v100');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

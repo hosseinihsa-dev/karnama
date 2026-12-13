@@ -387,3 +387,37 @@ test('titleFrom strips bare clocks and self-inclusion phrases while keeping non-
     assert.equal(ctx.titleFrom(phrase, [abolfazlAbbasi], allTeams), 'جلسه اسکرام');
   }
 });
+
+test('teamMention handles generic team phrases (برای همه تیم، برای کل تیم، برای تیم) for 1 team and multiple teams', () => {
+  const singleTeam = [{ id: 't1', name: 'تیم AI' }];
+  const multiTeams = [{ id: 't1', name: 'تیم AI' }, { id: 't2', name: 'گرافیک' }];
+
+  for (const phrase of [
+    'جلسه اسکرام برای همه تیم فردا',
+    'گزارش کار برای کل تیم ساعت ۱۰',
+    'هماهنگی برای تیم',
+    'کار مهم کل تیم',
+  ]) {
+    const m1 = ctx.teamMention(phrase, singleTeam);
+    assert.equal(m1.status, 'matched', phrase);
+    assert.equal(m1.match.id, 't1', phrase);
+
+    const m2 = ctx.teamMention(phrase, multiTeams);
+    assert.equal(m2.status, 'ambiguous', phrase);
+    assert.equal(m2.candidates.length, 2, phrase);
+  }
+
+  // Generic با تیم sets includeSelfHint
+  const withSelf = ctx.teamMention('جلسه هماهنگی با تیم فردا', singleTeam);
+  assert.equal(withSelf.status, 'matched');
+  assert.equal(withSelf.includeSelfHint, true);
+
+  // Bare 'تیم' without preposition or quantifier must NOT match
+  assert.equal(ctx.teamMention('پیگیری هفتگی تیم', singleTeam).status, 'none');
+
+  // Empty teams still returns none
+  assert.equal(ctx.teamMention('گزارش برای همه تیم', []).status, 'none');
+
+  // Title strips generic team phrase cleanly
+  assert.equal(ctx.titleFrom('جلسه اسکرام برای همه تیم فردا 18', [], singleTeam), 'جلسه اسکرام');
+});

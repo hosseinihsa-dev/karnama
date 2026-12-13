@@ -410,7 +410,139 @@ function readClock(text){
   return match?{hour:match.hour,minute:match.minute,bare:match.bare}:null;
 }
 
-function readScheduleDate(text,today){
+const PERSIAN_UNIT_WORDS={'اول':1,'یکم':1,'یک':1,'دوم':2,'دو':2,'سوم':3,'سه':3,'چهارم':4,'چهار':4,'پنجم':5,'پنج':5,'ششم':6,'شش':6,'شیشم':6,'شیش':6,'هفتم':7,'هفت':7,'هشتم':8,'هشت':8,'نهم':9,'نه':9};
+const PERSIAN_NUM_WORDS={...PERSIAN_UNIT_WORDS,'دهم':10,'ده':10,'یازدهم':11,'یازده':11,'دوازدهم':12,'دوازده':12,'سیزدهم':13,'سیزده':13,'چهاردهم':14,'چهارده':14,'پانزدهم':15,'پانزده':15,'پونزدهم':15,'پونزده':15,'شانزدهم':16,'شانزده':16,'شونزدهم':16,'شونزده':16,'هفدهم':17,'هفده':17,'هجدهم':18,'هجده':18,'نوزدهم':19,'نوزده':19,'بیستم':20,'بیست':20,'سیام':30,'سیوم':30,'سی':30};
+const JALALI_MONTH_NAMES={'فروردین':1,'اردیبهشت':2,'خرداد':3,'تیر':4,'مرداد':5,'امرداد':5,'شهریور':6,'مهر':7,'ابان':8,'آبان':8,'اذر':9,'آذر':9,'دی':10,'بهمن':11,'اسفند':12};
+const DATE_BEFORE_BLOCK=/^(?:ساعت|فصل|صفحه|شماره|کد|پلاک|اتاق|طبقه|خط|نسخه|بند|ماده|تبصره|هر)$/;
+const DATE_AFTER_BLOCK=/^(?:%|٪|روز|روزه|هفته|هفته‌ای|هفتگی|ماه|ماهه|سال|ساله|دقیقه|دقیقه‌ای|دقه|ثانیه|ساعت|ساعته|فصل|صفحه|درصد|تومان|تومانی|تومن|تومنی|ریال|میلیون|هزار|میلیارد|نفر|نفره|بار|نوبت|تا|عدد|گرم|کیلو|متر)$/;
+
+function parsePersianWordOrDigit(rawTok){
+  const c=cleanPersianMention(rawTok).replace(/[\s]+/g,'');
+  if(!c)return null;
+  if(/^\d+$/.test(c))return {value:Number(c),ordinal:false};
+  const dm=c.match(/^(\d+)(?:م|وم|ام)$/);
+  if(dm)return {value:Number(dm[1]),ordinal:true};
+  if(Object.prototype.hasOwnProperty.call(PERSIAN_NUM_WORDS,c)){
+    return {value:PERSIAN_NUM_WORDS[c],ordinal:/(?:م|ول)$/.test(c)};
+  }
+  const wm=c.replace(/ام$/,'');
+  if(wm!==c&&Object.prototype.hasOwnProperty.call(PERSIAN_NUM_WORDS,wm)){
+    return {value:PERSIAN_NUM_WORDS[wm],ordinal:true};
+  }
+  return null;
+}
+
+function resolveJalaliDate(month,day,today,explicitYear=null){
+  if(!Number.isInteger(month)||!Number.isInteger(day)||month<1||month>12||day<1||day>31||(month>=7&&day>30))return null;
+  const cur=jparts(today);
+  const year=explicitYear||(month>cur.m||(month===cur.m&&day>=cur.d)?cur.y:cur.y+1);
+  const doy=(m,d)=>m<=6?(m-1)*31+d:186+(m-7)*30+d;
+  let cand=addDays(today,(year-cur.y)*365+doy(month,day)-doy(cur.m,cur.d));
+  for(let i=0;i<4;i++){
+    const p=jparts(cand);
+    if(p.y===year&&p.m===month&&p.d===day)return cand;
+    const step=(year-p.y)*365+doy(month,day)-doy(p.m,p.d);
+    if(!step)break;
+    cand=addDays(cand,step);
+  }
+  const check=jparts(cand);
+  return (check.y===year&&check.m===month&&check.d===day)?cand:null;
+}
+
+function readJalaliDateMatch(text,today){
+  const raw=String(text||'');
+  if(!raw.trim())return null;
+  const digits=scheduleDigits(raw);
+  const toks=[];
+  const tokRe=/\d{1,4}\/\d{1,2}(?:\/\d{1,2})?|\d{1,2}-\d{1,2}|[\p{L}\p{N}\u200c]+/gu;
+  for(const m of digits.matchAll(tokRe)){
+    const tokText=m[0];
+    const normTok=cleanPersianMention(tokText);
+    if(!normTok)continue;
+    toks.push({text:tokText,norm:normTok,start:m.index,end:m.index+tokText.length});
+  }
+  const normBase=tok=>tok.norm.replace(/[\s]+/g,'');
+  const beforeBlocked=idx=>{
+    if(idx<=0)return false;
+    const prev=normBase(toks[idx-1]);
+    return DATE_BEFORE_BLOCK.test(prev);
+  };
+  const afterBlocked=idx=>{
+    if(idx+1>=toks.length)return false;
+    const next=normBase(toks[idx+1]);
+    if(next==='ساعت'&&idx+2<toks.length&&/^\d+$/.test(normBase(toks[idx+2])))return false;
+    return DATE_AFTER_BLOCK.test(next);
+  };
+  for(let i=0;i<toks.length;i++){
+    const tk=toks[i];
+    if(/^\d{1,4}\/\d{1,2}(?:\/\d{1,2})?$/.test(tk.text)){
+      const parts=tk.text.split('/').map(Number);
+      let isoDate=null;
+      if(parts.length===3&&parts[0]>=1350&&parts[0]<=1500){
+        isoDate=resolveJalaliDate(parts[1],parts[2],today,parts[0]);
+      }else if(parts.length===2&&!beforeBlocked(i)&&!afterBlocked(i)){
+        isoDate=resolveJalaliDate(parts[1],parts[0],today);
+      }
+      if(isoDate)return {date:isoDate,start:tk.start,end:tk.end};
+      continue;
+    }
+    if(/^\d{1,2}-\d{1,2}$/.test(tk.text)&&!beforeBlocked(i)&&!afterBlocked(i)){
+      const [d,m]=tk.text.split('-').map(Number);
+      if(!(d<=12&&m===d+1)){
+        const isoDate=resolveJalaliDate(m,d,today);
+        if(isoDate)return {date:isoDate,start:tk.start,end:tk.end};
+      }
+      continue;
+    }
+    let day=null,dayEnd=i,hasCue=false,compound=false;
+    if(i+2<toks.length&&normBase(toks[i+1])==='و'&&(normBase(toks[i])==='بیست'||normBase(toks[i])==='سی')){
+      const unit=parsePersianWordOrDigit(toks[i+2].text);
+      if(unit&&unit.value>=1&&unit.value<=9&&(normBase(toks[i])==='بیست'||unit.value===1)){
+        day=(normBase(toks[i])==='بیست'?20:30)+unit.value;
+        dayEnd=i+2;
+        compound=true;
+        if(unit.ordinal)hasCue=true;
+      }
+    }
+    if(day===null){
+      const single=parsePersianWordOrDigit(tk.text);
+      if(!single||single.value<1||single.value>31)continue;
+      day=single.value;
+      if(single.ordinal)hasCue=true;
+    }
+    if(beforeBlocked(i))continue;
+    let mIdx=dayEnd+1;
+    if(mIdx>=toks.length)continue;
+    const conn=normBase(toks[mIdx]);
+    if(conn==='ی'||conn==='ماه'){
+      hasCue=true;
+      mIdx++;
+    }
+    if(mIdx>=toks.length)continue;
+    const mTok=toks[mIdx];
+    const mNorm=normBase(mTok);
+    let month=null,namedMonth=false;
+    if(Object.prototype.hasOwnProperty.call(JALALI_MONTH_NAMES,mNorm)){
+      month=JALALI_MONTH_NAMES[mNorm];
+      namedMonth=true;
+    }else{
+      const mParsed=parsePersianWordOrDigit(mTok.text);
+      if(mParsed&&mParsed.value>=1&&mParsed.value<=12){
+        month=mParsed.value;
+        if(mParsed.ordinal)hasCue=true;
+      }
+    }
+    if(!month)continue;
+    if(!namedMonth&&!hasCue&&!compound)continue;
+    if(afterBlocked(mIdx))continue;
+    // Also reject clock forms like "ساعت ۴ و ۱۰" already prevented by 'و' not connecting arbitrary nums
+    const isoDate=resolveJalaliDate(month,day,today);
+    if(isoDate)return {date:isoDate,start:toks[i].start,end:mTok.end};
+  }
+  return null;
+}
+
+function readScheduleDateMatch(text,today){
   const t=scheduleDigits(text).replace(/[‌\s]+/g,' ');
   const nextWeek=/هفته *(?:ی *)?(?:دیگه|بعد|آینده)/.test(t);
   const weekday=t.match(/(?<![\p{L}\p{N}])(?:(هر) *)?((?:(?:یک|1|دو|سه|چهار|پنج) *)?شنبه|جمعه)(?![\p{L}\p{N}])/u);
@@ -428,6 +560,8 @@ function readScheduleDate(text,today){
     }
     return {date};
   }
+  const jalali=readJalaliDateMatch(text,today);
+  if(jalali)return jalali;
   if(weekday){
     const name=weekday[2].replace(/ /g,'').replace('1','یک');
     const index=WD.findIndex(day=>day.replace('‌','')===name);
@@ -437,6 +571,14 @@ function readScheduleDate(text,today){
     return {date,weekly};
   }
   return nextWeek?{date:addDays(today,7)}:null;
+}
+
+function readScheduleDate(text,today){
+  const res=readScheduleDateMatch(text,today);
+  if(!res)return null;
+  const out={date:res.date};
+  if(res.weekly)out.weekly=true;
+  return out;
 }
 
 function classify(text){
@@ -455,15 +597,20 @@ function classify(text){
   else if(!rep&&/هر\s?ماه|ماهانه/.test(t))rep='هر ماه';
   let s=(c===6||c===10)?0:((c===1||c===2)?2:1);
   if(/صبح/.test(t))s=0;else if(/عصر|بعدازظهر|ظهر/.test(t))s=1;else if(/شب|امشب/.test(t))s=2;
+  const today=TODAY();
+  const schedule=readScheduleDateMatch(t,today);
+  const clockSource=(schedule&&typeof schedule.start==='number'&&typeof schedule.end==='number')
+    ? t.slice(0,schedule.start)+' '.repeat(schedule.end-schedule.start)+t.slice(schedule.end)
+    : t;
   let time=null;
-  const clock=readClock(t);
+  const clock=readClock(clockSource);
   if(clock){
     let hh=clock.hour;
     const mm=clock.minute;
-    const isMorning=/صبح/.test(t),isNoon=/ظهر/.test(t),isPm=/عصر|بعدازظهر|بعد از ظهر|شب|امشب/.test(t);
+    const isMorning=/صبح/.test(clockSource),isNoon=/ظهر/.test(clockSource),isPm=/عصر|بعدازظهر|بعد از ظهر|شب|امشب/.test(clockSource);
     if(isMorning&&hh===12)hh=0;
     else if((isPm||isNoon)&&hh>=1&&hh<12)hh+=12;
-    else if(clock.bare&&hh===bareAfternoonMeetingHour(t))hh+=12;
+    else if(clock.bare&&hh===bareAfternoonMeetingHour(clockSource))hh+=12;
     if(hh>=0&&hh<=23&&mm>=0&&mm<=59){
       time=String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
       s=hh<12?0:(hh<18?1:2);
@@ -472,8 +619,6 @@ function classify(text){
   let p=1;
   if(/فوری|امروز|سریع|مهم|ددلاین|قسط|قبض/.test(t)||c===0||c===7)p=0;
   if(c===2||c===11)p=2;
-  const today=TODAY();
-  const schedule=readScheduleDate(t,today);
   const date=schedule?.date||today;
   if(schedule?.weekly&&!rep)rep='هر هفته';
   let until=null;
@@ -738,7 +883,7 @@ function analyzeTeamMention(text,teams){
     if(endSpan&&/^[\u200c\u200d][\p{L}\p{N}]/u.test(raw.slice(endSpan.end)))return false;
     return true;
   };
-  const teamPrepRe=/(?:^|[^\p{L}\p{N}])((?:(?:برای|برا|به|واسه|با) +)?(?:(?:من|خودم) +و +)?(?:(?:کل|همه(?: +ی)?) +)?تیم +)/gu;
+  const teamPrepRe=/(?:^|[^\p{L}\p{N}])((?:(?:برای|برا|به|واسه|با) +)?(?:(?:من|خودم) +و +)?(?:(?:کل|همه(?: +ی)?|تمام(?: +ی)?) +)?تیم +)/gu;
   const found=[];
   for(const m of source.matchAll(teamPrepRe)){
     const phraseStart=m.index+m[0].length-m[1].length;
@@ -754,6 +899,15 @@ function analyzeTeamMention(text,teams){
     if(!best.length)continue;
     const includeSelfHint=/(?:^| )با |(?:^| )(?:من|خودم) +و /.test(m[1]);
     found.push({start:phraseStart,end:afterTeam+bestLen,entries:best,includeSelfHint});
+  }
+  if(!found.length){
+    const genericTeamRe=/(?:^|[^\p{L}\p{N}])((?:(?:برای|برا|به|واسه|با) +)?(?:(?:من|خودم) +و +)?(?:کل|همه(?: +ی)?|تمام(?: +ی)?) +تیم|(?:برای|برا|به|واسه|با) +(?:(?:من|خودم) +و +)?تیم|(?:من|خودم) +و +تیم)(?![\p{L}\p{N}])/gu;
+    for(const gm of source.matchAll(genericTeamRe)){
+      const gStart=gm.index+gm[0].length-gm[1].length;
+      const gEnd=gStart+gm[1].length;
+      const includeSelfHint=/(?:^| )با |(?:^| )(?:من|خودم) +و /.test(gm[1]);
+      found.push({start:gStart,end:gEnd,entries,includeSelfHint});
+    }
   }
   if(!found.length)return empty;
   const seen=new Set();
@@ -855,6 +1009,10 @@ function titleFrom(text,teammates,teams){
   t=t.replace(/(^|\s)(یادم\s*(?:بنداز|بیار)(?:\s*که)?|یادآوریم\s*کن(?:\s*که)?|یادآوری\s*کن(?:\s*که)?)(?=\s|$)/g,' ');
   t=t.replace(/ساعت\s*[\d۰-۹٠-٩]+([:.٫][\d۰-۹٠-٩]+)?/g,' ');
   t=t.replace(/(?<![\p{L}\p{N}])[\d۰-۹٠-٩]{1,2}[:٫][\d۰-۹٠-٩]{2}(?![\p{L}\p{N}])/gu,' ');
+  const dateHit=typeof TODAY==='function'?readJalaliDateMatch(t,TODAY()):null;
+  if(dateHit&&dateHit.end>dateHit.start){
+    t=t.slice(0,dateHit.start)+' '+t.slice(dateHit.end);
+  }
   t=t.replace(/تا\s*(آخر|پایان)\s*(این\s*)?(ماه|هفته)/g,' ');
   t=t.replace(/تا\s*[\d۰-۹]{1,3}\s*(روز|هفته|ماه)\s*(دیگه|بعد|آینده)?/g,' ');
   T_WORDS.slice().sort((a,b)=>b.length-a.length).forEach(w=>{t=t.split(w).join(' ')});
@@ -866,7 +1024,7 @@ function titleFrom(text,teammates,teams){
   t=t.replace(/(^|\s)هر(\s|$)/g,' ');
   t=t.replace(/\s+/g,' ').replace(/^[\s,،.\-–—]+|[\s,،.\-–—]+$/g,'');
   t=t.replace(/^(که|را|رو|در|به|از)\s+/,'');
-  t=t.replace(/\s+(از|در|به)\s*$/,'');
+  t=t.replace(/\s+(از|در|به|روز|تاریخ)\s*$/,'');
   if(strippedAssignee){
     t=t.replace(/\s+ثبت\s*کن(?:ید)?\s*$/,'').replace(/\s+(?:را|رو|با)\s*$/,'').trim();
   }

@@ -45,3 +45,25 @@ for (const text of ['تماس با علی سه روز دیگه','گزارش هف
 run("S.tasks=[{id:1,title:'نمونه',date:TODAY(),time:'9:00'}]");
 assert.equal(run("duplicateOf({...S.tasks[0],time:'09:00'}).id"), 1);
 assert.equal(run("mergeSeries(S.tasks)[0].time"), '09:00');
+
+// Spoken & numeric Jalali dates relative to 2026-10-01 (1405/07/09):
+// Month 4 (Tir) has passed in 1405 -> resolves to 1406/04/23; Month 9 (Azar) is upcoming -> 1405/09/18.
+for (const [text, expectedDate, expectedTime] of [
+  ['جلسه بیست و سه ی چهار', '2027-07-14', null],
+  ['جلسه بیست و سه چهار', '2027-07-14', null],
+  ['کار بیست و سوم چهارم', '2027-07-14', null],
+  ['جلسه ۲۳ ی ۴ ساعت ۱۶', '2027-07-14', '16:00'],
+  ['ارسال گزارش ۲۳/۴', '2027-07-14', null],
+  ['قرار ۱۸ آذر', '2026-12-09', null],
+  ['خرید ۲ عدد نان صفحه ۱۲', '2026-10-01', null],
+  ['جلسه سه چهار بار', '2026-10-01', null],
+  ['گزارش دو سه روز دیگه', '2026-10-05', null],
+]) {
+  const res = classify(text);
+  assert.equal(res.date, expectedDate, text);
+  assert.equal(res.time, expectedTime, text);
+  const jp = run(`jparts(${JSON.stringify(res.date)})`);
+  if (expectedDate === '2027-07-14') assert.deepEqual({ y: jp.y, m: jp.m, d: jp.d }, { y: 1406, m: 4, d: 23 });
+  if (expectedDate === '2026-12-09') assert.deepEqual({ y: jp.y, m: jp.m, d: jp.d }, { y: 1405, m: 9, d: 18 });
+}
+assert.equal(ctx.titleFrom('جلسه بیست و سه ی چهار ساعت 16'), 'جلسه');

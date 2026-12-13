@@ -877,6 +877,12 @@ test('teamManageView handles registration, recovery tab, team create/join, copy 
 
   assert.equal(hOut.eval('TEAM.token'), 'tok-new');
   assert.ok(hOut.requests.some(r => r.url.endsWith('/team/join') && r.body.inviteCode === 'JOIN99'));
+  assert.equal(hOut.eval('S.tab'), 0);
+  assert.ok(hOut.doc.querySelector('.onboarding-guide'));
+  assert.ok(hOut.doc.querySelector('[data-act="onboardingAddTask"]'));
+  hOut.doc.querySelector('[data-act="onboardingAddTask"]').click();
+  assert.equal(hOut.doc.getElementById('ov').classList.contains('show'), true);
+  assert.equal(hOut.eval('S.onboardingGuide'), null);
 
   // 2. Logged in + ?invite=JOIN99
   const clipboardWrites = [];
