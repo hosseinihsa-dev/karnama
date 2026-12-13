@@ -679,3 +679,504 @@ test('POST /team/join pushes team-joined to existing members, skips re-joins, an
   assert.equal(remainingMember2Devices.length, 0);
 });
 
+const V1_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  recovery_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  label TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  subscription_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  invite_code TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  joined_at TEXT NOT NULL,
+  PRIMARY KEY (team_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS delegated_tasks (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  from_user_id TEXT NOT NULL,
+  to_user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  date TEXT,
+  time TEXT,
+  slot INTEGER,
+  priority INTEGER NOT NULL DEFAULT 2,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reschedule_date TEXT,
+  reschedule_time TEXT,
+  reschedule_note TEXT,
+  reschedule_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_delegated_tasks_to_user ON delegated_tasks(to_user_id);
+CREATE INDEX IF NOT EXISTS idx_delegated_tasks_from_user ON delegated_tasks(from_user_id);
+CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_tokens_user ON user_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
+`;
+
+test('POST /team/teams adds creator with isLead false and PATCH /team/teams/:id/members/:userId manages multiple leads', async () => {
+  const {api} = loadWorker();
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'سازنده'}})).data;
+  const member2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const member3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+  const outsider = (await api('/team/auth', {method: 'POST', body: {displayName: 'غریبه'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'هوش مصنوعی'}})).data.team;
+  await api('/team/join', {method: 'POST', token: member2.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: member3.token, body: {inviteCode: team.inviteCode}});
+
+  // Creator starts with isLead: false
+  const meInitial = await api('/team/me', {token: creator.token});
+  assert.equal(meInitial.status, 200);
+  const initialMembers = meInitial.data.teams[0].members;
+  assert.equal(initialMembers.find(m => m.userId === creator.user.id).isLead, false);
+  assert.equal(initialMembers.find(m => m.userId === member2.user.id).isLead, false);
+
+  // Non-creator cannot appoint leads
+  const nonCreatorPatch = await api(`/team/teams/${team.id}/members/${member2.user.id}`, {
+    method: 'PATCH',
+    token: member2.token,
+    body: {isLead: true},
+  });
+  assert.equal(nonCreatorPatch.status, 403);
+
+  const outsiderPatch = await api(`/team/teams/${team.id}/members/${member2.user.id}`, {
+    method: 'PATCH',
+    token: outsider.token,
+    body: {isLead: true},
+  });
+  assert.equal(outsiderPatch.status, 403);
+
+  // Missing team or missing target member -> 404
+  assert.equal((await api(`/team/teams/no-such-team/members/${member2.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  })).status, 404);
+  assert.equal((await api(`/team/teams/${team.id}/members/${outsider.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  })).status, 404);
+
+  // Non-boolean isLead -> 400
+  assert.equal((await api(`/team/teams/${team.id}/members/${member2.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: 'yes'},
+  })).status, 400);
+
+  // Creator can appoint multiple leads simultaneously (including self and member2)
+  const lead1 = await api(`/team/teams/${team.id}/members/${member2.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  });
+  assert.equal(lead1.status, 200);
+  assert.deepEqual(lead1.data, {member: {teamId: team.id, userId: member2.user.id, isLead: true}});
+
+  const lead2 = await api(`/team/teams/${team.id}/members/${creator.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  });
+  assert.equal(lead2.status, 200);
+  assert.deepEqual(lead2.data, {member: {teamId: team.id, userId: creator.user.id, isLead: true}});
+
+  const meLeads = await api('/team/me', {token: member3.token});
+  const membersAfter = meLeads.data.teams[0].members;
+  assert.equal(membersAfter.find(m => m.userId === creator.user.id).isLead, true);
+  assert.equal(membersAfter.find(m => m.userId === member2.user.id).isLead, true);
+  assert.equal(membersAfter.find(m => m.userId === member3.user.id).isLead, false);
+
+  // Demote one lead while keeping the other
+  const demote = await api(`/team/teams/${team.id}/members/${creator.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: false},
+  });
+  assert.equal(demote.status, 200);
+  assert.equal(demote.data.member.isLead, false);
+});
+
+test('shared team projects require isLead=1, appear in GET /team/me, and DELETE clears task references without deleting tasks', async () => {
+  const {api} = loadWorker();
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'سازنده'}})).data;
+  const leadUser = (await api('/team/auth', {method: 'POST', body: {displayName: 'سرتیم'}})).data;
+  const member = (await api('/team/auth', {method: 'POST', body: {displayName: 'عضو'}})).data;
+  const outsider = (await api('/team/auth', {method: 'POST', body: {displayName: 'غریبه'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'فنی'}})).data.team;
+  await api('/team/join', {method: 'POST', token: leadUser.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: member.token, body: {inviteCode: team.inviteCode}});
+
+  // Creator with isLead=false cannot create projects; regular member cannot create projects
+  assert.equal((await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: creator.token,
+    body: {name: 'زیرساخت'},
+  })).status, 403);
+  assert.equal((await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: member.token,
+    body: {name: 'زیرساخت'},
+  })).status, 403);
+
+  // Appoint leadUser as lead
+  await api(`/team/teams/${team.id}/members/${leadUser.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  });
+
+  // Invalid names -> 400
+  assert.equal((await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: leadUser.token,
+    body: {name: '   '},
+  })).status, 400);
+  assert.equal((await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: leadUser.token,
+    body: {name: 'ا'.repeat(101)},
+  })).status, 400);
+
+  // Lead creates project with explicit color and default color
+  const p1 = await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: leadUser.token,
+    body: {name: 'اسپرینت ۴', color: '#f8c8dc'},
+  });
+  assert.equal(p1.status, 201);
+  assert.equal(p1.data.project.teamId, team.id);
+  assert.equal(p1.data.project.teamName, 'فنی');
+  assert.equal(p1.data.project.name, 'اسپرینت ۴');
+  assert.equal(p1.data.project.color, '#f8c8dc');
+  assert.equal(p1.data.project.createdBy, leadUser.user.id);
+  assert.ok(p1.data.project.id);
+  assert.ok(p1.data.project.createdAt);
+
+  const p2 = await api(`/team/teams/${team.id}/projects`, {
+    method: 'POST',
+    token: leadUser.token,
+    body: {name: 'مستندات', color: 'not-a-hex'},
+  });
+  assert.equal(p2.status, 201);
+  assert.match(p2.data.project.color, /^#[0-9a-fA-F]{6}$/);
+
+  // GET /team/me returns teamProjects for team members only
+  const memberMe = await api('/team/me', {token: member.token});
+  assert.equal(memberMe.data.teamProjects.length, 2);
+  assert.deepEqual(memberMe.data.teamProjects.map(p => p.name), ['اسپرینت ۴', 'مستندات']);
+  const outsiderMe = await api('/team/me', {token: outsider.token});
+  assert.deepEqual(outsiderMe.data.teamProjects, []);
+
+  // Delegate a task tagged with p1
+  const delRes = await api('/team/delegations', {
+    method: 'POST',
+    token: leadUser.token,
+    body: {teamId: team.id, toUserId: member.user.id, projectId: p1.data.project.id, title: 'بستن باگ‌ها'},
+  });
+  assert.equal(delRes.status, 201);
+  assert.equal(delRes.data.delegation.batchId, null);
+  assert.equal(delRes.data.delegation.projectId, p1.data.project.id);
+  assert.equal(delRes.data.delegation.projectName, 'اسپرینت ۴');
+  assert.equal(delRes.data.delegation.projectColor, '#f8c8dc');
+
+  // Non-lead (and creator while isLead=false) cannot delete project
+  assert.equal((await api(`/team/teams/${team.id}/projects/${p1.data.project.id}`, {
+    method: 'DELETE',
+    token: creator.token,
+  })).status, 403);
+  assert.equal((await api(`/team/teams/${team.id}/projects/${p1.data.project.id}`, {
+    method: 'DELETE',
+    token: member.token,
+  })).status, 403);
+
+  // Missing project -> 404
+  assert.equal((await api(`/team/teams/${team.id}/projects/nonexistent`, {
+    method: 'DELETE',
+    token: leadUser.token,
+  })).status, 404);
+
+  // Lead deletes p1 -> clears project fields on referencing delegation without deleting task
+  const delProj = await api(`/team/teams/${team.id}/projects/${p1.data.project.id}`, {
+    method: 'DELETE',
+    token: leadUser.token,
+  });
+  assert.equal(delProj.status, 200);
+  assert.deepEqual(delProj.data, {ok: true});
+
+  const memberMeAfter = await api('/team/me', {token: member.token});
+  assert.equal(memberMeAfter.data.teamProjects.length, 1);
+
+  const memberInbox = (await api('/team/delegations', {token: member.token})).data.inbox;
+  assert.equal(memberInbox.length, 1);
+  assert.equal(memberInbox[0].title, 'بستن باگ‌ها');
+  assert.equal(memberInbox[0].projectId, null);
+  assert.equal(memberInbox[0].projectName, null);
+  assert.equal(memberInbox[0].projectColor, null);
+});
+
+test('POST /team/delegations supports toTeam broadcasts, pushes per recipient, validates projectId, and rejects 1-member team', async () => {
+  const {api, pushed} = loadWorker();
+  const sender = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const m2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const m3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+
+  const soloTeam = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'تک‌نفره'}})).data.team;
+  const team1 = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'هوش مصنوعی'}})).data.team;
+  const team2 = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'طراحی'}})).data.team;
+
+  await api('/team/join', {method: 'POST', token: m2.token, body: {inviteCode: team1.inviteCode}});
+  await api('/team/join', {method: 'POST', token: m3.token, body: {inviteCode: team1.inviteCode}});
+
+  // Appoint sender as lead on both team1 and team2 to create projects
+  await api(`/team/teams/${team1.id}/members/${sender.user.id}`, {method: 'PATCH', token: sender.token, body: {isLead: true}});
+  await api(`/team/teams/${team2.id}/members/${sender.user.id}`, {method: 'PATCH', token: sender.token, body: {isLead: true}});
+  const proj1 = (await api(`/team/teams/${team1.id}/projects`, {method: 'POST', token: sender.token, body: {name: 'چت‌بات', color: '#c8f2dc'}})).data.project;
+  const proj2 = (await api(`/team/teams/${team2.id}/projects`, {method: 'POST', token: sender.token, body: {name: 'هویت بصری', color: '#fce0b8'}})).data.project;
+
+  for (const [u, ep] of [[m2, 'https://fcm.googleapis.com/wp/m2'], [m3, 'https://fcm.googleapis.com/wp/m3']]) {
+    await api('/team/push', {
+      method: 'POST',
+      token: u.token,
+      body: {subscription: {endpoint: ep, keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+    });
+  }
+
+  // 1-member team broadcast -> 400 no_other_members
+  const soloBroadcast = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: soloTeam.id, toTeam: true, title: 'جلسه'},
+  });
+  assert.equal(soloBroadcast.status, 400);
+  assert.equal(soloBroadcast.data.error, 'no_other_members');
+
+  // Cross-team projectId -> 400 invalid_project
+  const crossTeamProj = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team1.id, toTeam: true, projectId: proj2.id, title: 'کار اشتباه'},
+  });
+  assert.equal(crossTeamProj.status, 400);
+  assert.equal(crossTeamProj.data.error, 'invalid_project');
+
+  const crossSingleProj = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team1.id, toUserId: m2.user.id, projectId: proj2.id, title: 'کار اشتباه'},
+  });
+  assert.equal(crossSingleProj.status, 400);
+  assert.equal(crossSingleProj.data.error, 'invalid_project');
+
+  // Non-member broadcast -> 403
+  assert.equal((await api('/team/delegations', {
+    method: 'POST',
+    token: m2.token,
+    body: {teamId: team2.id, toTeam: true, title: 'غیرمجاز'},
+  })).status, 403);
+
+  // Valid broadcast
+  const pushedBefore = pushed.length;
+  const broadcast = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {
+      teamId: team1.id,
+      toTeam: true,
+      projectId: proj1.id,
+      title: 'جلسه اسکرام',
+      note: 'هماهنگی هفتگی',
+      date: '2026-12-14',
+      time: '09:30',
+      slot: 0,
+      priority: 1,
+    },
+  });
+  assert.equal(broadcast.status, 201);
+  assert.ok(broadcast.data.batchId);
+  assert.equal(broadcast.data.delegations.length, 2);
+  assert.deepEqual(broadcast.data.delegation, broadcast.data.delegations[0]);
+  assert.deepEqual(broadcast.data.delegations.map(d => d.toUserId).sort(), [m2.user.id, m3.user.id].sort());
+  for (const d of broadcast.data.delegations) {
+    assert.equal(d.batchId, broadcast.data.batchId);
+    assert.equal(d.projectId, proj1.id);
+    assert.equal(d.projectName, 'چت‌بات');
+    assert.equal(d.projectColor, '#c8f2dc');
+    assert.equal(d.title, 'جلسه اسکرام');
+  }
+
+  const newPushes = pushed.slice(pushedBefore);
+  assert.equal(newPushes.length, 2);
+  assert.deepEqual(
+    newPushes.map(p => p.endpoint).sort(),
+    ['https://fcm.googleapis.com/wp/m2', 'https://fcm.googleapis.com/wp/m3']
+  );
+  for (const p of newPushes) {
+    assert.equal(p.payload.type, 'delegation');
+    assert.equal(p.payload.batchId, broadcast.data.batchId);
+    assert.equal(p.payload.teamName, 'هوش مصنوعی');
+    assert.equal(p.payload.title, 'جلسه اسکرام');
+  }
+});
+
+test('PATCH & DELETE /team/delegations/batch/:batchId update and delete entire batch for sender only', async () => {
+  const {api, pushed} = loadWorker();
+  const sender = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const m2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const m3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'محصول'}})).data.team;
+  const otherTeam = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'فروش'}})).data.team;
+  await api('/team/join', {method: 'POST', token: m2.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: m3.token, body: {inviteCode: team.inviteCode}});
+
+  await api(`/team/teams/${team.id}/members/${sender.user.id}`, {method: 'PATCH', token: sender.token, body: {isLead: true}});
+  await api(`/team/teams/${otherTeam.id}/members/${sender.user.id}`, {method: 'PATCH', token: sender.token, body: {isLead: true}});
+  const p1 = (await api(`/team/teams/${team.id}/projects`, {method: 'POST', token: sender.token, body: {name: 'نسخه ۲'}})).data.project;
+  const pOther = (await api(`/team/teams/${otherTeam.id}/projects`, {method: 'POST', token: sender.token, body: {name: 'فروش'}})).data.project;
+
+  for (const [u, ep] of [[m2, 'https://fcm.googleapis.com/wp/bm2'], [m3, 'https://fcm.googleapis.com/wp/bm3']]) {
+    await api('/team/push', {
+      method: 'POST',
+      token: u.token,
+      body: {subscription: {endpoint: ep, keys: {p256dh: 'c'.repeat(87), auth: 'd'.repeat(22)}}},
+    });
+  }
+
+  const created = (await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toTeam: true, title: 'بازبینی', date: '2026-12-14', time: '10:00'},
+  })).data;
+  const batchId = created.batchId;
+
+  // m2 proposes reschedule on their row
+  const m2Row = created.delegations.find(d => d.toUserId === m2.user.id);
+  await api(`/team/delegations/${m2Row.id}`, {
+    method: 'PATCH',
+    token: m2.token,
+    body: {rescheduleDate: '2026-12-15', rescheduleTime: '11:00', rescheduleNote: 'جلسه دارم'},
+  });
+
+  // Unknown batch -> 404
+  assert.equal((await api('/team/delegations/batch/missing-batch', {method: 'PATCH', token: sender.token, body: {title: 'x'}})).status, 404);
+  assert.equal((await api('/team/delegations/batch/missing-batch', {method: 'DELETE', token: sender.token})).status, 404);
+
+  // Non-sender cannot PATCH or DELETE batch -> 403
+  assert.equal((await api(`/team/delegations/batch/${batchId}`, {method: 'PATCH', token: m2.token, body: {title: 'هک'}})).status, 403);
+  assert.equal((await api(`/team/delegations/batch/${batchId}`, {method: 'DELETE', token: m2.token})).status, 403);
+
+  // Invalid cross-team projectId -> 400
+  assert.equal((await api(`/team/delegations/batch/${batchId}`, {
+    method: 'PATCH',
+    token: sender.token,
+    body: {projectId: pOther.id},
+  })).status, 400);
+
+  // Sender updates batch with new title/time/projectId and clearReschedule
+  const pushCountBeforePatch = pushed.length;
+  const patched = await api(`/team/delegations/batch/${batchId}`, {
+    method: 'PATCH',
+    token: sender.token,
+    body: {title: 'بازبینی نهایی', date: '2026-12-15', time: '11:00', projectId: p1.id, clearReschedule: true},
+  });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.data.batchId, batchId);
+  assert.equal(patched.data.delegations.length, 2);
+  for (const d of patched.data.delegations) {
+    assert.equal(d.title, 'بازبینی نهایی');
+    assert.equal(d.date, '2026-12-15');
+    assert.equal(d.time, '11:00');
+    assert.equal(d.projectId, p1.id);
+    assert.equal(d.projectName, 'نسخه ۲');
+    assert.equal(d.rescheduleDate, null);
+    assert.equal(d.rescheduleTime, null);
+  }
+  assert.ok(pushed.length > pushCountBeforePatch);
+
+  // Clearing projectId with null
+  const clearedProj = await api(`/team/delegations/batch/${batchId}`, {
+    method: 'PATCH',
+    token: sender.token,
+    body: {projectId: null},
+  });
+  assert.equal(clearedProj.status, 200);
+  for (const d of clearedProj.data.delegations) {
+    assert.equal(d.projectId, null);
+    assert.equal(d.projectName, null);
+    assert.equal(d.projectColor, null);
+  }
+
+  // Sender deletes batch
+  const pushCountBeforeDelete = pushed.length;
+  const deleted = await api(`/team/delegations/batch/${batchId}`, {
+    method: 'DELETE',
+    token: sender.token,
+  });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.data, {ok: true, deleted: 2});
+  assert.ok(pushed.length > pushCountBeforeDelete);
+
+  const senderOutbox = (await api('/team/delegations', {token: sender.token})).data.outbox;
+  assert.equal(senderOutbox.length, 0);
+  assert.equal((await api('/team/delegations', {token: m2.token})).data.inbox.length, 0);
+  assert.equal((await api('/team/delegations', {token: m3.token})).data.inbox.length, 0);
+});
+
+test('migration-v2.sql upgrades v1 schema cleanly without dropping existing data', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(V1_SCHEMA_SQL);
+  const now = '2026-12-01T10:00:00.000Z';
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u1', 'عباسی', 'h1', now);
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u2', 'کریمی', 'h2', now);
+  sqlite.prepare('INSERT INTO teams (id, name, created_by, invite_code, created_at) VALUES (?, ?, ?, ?, ?)').run('t1', 'AI', 'u1', 'INV12345', now);
+  sqlite.prepare('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)').run('t1', 'u1', now);
+  sqlite.prepare('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)').run('t1', 'u2', now);
+  sqlite.prepare(
+    'INSERT INTO delegated_tasks (id, team_id, from_user_id, to_user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run('d1', 't1', 'u1', 'u2', 'کار قدیمی', now, now);
+
+  const migrationSql = fs.readFileSync(path.join(__dirname, 'migration-v2.sql'), 'utf8');
+  sqlite.exec(migrationSql);
+
+  const memberRow = sqlite.prepare('SELECT is_lead FROM team_members WHERE team_id = ? AND user_id = ?').get('t1', 'u1');
+  assert.equal(memberRow.is_lead, 0);
+
+  const taskRow = sqlite.prepare('SELECT id, title, batch_id, project_id, project_name, project_color FROM delegated_tasks WHERE id = ?').get('d1');
+  assert.equal(taskRow.title, 'کار قدیمی');
+  assert.equal(taskRow.batch_id, null);
+  assert.equal(taskRow.project_id, null);
+
+  sqlite.prepare('INSERT INTO team_projects (id, team_id, name, color, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('p1', 't1', 'پروژه ۱', '#b8d5fa', 'u1', now);
+  const projRow = sqlite.prepare('SELECT * FROM team_projects WHERE id = ?').get('p1');
+  assert.equal(projRow.name, 'پروژه ۱');
+});
+

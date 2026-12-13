@@ -106,12 +106,16 @@ function randomCode(length = 8) {
 function formatDelegation(row) {
   return {
     id: row.id,
+    batchId: row.batch_id || null,
     teamId: row.team_id,
     teamName: row.team_name,
     fromUserId: row.from_user_id,
     fromName: row.from_name,
     toUserId: row.to_user_id,
     toName: row.to_name,
+    projectId: row.project_id || null,
+    projectName: row.project_name || null,
+    projectColor: row.project_color || null,
     title: row.title,
     note: row.note || '',
     date: row.date || null,
@@ -139,6 +143,31 @@ const DELEGATION_SELECT = `
 
 async function getDelegationById(db, id) {
   return db.prepare(`${DELEGATION_SELECT} WHERE dt.id = ?`).bind(id).first();
+}
+
+async function getDelegationsByBatchId(db, batchId) {
+  const {results} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.batch_id = ? ORDER BY dt.rowid ASC`)
+    .bind(batchId).all();
+  return results || [];
+}
+
+function decodeRouteParam(raw) {
+  try {
+    const value = decodeURIComponent(raw);
+    return value ? {ok: true, value} : {ok: false};
+  } catch {
+    return {ok: false};
+  }
+}
+
+async function resolveTeamProject(db, teamId, rawProjectId) {
+  if (rawProjectId === undefined) return {ok: true, provided: false};
+  if (rawProjectId === null || rawProjectId === '') return {ok: true, provided: true, project: null};
+  if (typeof rawProjectId !== 'string' || !rawProjectId.trim()) return {ok: false};
+  const project = await db.prepare('SELECT id, name, color FROM team_projects WHERE id = ? AND team_id = ?')
+    .bind(rawProjectId.trim(), teamId).first();
+  if (!project) return {ok: false};
+  return {ok: true, provided: true, project};
 }
 
 async function authenticateTeamUser(request, db) {
@@ -255,13 +284,22 @@ async function handleTeamMe(request, db, user) {
   if (request.method !== 'GET') return json({}, 405);
   const {results: rows} = await db.prepare(
     `SELECT t.id AS team_id, t.name AS team_name, t.created_by, t.invite_code, t.created_at AS team_created_at,
-            u.id AS user_id, u.display_name, tm.joined_at
+            u.id AS user_id, u.display_name, tm.is_lead, tm.joined_at
      FROM team_members my
      JOIN teams t ON t.id = my.team_id
      JOIN team_members tm ON tm.team_id = t.id
      JOIN users u ON u.id = tm.user_id
      WHERE my.user_id = ?
      ORDER BY t.created_at ASC, tm.joined_at ASC`
+  ).bind(user.id).all();
+
+  const {results: projectRows} = await db.prepare(
+    `SELECT tp.id, tp.team_id, t.name AS team_name, tp.name, tp.color, tp.created_by, tp.created_at
+     FROM team_members my
+     JOIN teams t ON t.id = my.team_id
+     JOIN team_projects tp ON tp.team_id = t.id
+     WHERE my.user_id = ?
+     ORDER BY tp.created_at ASC, tp.name ASC`
   ).bind(user.id).all();
 
   const teamsMap = new Map();
@@ -282,6 +320,7 @@ async function handleTeamMe(request, db, user) {
     team.members.push({
       userId: r.user_id,
       displayName: r.display_name,
+      isLead: Boolean(r.is_lead),
       joinedAt: r.joined_at,
     });
     if (r.user_id !== user.id) {
@@ -294,7 +333,17 @@ async function handleTeamMe(request, db, user) {
     }
   }
 
-  return json({user, teams: Array.from(teamsMap.values()), teammates});
+  const teamProjects = (projectRows || []).map(r => ({
+    id: r.id,
+    teamId: r.team_id,
+    teamName: r.team_name,
+    name: r.name,
+    color: r.color,
+    createdBy: r.created_by,
+    createdAt: r.created_at,
+  }));
+
+  return json({user, teams: Array.from(teamsMap.values()), teammates, teamProjects});
 }
 
 async function handleTeamCreate(request, db, user) {
@@ -310,10 +359,89 @@ async function handleTeamCreate(request, db, user) {
 
   await db.prepare('INSERT INTO teams (id, name, created_by, invite_code, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(id, name, user.id, inviteCode, now).run();
-  await db.prepare('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)')
+  await db.prepare('INSERT INTO team_members (team_id, user_id, is_lead, joined_at) VALUES (?, ?, 0, ?)')
     .bind(id, user.id, now).run();
 
   return json({team: {id, name, createdBy: user.id, inviteCode, createdAt: now}}, 201);
+}
+
+async function handleTeamMemberUpdate(request, db, user, teamId, targetUserId) {
+  if (request.method !== 'PATCH') return json({}, 405);
+  const team = await db.prepare('SELECT id, created_by FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+  if (team.created_by !== user.id) return json({error: 'forbidden'}, 403);
+
+  const member = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, targetUserId).first();
+  if (!member) return json({error: 'member_not_found'}, 404);
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  if (typeof parsed.data?.isLead !== 'boolean') return json({error: 'invalid_is_lead'}, 400);
+
+  const isLead = parsed.data.isLead;
+  await db.prepare('UPDATE team_members SET is_lead = ? WHERE team_id = ? AND user_id = ?')
+    .bind(isLead ? 1 : 0, teamId, targetUserId).run();
+
+  return json({member: {teamId, userId: targetUserId, isLead}});
+}
+
+async function handleTeamProjectsCreate(request, db, user, teamId) {
+  if (request.method !== 'POST') return json({}, 405);
+  const team = await db.prepare('SELECT id, name FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+
+  const member = await db.prepare('SELECT is_lead FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, user.id).first();
+  if (!member || Number(member.is_lead) !== 1) return json({error: 'forbidden'}, 403);
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const name = typeof parsed.data?.name === 'string' ? parsed.data.name.trim() : '';
+  if (!name || name.length > 100) return json({error: 'invalid_project_name'}, 400);
+
+  const rawColor = typeof parsed.data?.color === 'string' ? parsed.data.color.trim() : '';
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#b8d5fa';
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  await db.prepare(
+    'INSERT INTO team_projects (id, team_id, name, color, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(id, teamId, name, color, user.id, now).run();
+
+  return json({
+    project: {
+      id,
+      teamId,
+      teamName: team.name,
+      name,
+      color,
+      createdBy: user.id,
+      createdAt: now,
+    },
+  }, 201);
+}
+
+async function handleTeamProjectItem(request, db, user, teamId, projectId) {
+  if (request.method !== 'DELETE') return json({}, 405);
+  const team = await db.prepare('SELECT id FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+
+  const member = await db.prepare('SELECT is_lead FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, user.id).first();
+  if (!member || Number(member.is_lead) !== 1) return json({error: 'forbidden'}, 403);
+
+  const project = await db.prepare('SELECT id FROM team_projects WHERE id = ? AND team_id = ?')
+    .bind(projectId, teamId).first();
+  if (!project) return json({error: 'not_found'}, 404);
+
+  await db.prepare(
+    'UPDATE delegated_tasks SET project_id = NULL, project_name = NULL, project_color = NULL WHERE team_id = ? AND project_id = ?'
+  ).bind(teamId, projectId).run();
+  await db.prepare('DELETE FROM team_projects WHERE id = ? AND team_id = ?')
+    .bind(projectId, teamId).run();
+
+  return json({ok: true});
 }
 
 async function handleTeamInvitePreview(request, db, rawCode) {
@@ -435,15 +563,21 @@ async function handleDelegationsCollection(request, db, env, user) {
     if (!parsed.ok) return json({}, parsed.status);
     const body = parsed.data || {};
     const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+    const toTeam = body.toTeam === true;
     const toUserId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
     const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!teamId || !toUserId || !title || title.length > 500) return json({error: 'invalid_delegation'}, 400);
+    if (!teamId || !title || title.length > 500 || (!toTeam && !toUserId)) {
+      return json({error: 'invalid_delegation'}, 400);
+    }
 
     const senderMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
       .bind(teamId, user.id).first();
-    const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
-      .bind(teamId, toUserId).first();
-    if (!senderMember || !recipientMember) return json({error: 'not_team_member'}, 403);
+    if (!senderMember) return json({error: 'not_team_member'}, 403);
+    if (!toTeam) {
+      const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+        .bind(teamId, toUserId).first();
+      if (!recipientMember) return json({error: 'not_team_member'}, 403);
+    }
 
     const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
     const parsedDate = parseValidDate(body.date);
@@ -458,13 +592,56 @@ async function handleDelegationsCollection(request, db, env, user) {
     const priority = body.priority === undefined ? 2 : body.priority;
     if (!Number.isSafeInteger(priority) || priority < 1 || priority > 3) return json({error: 'invalid_priority'}, 400);
 
-    const id = crypto.randomUUID();
+    const projectRes = await resolveTeamProject(db, teamId, body.projectId);
+    if (!projectRes.ok) return json({error: 'invalid_project'}, 400);
+    const projectId = projectRes.project?.id || null;
+    const projectName = projectRes.project?.name || null;
+    const projectColor = projectRes.project?.color || null;
     const now = new Date().toISOString();
+
+    if (toTeam) {
+      const {results: otherMembers} = await db.prepare(
+        'SELECT user_id FROM team_members WHERE team_id = ? AND user_id != ? ORDER BY joined_at ASC'
+      ).bind(teamId, user.id).all();
+      if (!otherMembers?.length) return json({error: 'no_other_members'}, 400);
+
+      const batchId = crypto.randomUUID();
+      for (const m of otherMembers) {
+        const id = crypto.randomUUID();
+        await db.prepare(
+          `INSERT INTO delegated_tasks
+           (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+        ).bind(
+          id, teamId, batchId, user.id, m.user_id, projectId, projectName, projectColor,
+          title, note, date, time, slot, priority, now, now
+        ).run();
+      }
+
+      const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
+      for (const d of delegations) {
+        await pushToUserDevices(db, env, [d.toUserId], {
+          type: 'delegation',
+          id: d.id,
+          batchId,
+          fromName: d.fromName,
+          toName: d.toName,
+          title: d.title,
+          teamName: d.teamName,
+        });
+      }
+      return json({batchId, delegations, delegation: delegations[0]}, 201);
+    }
+
+    const id = crypto.randomUUID();
     await db.prepare(
       `INSERT INTO delegated_tasks
-       (id, team_id, from_user_id, to_user_id, title, note, date, time, slot, priority, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-    ).bind(id, teamId, user.id, toUserId, title, note, date, time, slot, priority, now, now).run();
+       (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).bind(
+      id, teamId, user.id, toUserId, projectId, projectName, projectColor,
+      title, note, date, time, slot, priority, now, now
+    ).run();
 
     const row = await getDelegationById(db, id);
     const delegation = formatDelegation(row);
@@ -482,7 +659,116 @@ async function handleDelegationsCollection(request, db, env, user) {
   return json({}, 405);
 }
 
-const RECIPIENT_FORBIDDEN_FIELDS = ['title', 'note', 'date', 'time', 'slot', 'priority', 'clearReschedule', 'teamId', 'toUserId'];
+const RECIPIENT_FORBIDDEN_FIELDS = ['title', 'note', 'date', 'time', 'slot', 'priority', 'clearReschedule', 'teamId', 'toUserId', 'projectId'];
+
+async function validateSenderPatchFields(db, body, teamId) {
+  const sets = [];
+  const binds = [];
+
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 500) {
+      return {ok: false, error: 'invalid_title'};
+    }
+    sets.push('title = ?');
+    binds.push(body.title.trim());
+  }
+  if (body.note !== undefined) {
+    sets.push('note = ?');
+    binds.push(typeof body.note === 'string' ? body.note.slice(0, 2000) : '');
+  }
+  if (body.date !== undefined) {
+    const parsedDate = parseValidDate(body.date);
+    if (!parsedDate.ok) return {ok: false, error: 'invalid_date'};
+    sets.push('date = ?');
+    binds.push(parsedDate.value);
+  }
+  if (body.time !== undefined) {
+    const parsedTime = parseValidTime(body.time);
+    if (!parsedTime.ok) return {ok: false, error: 'invalid_time'};
+    sets.push('time = ?');
+    binds.push(parsedTime.value);
+  }
+  if (body.slot !== undefined) {
+    const parsedSlot = parseValidSlot(body.slot);
+    if (!parsedSlot.ok) return {ok: false, error: 'invalid_slot'};
+    sets.push('slot = ?');
+    binds.push(parsedSlot.value);
+  }
+  if (body.priority !== undefined) {
+    if (!Number.isSafeInteger(body.priority) || body.priority < 1 || body.priority > 3) {
+      return {ok: false, error: 'invalid_priority'};
+    }
+    sets.push('priority = ?');
+    binds.push(body.priority);
+  }
+  if (body.projectId !== undefined) {
+    const projectRes = await resolveTeamProject(db, teamId, body.projectId);
+    if (!projectRes.ok) return {ok: false, error: 'invalid_project'};
+    sets.push('project_id = ?', 'project_name = ?', 'project_color = ?');
+    binds.push(projectRes.project?.id || null, projectRes.project?.name || null, projectRes.project?.color || null);
+  }
+  if (body.clearReschedule === true) {
+    sets.push('reschedule_date = NULL', 'reschedule_time = NULL', 'reschedule_note = NULL', 'reschedule_at = NULL');
+  }
+  return {ok: true, sets, binds};
+}
+
+async function handleDelegationBatch(request, db, env, user, batchId) {
+  const rows = await getDelegationsByBatchId(db, batchId);
+  if (!rows.length) return json({error: 'not_found'}, 404);
+  if (!rows.every(r => r.from_user_id === user.id)) return json({error: 'forbidden'}, 403);
+
+  if (request.method === 'DELETE') {
+    await db.prepare('DELETE FROM delegated_tasks WHERE batch_id = ?').bind(batchId).run();
+    for (const r of rows) {
+      await pushToUserDevices(db, env, [r.to_user_id], {
+        type: 'delegation-deleted',
+        id: r.id,
+        batchId,
+        fromName: r.from_name,
+        toName: r.to_name,
+        title: r.title,
+        teamName: r.team_name,
+      });
+    }
+    return json({ok: true, deleted: rows.length});
+  }
+
+  if (request.method !== 'PATCH') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const now = new Date().toISOString();
+
+  const patch = await validateSenderPatchFields(db, body, rows[0].team_id);
+  if (!patch.ok) return json({error: patch.error}, 400);
+
+  if (body.status !== undefined) {
+    if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
+    patch.sets.push('status = ?', 'completed_at = ?');
+    patch.binds.push(body.status, body.status === 'done' ? now : null);
+  }
+
+  patch.sets.push('updated_at = ?');
+  patch.binds.push(now, batchId);
+
+  await db.prepare(`UPDATE delegated_tasks SET ${patch.sets.join(', ')} WHERE batch_id = ?`)
+    .bind(...patch.binds).run();
+
+  const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
+  for (const d of delegations) {
+    await pushToUserDevices(db, env, [d.toUserId], {
+      type: 'delegation-updated',
+      id: d.id,
+      batchId,
+      fromName: d.fromName,
+      toName: d.toName,
+      title: d.title,
+      teamName: d.teamName,
+    });
+  }
+  return json({batchId, delegations});
+}
 
 async function handleDelegationItem(request, db, env, user, delegationId) {
   const existing = await getDelegationById(db, delegationId);
@@ -581,63 +867,21 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   }
 
   // Sender update
-  let nextTitle = existing.title;
-  if (body.title !== undefined) {
-    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 500) {
-      return json({error: 'invalid_title'}, 400);
-    }
-    nextTitle = body.title.trim();
-  }
-  const nextNote = body.note !== undefined
-    ? (typeof body.note === 'string' ? body.note.slice(0, 2000) : '')
-    : existing.note;
-  let nextDate = existing.date;
-  if (body.date !== undefined) {
-    const parsedDate = parseValidDate(body.date);
-    if (!parsedDate.ok) return json({error: 'invalid_date'}, 400);
-    nextDate = parsedDate.value;
-  }
-  let nextTime = existing.time;
-  if (body.time !== undefined) {
-    const parsedTime = parseValidTime(body.time);
-    if (!parsedTime.ok) return json({error: 'invalid_time'}, 400);
-    nextTime = parsedTime.value;
-  }
-  let nextSlot = existing.slot;
-  if (body.slot !== undefined) {
-    const parsedSlot = parseValidSlot(body.slot);
-    if (!parsedSlot.ok) return json({error: 'invalid_slot'}, 400);
-    nextSlot = parsedSlot.value;
-  }
-  let nextPriority = existing.priority;
-  if (body.priority !== undefined) {
-    if (!Number.isSafeInteger(body.priority) || body.priority < 1 || body.priority > 3) {
-      return json({error: 'invalid_priority'}, 400);
-    }
-    nextPriority = body.priority;
-  }
-  let nextStatus = existing.status;
-  let nextCompletedAt = existing.completed_at;
+  const patch = await validateSenderPatchFields(db, body, existing.team_id);
+  if (!patch.ok) return json({error: patch.error}, 400);
+
   if (body.status !== undefined) {
     if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
-    nextStatus = body.status;
-    nextCompletedAt = nextStatus === 'done' ? (existing.completed_at || now) : null;
+    const nextCompletedAt = body.status === 'done' ? (existing.completed_at || now) : null;
+    patch.sets.push('status = ?', 'completed_at = ?');
+    patch.binds.push(body.status, nextCompletedAt);
   }
 
-  const clearResched = body.clearReschedule === true;
-  await db.prepare(
-    `UPDATE delegated_tasks
-     SET title = ?, note = ?, date = ?, time = ?, slot = ?, priority = ?, status = ?, completed_at = ?,
-         reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
-     WHERE id = ?`
-  ).bind(
-    nextTitle, nextNote, nextDate, nextTime, nextSlot, nextPriority, nextStatus, nextCompletedAt,
-    clearResched ? null : existing.reschedule_date,
-    clearResched ? null : existing.reschedule_time,
-    clearResched ? null : existing.reschedule_note,
-    clearResched ? null : existing.reschedule_at,
-    now, delegationId
-  ).run();
+  patch.sets.push('updated_at = ?');
+  patch.binds.push(now, delegationId);
+
+  await db.prepare(`UPDATE delegated_tasks SET ${patch.sets.join(', ')} WHERE id = ?`)
+    .bind(...patch.binds).run();
 
   const updated = formatDelegation(await getDelegationById(db, delegationId));
   return json({delegation: updated});
@@ -656,19 +900,46 @@ async function handleTeamRequest(request, env, path) {
 
   if (path === '/team/me') return handleTeamMe(request, db, user);
   if (path === '/team/teams') return handleTeamCreate(request, db, user);
+
+  const teamMemberMatch = /^\/team\/teams\/([^/]+)\/members\/([^/]+)$/.exec(path);
+  if (teamMemberMatch) {
+    const teamIdRes = decodeRouteParam(teamMemberMatch[1]);
+    const userIdRes = decodeRouteParam(teamMemberMatch[2]);
+    if (!teamIdRes.ok || !userIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamMemberUpdate(request, db, user, teamIdRes.value, userIdRes.value);
+  }
+
+  const teamProjectsMatch = /^\/team\/teams\/([^/]+)\/projects$/.exec(path);
+  if (teamProjectsMatch) {
+    const teamIdRes = decodeRouteParam(teamProjectsMatch[1]);
+    if (!teamIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamProjectsCreate(request, db, user, teamIdRes.value);
+  }
+
+  const teamProjectItemMatch = /^\/team\/teams\/([^/]+)\/projects\/([^/]+)$/.exec(path);
+  if (teamProjectItemMatch) {
+    const teamIdRes = decodeRouteParam(teamProjectItemMatch[1]);
+    const projectIdRes = decodeRouteParam(teamProjectItemMatch[2]);
+    if (!teamIdRes.ok || !projectIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamProjectItem(request, db, user, teamIdRes.value, projectIdRes.value);
+  }
+
   if (path === '/team/join') return handleTeamJoin(request, db, env, user);
   if (path === '/team/push') return handleTeamPush(request, db, user);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
 
+  const batchMatch = /^\/team\/delegations\/batch\/([^/]+)$/.exec(path);
+  if (batchMatch) {
+    const batchIdRes = decodeRouteParam(batchMatch[1]);
+    if (!batchIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleDelegationBatch(request, db, env, user, batchIdRes.value);
+  }
+
   const itemMatch = /^\/team\/delegations\/([^/]+)$/.exec(path);
   if (itemMatch) {
-    let delegationId;
-    try {
-      delegationId = decodeURIComponent(itemMatch[1]);
-    } catch {
-      return json({error: 'invalid_id'}, 400);
-    }
-    return handleDelegationItem(request, db, env, user, delegationId);
+    const idRes = decodeRouteParam(itemMatch[1]);
+    if (!idRes.ok || idRes.value === 'batch') return json({error: 'invalid_id'}, 400);
+    return handleDelegationItem(request, db, env, user, idRes.value);
   }
 
   return json({}, 404);
