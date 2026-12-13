@@ -71,7 +71,7 @@ with sync_playwright() as pw:
         expect(neutral_project).to_have_css('background-color','rgb(30, 32, 39)')
         expect(neutral_time).to_have_css('background-color','rgb(30, 32, 39)')
         expect(neutral_repeat).to_have_css('background-color','rgba(127, 178, 232, 0.12)')
-        expect(neutral.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(201, 162, 39)')
+        expect(neutral.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(181, 218, 50)')
 
         date_advance(page,10,1)
         expect(upcoming.get_by_text('کار زمان‌دار بعدی',exact=True)).to_be_visible()
@@ -82,7 +82,7 @@ with sync_playwright() as pw:
         late=page.locator('.advisor-late-tasks .task').filter(has_text=TITLE)
         expect(late).to_have_css('background-color','rgb(42, 25, 29)')
         assert_palette(late,'rgb(71, 40, 49)','rgb(255, 215, 221)')
-        expect(late.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(201, 162, 39)')
+        expect(late.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(181, 218, 50)')
         assert page.evaluate(KEY)==before
         page.evaluate("""()=>{
           TEAM.inbox=[{
