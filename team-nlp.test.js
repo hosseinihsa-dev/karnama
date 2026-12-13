@@ -185,3 +185,56 @@ test('titleFrom strips matched assignee phrase and keeps backward compatibility'
     'فایل برای کریمی‌زاده رو بفرست'
   );
 });
+
+const abolfazlAbbasi = { userId: 'u12', displayName: 'ابولفضل عباسی', teamId: 't1', teamName: 'فنی' };
+const abolfazlRezaei = { userId: 'u13', displayName: 'ابوالفضل رضایی', teamId: 't2', teamName: 'پشتیبانی' };
+const abdolrezaMohammadi = { userId: 'u14', displayName: 'عبدلرضا محمدی', teamId: 't1', teamName: 'فنی' };
+
+test('assigneeMention supports برا preposition, Persian spelling normalization, and partial token matching', () => {
+  const resBra = ctx.assigneeMention('گزارش برا کریمی فردا 10', teammates);
+  assert.equal(resBra.status, 'matched');
+  assert.equal(resBra.match.userId, karimi.userId);
+  assert.equal(resBra.matchedText, 'برا کریمی');
+
+  const resSpelling = ctx.assigneeMention('فایل برای ابوالفضل فردا', [...teammates, abolfazlAbbasi]);
+  assert.equal(resSpelling.status, 'matched');
+  assert.equal(resSpelling.match.userId, abolfazlAbbasi.userId);
+  assert.equal(resSpelling.matchedText, 'برای ابوالفضل');
+  assert.equal(ctx.titleFrom('فایل برای ابوالفضل فردا', [...teammates, abolfazlAbbasi]), 'فایل');
+
+  const resAbdol = ctx.assigneeMention('فایل برای عبدالرضا فردا', [...teammates, abdolrezaMohammadi]);
+  assert.equal(resAbdol.status, 'matched');
+  assert.equal(resAbdol.match.userId, abdolrezaMohammadi.userId);
+  assert.equal(resAbdol.matchedText, 'برای عبدالرضا');
+});
+
+test('assigneeMention matches bare teammate names without prepositions and detects partial ambiguity', () => {
+  const resBare = ctx.assigneeMention('ابوالفضل گزارش را ارسال کند', [...teammates, abolfazlAbbasi]);
+  assert.equal(resBare.status, 'matched');
+  assert.equal(resBare.match.userId, abolfazlAbbasi.userId);
+  assert.equal(resBare.matchedText, 'ابوالفضل');
+  assert.equal(
+    ctx.titleFrom('ابوالفضل گزارش را ارسال کند', [...teammates, abolfazlAbbasi]),
+    'گزارش را ارسال کند'
+  );
+
+  const resAmbPrep = ctx.assigneeMention('فایل برای ابوالفضل فردا', [abolfazlAbbasi, abolfazlRezaei]);
+  assert.equal(resAmbPrep.status, 'ambiguous');
+  assert.equal(resAmbPrep.match, null);
+  assert.deepEqual(plain(resAmbPrep.candidates.map(c => c.userId)), ['u12', 'u13']);
+  assert.equal(resAmbPrep.matchedText, 'برای ابوالفضل');
+
+  const resAmbBare = ctx.assigneeMention('ابوالفضل گزارش را ارسال کند', [abolfazlAbbasi, abolfazlRezaei]);
+  assert.equal(resAmbBare.status, 'ambiguous');
+  assert.equal(resAmbBare.match, null);
+  assert.deepEqual(plain(resAmbBare.candidates.map(c => c.userId)), ['u12', 'u13']);
+  assert.equal(resAmbBare.matchedText, 'ابوالفضل');
+});
+
+test('assigneeMention avoids false matches on common words and ZWNJ compounds', () => {
+  for (const text of ['گزارش برای پروژه', 'خرید نان', 'تماس با دکتر', 'میر\u200cعلی گزارش را ارسال کند']) {
+    const res = ctx.assigneeMention(text, [...teammates, drKarimi, abolfazlAbbasi]);
+    assert.equal(res.status, 'none', text);
+    assert.equal(res.matchedText, '', text);
+  }
+});
