@@ -152,16 +152,27 @@ async function authenticateTeamUser(request, db) {
   return {id: row.id, displayName: row.display_name, createdAt: row.created_at};
 }
 
-async function pushToUser(db, env, userId, payload) {
+async function pushToUserDevices(db, env, userIds, payload) {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
-  const {results} = await db.prepare('SELECT id, subscription_json FROM push_devices WHERE user_id = ?').bind(userId).all();
-  for (const device of results || []) {
+  const uniqueIds = [...new Set((Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean))];
+  if (!uniqueIds.length) return;
+  const pushEnv = {
+    ...env,
+    VAPID_SUBJECT: env.VAPID_SUBJECT || 'mailto:noreply@karnama.app',
+  };
+  const devices = [];
+  for (let i = 0; i < uniqueIds.length; i += 50) {
+    const chunk = uniqueIds.slice(i, i + 50);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const {results} = await db.prepare(
+      `SELECT id, subscription_json FROM push_devices WHERE user_id IN (${placeholders})`
+    ).bind(...chunk).all();
+    if (results?.length) devices.push(...results);
+  }
+  for (const device of devices) {
     try {
       const subscription = JSON.parse(device.subscription_json);
-      const response = await sendPushNotification(subscription, payload, {
-        ...env,
-        VAPID_SUBJECT: env.VAPID_SUBJECT || 'mailto:noreply@karnama.app',
-      }, {TTL: 86400, urgency: 'high'});
+      const response = await sendPushNotification(subscription, payload, pushEnv, {TTL: 86400, urgency: 'high'});
       if (response && [404, 410].includes(response.status)) {
         await db.prepare('DELETE FROM push_devices WHERE id = ?').bind(device.id).run();
       }
@@ -305,7 +316,33 @@ async function handleTeamCreate(request, db, user) {
   return json({team: {id, name, createdBy: user.id, inviteCode, createdAt: now}}, 201);
 }
 
-async function handleTeamJoin(request, db, user) {
+async function handleTeamInvitePreview(request, db, rawCode) {
+  if (request.method !== 'GET') return json({}, 405);
+  let inviteCode;
+  try {
+    inviteCode = decodeURIComponent(rawCode).trim().toUpperCase();
+  } catch {
+    return json({error: 'invalid_invite_code'}, 400);
+  }
+  if (!inviteCode) return json({error: 'invalid_invite_code'}, 400);
+
+  const row = await db.prepare(
+    `SELECT t.invite_code, t.name, COUNT(tm.user_id) AS member_count
+     FROM teams t
+     LEFT JOIN team_members tm ON tm.team_id = t.id
+     WHERE t.invite_code = ?
+     GROUP BY t.id`
+  ).bind(inviteCode).first();
+  if (!row) return json({error: 'invalid_invite_code'}, 404);
+
+  return json({
+    inviteCode: row.invite_code,
+    teamName: row.name,
+    memberCount: Number(row.member_count) || 0,
+  });
+}
+
+async function handleTeamJoin(request, db, env, user) {
   if (request.method !== 'POST') return json({}, 405);
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return json({}, parsed.status);
@@ -316,9 +353,22 @@ async function handleTeamJoin(request, db, user) {
     .bind(inviteCode).first();
   if (!team) return json({error: 'team_not_found'}, 404);
 
+  const existing = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(team.id, user.id).first();
   const now = new Date().toISOString();
-  await db.prepare('INSERT OR IGNORE INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)')
+  const insertResult = await db.prepare('INSERT OR IGNORE INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)')
     .bind(team.id, user.id, now).run();
+  const inserted = !existing && (insertResult?.meta?.changes ?? 1) > 0;
+  if (inserted) {
+    const {results: otherMembers} = await db.prepare('SELECT user_id FROM team_members WHERE team_id = ? AND user_id != ?')
+      .bind(team.id, user.id).all();
+    await pushToUserDevices(db, env, (otherMembers || []).map(m => m.user_id), {
+      type: 'team-joined',
+      teamId: team.id,
+      teamName: team.name,
+      memberName: user.displayName,
+    });
+  }
 
   return json({
     team: {
@@ -328,6 +378,7 @@ async function handleTeamJoin(request, db, user) {
       inviteCode: team.invite_code,
       createdAt: team.created_at,
     },
+    alreadyMember: !inserted,
   });
 }
 
@@ -417,7 +468,7 @@ async function handleDelegationsCollection(request, db, env, user) {
 
     const row = await getDelegationById(db, id);
     const delegation = formatDelegation(row);
-    await pushToUser(db, env, toUserId, {
+    await pushToUserDevices(db, env, [toUserId], {
       type: 'delegation',
       id: delegation.id,
       fromName: delegation.fromName,
@@ -507,7 +558,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
 
     const updated = formatDelegation(await getDelegationById(db, delegationId));
     if (rescheduleSubmitted) {
-      await pushToUser(db, env, existing.from_user_id, {
+      await pushToUserDevices(db, env, [existing.from_user_id], {
         type: 'delegation-reschedule',
         id: updated.id,
         fromName: updated.fromName,
@@ -517,7 +568,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
       });
     }
     if (hasStatus && nextStatus === 'done') {
-      await pushToUser(db, env, existing.from_user_id, {
+      await pushToUserDevices(db, env, [existing.from_user_id], {
         type: 'delegation-done',
         id: updated.id,
         fromName: updated.fromName,
@@ -597,12 +648,15 @@ async function handleTeamRequest(request, env, path) {
   if (!db) return json({error: 'db_unavailable'}, 503);
   if (path === '/team/auth') return handleTeamAuth(request, db);
 
+  const inviteMatch = /^\/team\/invite\/([^/]+)$/.exec(path);
+  if (inviteMatch) return handleTeamInvitePreview(request, db, inviteMatch[1]);
+
   const user = await authenticateTeamUser(request, db);
   if (!user) return json({error: 'unauthorized'}, 401);
 
   if (path === '/team/me') return handleTeamMe(request, db, user);
   if (path === '/team/teams') return handleTeamCreate(request, db, user);
-  if (path === '/team/join') return handleTeamJoin(request, db, user);
+  if (path === '/team/join') return handleTeamJoin(request, db, env, user);
   if (path === '/team/push') return handleTeamPush(request, db, user);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
 

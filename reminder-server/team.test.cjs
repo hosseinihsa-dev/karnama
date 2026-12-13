@@ -533,3 +533,149 @@ test('worker hardening: invalid URI ID (400), empty reschedule (400), invalid da
   assert.equal(statusWithEmptyResched.data.delegation.status, 'done');
 });
 
+test('GET /team/invite/:code returns public preview without auth, enforces origin, and hides member details', async () => {
+  const {api} = loadWorker();
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const joiner = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const team = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'تیم هوش مصنوعی'}})).data.team;
+
+  // Wrong Origin -> 403 even on public invite route
+  const badOrigin = await api(`/team/invite/${team.inviteCode}`, {origin: 'https://evil.example.com'});
+  assert.equal(badOrigin.status, 403);
+
+  // Non-GET -> 405
+  const badMethod = await api(`/team/invite/${team.inviteCode}`, {method: 'POST'});
+  assert.equal(badMethod.status, 405);
+
+  // Malformed URI -> 400
+  const malformed = await api('/team/invite/%E0%A4%A');
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.data.error, 'invalid_invite_code');
+
+  // Unknown code -> 404
+  const missing = await api('/team/invite/NOPE9999');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.data.error, 'invalid_invite_code');
+
+  // Valid lowercase / padded code works with NO Authorization header
+  const preview1 = await api(`/team/invite/%20${team.inviteCode.toLowerCase()}%20`);
+  assert.equal(preview1.status, 200);
+  assert.deepEqual(preview1.data, {
+    inviteCode: team.inviteCode,
+    teamName: 'تیم هوش مصنوعی',
+    memberCount: 1,
+  });
+  assert.deepEqual(Object.keys(preview1.data).sort(), ['inviteCode', 'memberCount', 'teamName']);
+
+  await api('/team/join', {method: 'POST', token: joiner.token, body: {inviteCode: team.inviteCode}});
+
+  const preview2 = await api(`/team/invite/${team.inviteCode}`);
+  assert.equal(preview2.status, 200);
+  assert.deepEqual(preview2.data, {
+    inviteCode: team.inviteCode,
+    teamName: 'تیم هوش مصنوعی',
+    memberCount: 2,
+  });
+});
+
+test('POST /team/join pushes team-joined to existing members, skips re-joins, and cleans stale devices', async () => {
+  const {api, db, pushed} = loadWorker({
+    fetchImpl: async (url) => {
+      if (String(url).includes('stale-device')) {
+        return new Response(null, {status: 410});
+      }
+      return new Response(null, {status: 201});
+    },
+  });
+
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const member2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const member3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'موسوی'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'محصول'}})).data.team;
+
+  await api('/team/push', {
+    method: 'POST',
+    token: creator.token,
+    body: {
+      subscription: {
+        endpoint: 'https://fcm.googleapis.com/wp/creator-device',
+        keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)},
+      },
+    },
+  });
+  await api('/team/push', {
+    method: 'POST',
+    token: member2.token,
+    body: {
+      subscription: {
+        endpoint: 'https://fcm.googleapis.com/wp/stale-device',
+        keys: {p256dh: 'c'.repeat(87), auth: 'd'.repeat(22)},
+      },
+    },
+  });
+  await api('/team/push', {
+    method: 'POST',
+    token: member3.token,
+    body: {
+      subscription: {
+        endpoint: 'https://fcm.googleapis.com/wp/joiner-self-device',
+        keys: {p256dh: 'e'.repeat(87), auth: 'f'.repeat(22)},
+      },
+    },
+  });
+
+  // First join: member2 joins -> only creator gets team-joined push
+  const join2 = await api('/team/join', {
+    method: 'POST',
+    token: member2.token,
+    body: {inviteCode: team.inviteCode},
+  });
+  assert.equal(join2.status, 200);
+  assert.equal(join2.data.alreadyMember, false);
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].endpoint, 'https://fcm.googleapis.com/wp/creator-device');
+  assert.deepEqual(pushed[0].payload, {
+    type: 'team-joined',
+    teamId: team.id,
+    teamName: 'محصول',
+    memberName: 'کریمی',
+  });
+
+  // Re-joining as already-member -> alreadyMember: true and NO push
+  const rejoin2 = await api('/team/join', {
+    method: 'POST',
+    token: member2.token,
+    body: {inviteCode: team.inviteCode},
+  });
+  assert.equal(rejoin2.status, 200);
+  assert.equal(rejoin2.data.alreadyMember, true);
+  assert.equal(pushed.length, 1);
+
+  // Third member joins -> creator and member2 get push (not member3), and member2's 410 stale device is cleaned up
+  const join3 = await api('/team/join', {
+    method: 'POST',
+    token: member3.token,
+    body: {inviteCode: team.inviteCode},
+  });
+  assert.equal(join3.status, 200);
+  assert.equal(join3.data.alreadyMember, false);
+  assert.equal(pushed.length, 3);
+  const newPushes = pushed.slice(1);
+  assert.deepEqual(
+    newPushes.map(p => p.endpoint).sort(),
+    ['https://fcm.googleapis.com/wp/creator-device', 'https://fcm.googleapis.com/wp/stale-device']
+  );
+  for (const p of newPushes) {
+    assert.deepEqual(p.payload, {
+      type: 'team-joined',
+      teamId: team.id,
+      teamName: 'محصول',
+      memberName: 'موسوی',
+    });
+  }
+
+  const remainingMember2Devices = db.sqlite.prepare('SELECT id FROM push_devices WHERE user_id = ?').all(member2.user.id);
+  assert.equal(remainingMember2Devices.length, 0);
+});
+
