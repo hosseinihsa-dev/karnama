@@ -238,3 +238,91 @@ test('assigneeMention avoids false matches on common words and ZWNJ compounds', 
     assert.equal(res.matchedText, '', text);
   }
 });
+
+const teamsList = [
+  { id: 't-ai', name: 'هوش مصنوعی' },
+  { id: 't-en', name: 'AI' },
+  { id: 't-gfx', name: 'گرافیک' },
+  { id: 't-mgmt', name: 'مدیریت' },
+];
+
+test('teamMention detects team phrases, self-inclusion hints, ambiguity, and none cases', () => {
+  assert.deepEqual(plain(ctx.teamMention('جلسه اسکرام برای تیم هوش مصنوعی فردا 10', teamsList)), {
+    status: 'matched',
+    match: { id: 't-ai', name: 'هوش مصنوعی' },
+    candidates: [{ id: 't-ai', name: 'هوش مصنوعی' }],
+    matchedText: 'برای تیم هوش مصنوعی',
+    includeSelfHint: false,
+  });
+
+  const resBra = ctx.teamMention('بررسی مدل برا تیم AI فردا', teamsList);
+  assert.equal(resBra.status, 'matched');
+  assert.equal(resBra.match.id, 't-en');
+  assert.equal(resBra.matchedText, 'برا تیم AI');
+  assert.equal(resBra.includeSelfHint, false);
+
+  const resBe = ctx.teamMention('ارسال فایل به تیم گرافیک', teamsList);
+  assert.equal(resBe.status, 'matched');
+  assert.equal(resBe.match.id, 't-gfx');
+  assert.equal(resBe.matchedText, 'به تیم گرافیک');
+  assert.equal(resBe.includeSelfHint, false);
+
+  const resWithSelf = ctx.teamMention('جلسه هفتگی با تیم مدیریت فردا', teamsList);
+  assert.equal(resWithSelf.status, 'matched');
+  assert.equal(resWithSelf.match.id, 't-mgmt');
+  assert.equal(resWithSelf.matchedText, 'با تیم مدیریت');
+  assert.equal(resWithSelf.includeSelfHint, true);
+
+  const resMeAndTeam = ctx.teamMention('بررسی اسپرینت من و تیم هوش مصنوعی', teamsList);
+  assert.equal(resMeAndTeam.status, 'matched');
+  assert.equal(resMeAndTeam.match.id, 't-ai');
+  assert.equal(resMeAndTeam.includeSelfHint, true);
+
+  const resAll = ctx.teamMention('کل تیم گرافیک گزارش بفرستد', teamsList);
+  assert.equal(resAll.status, 'matched');
+  assert.equal(resAll.match.id, 't-gfx');
+  assert.equal(resAll.matchedText, 'کل تیم گرافیک');
+
+  const resBareTeam = ctx.teamMention('جلسه اسکرام تیم هوش مصنوعی', teamsList);
+  assert.equal(resBareTeam.status, 'matched');
+  assert.equal(resBareTeam.match.id, 't-ai');
+  assert.equal(resBareTeam.matchedText, 'تیم هوش مصنوعی');
+
+  const resDup = ctx.teamMention('گزارش برای تیم فنی', [
+    { id: 'f1', name: 'فنی' },
+    { id: 'f2', name: 'فنی' },
+  ]);
+  assert.equal(resDup.status, 'ambiguous');
+  assert.equal(resDup.match, null);
+  assert.equal(resDup.candidates.length, 2);
+
+  assert.deepEqual(plain(ctx.teamMention('خرید نان فردا', teamsList)), {
+    status: 'none',
+    match: null,
+    candidates: [],
+    matchedText: '',
+    includeSelfHint: false,
+  });
+});
+
+test('titleFrom strips teamMention when assigneeMention did not match and matches combined projects', () => {
+  assert.equal(
+    ctx.titleFrom('جلسه اسکرام برای تیم هوش مصنوعی فردا ساعت 10', [], teamsList),
+    'جلسه اسکرام'
+  );
+  assert.equal(
+    ctx.titleFrom('جلسه هفتگی با تیم مدیریت فردا', teammates, teamsList),
+    'جلسه هفتگی'
+  );
+  // Teammate qualifier still takes precedence
+  assert.equal(
+    ctx.titleFrom('گزارش مالی برای موسوی در تیم گرافیک', teammatesWithDuplicate, teamsList),
+    'گزارش مالی'
+  );
+  // projectMention works across personal + team projects
+  const combinedProjects = [
+    { id: 'p1', name: 'داشبورد' },
+    { id: 'tp1', name: 'نسخه دوم', teamId: 't-ai' },
+  ];
+  assert.equal(ctx.projectMention('طراحی در پروژه نسخه دوم فردا', combinedProjects), 'tp1');
+});

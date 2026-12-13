@@ -944,3 +944,286 @@ test('sw.js uses karnama-v98 cache and handles team-joined push payloads + team-
     { type: 'team-sync', delegationType: 'team-joined', id: 't-ai' },
   ]);
 });
+
+test('teamSetLead, teamCreateProject, teamDeleteProject, and syncTeamData pruning work cleanly', async () => {
+  const calls = [];
+  let serverProjects = [{ id: 'tp-keep', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' }];
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ url, method: opts.method || 'GET', body });
+      if (url.endsWith('/team/teams/t1/members/u2') && opts.method === 'PATCH') {
+        return { ok: true, status: 200, json: async () => ({ member: { teamId: 't1', userId: 'u2', isLead: body.isLead } }) };
+      }
+      if (url.endsWith('/team/teams/t1/projects') && opts.method === 'POST') {
+        const proj = { id: 'tp-new', teamId: 't1', teamName: 'AI', name: body.name, color: body.color || '#b8d5fa', createdBy: 'u2', createdAt: '2026-12-13T10:00:00Z' };
+        serverProjects.push(proj);
+        return { ok: true, status: 201, json: async () => ({ project: proj }) };
+      }
+      if (url.endsWith('/team/teams/t1/projects/tp-new') && opts.method === 'DELETE') {
+        serverProjects = serverProjects.filter(p => p.id !== 'tp-new');
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (url.endsWith('/team/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: { id: 'u1', displayName: 'مدیر' },
+            teams: [{
+              id: 't1',
+              name: 'AI',
+              createdBy: 'u1',
+              inviteCode: 'AI123',
+              members: [
+                { userId: 'u1', displayName: 'مدیر', isLead: true },
+                { userId: 'u2', displayName: 'عباسی', isLead: false },
+              ],
+            }],
+            teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' }],
+            teamProjects: serverProjects,
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations')) {
+        return { ok: true, status: 200, json: async () => ({ inbox: [], outbox: [] }) };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    },
+  });
+
+  const today = h.eval('TODAY()');
+  h.eval(`
+    TEAM.user = { id: 'u1', displayName: 'مدیر' };
+    TEAM.token = 'tok-1';
+    TEAM.teams = [{
+      id: 't1', name: 'AI', createdBy: 'u1', inviteCode: 'AI123',
+      members: [{ userId: 'u1', displayName: 'مدیر', isLead: true }, { userId: 'u2', displayName: 'عباسی', isLead: false }]
+    }];
+    TEAM.teamProjects = [{ id: 'tp-keep', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' }];
+    TEAM.inbox = [{ id: 'in-1', teamId: 't1', teamName: 'AI', projectId: 'tp-new', projectName: 'نسخه ۲', projectColor: '#ffb3ba', title: 'تست', date: '${today}', status: 'pending' }];
+    TEAM.outbox = [{ id: 'out-1', teamId: 't1', teamName: 'AI', projectId: 'tp-new', projectName: 'نسخه ۲', projectColor: '#ffb3ba', title: 'تست', date: '${today}', status: 'pending' }];
+    S.tasks = [
+      { id: 1, title: 'کار ماندگار', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp-keep', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' } } },
+      { id: 2, title: 'کار حذف‌شونده', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp-new', teamId: 't1', teamName: 'AI', name: 'نسخه ۲', color: '#ffb3ba' } } },
+      { id: 3, title: 'کار منسوخ', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp-deleted', teamId: 't1', teamName: 'AI', name: 'قدیمی', color: '#c5e3ad' } } }
+    ];
+  `);
+
+  const memberRes = await h.context.teamSetLead('t1', 'u2', true);
+  assert.equal(memberRes.isLead, true);
+  assert.equal(h.eval("TEAM.teams[0].members.find(m => m.userId === 'u2').isLead"), true);
+
+  const created = await h.context.teamCreateProject('t1', 'نسخه ۲', '#ffb3ba');
+  assert.equal(created.id, 'tp-new');
+  assert.equal(h.eval("TEAM.teamProjects.some(p => p.id === 'tp-new')"), true);
+
+  await h.context.teamDeleteProject('t1', 'tp-new');
+  assert.equal(h.eval("TEAM.teamProjects.some(p => p.id === 'tp-new')"), false);
+  assert.equal(h.eval('TEAM.inbox[0].projectId'), null);
+  assert.equal(h.eval('TEAM.outbox[0].projectId'), null);
+  assert.equal(h.eval('S.tasks[1].meta.teamProject'), undefined);
+  assert.equal(h.eval('S.tasks[0].meta.teamProject.id'), 'tp-keep');
+
+  // syncTeamData stores TEAM.teamProjects and prunes stale meta.teamProject from S.tasks + saves
+  await h.context.syncTeamData();
+  assert.equal(h.eval('TEAM.teamProjects.length'), 1);
+  assert.equal(h.eval('S.tasks[2].meta.teamProject'), undefined);
+  assert.equal(h.eval('S.tasks[0].meta.teamProject.id'), 'tp-keep');
+  const savedLocal = JSON.parse(h.storage['karnama.v1']);
+  assert.equal(savedLocal.tasks[2].meta.teamProject, undefined);
+});
+
+test('createTeamDelegation (includeSelf true/false & solo team), updateDelegationBatch, and deleteDelegationBatch', async () => {
+  const sent = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      sent.push({ url, method: opts.method || 'GET', body });
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const list = [
+          { id: 'd1', batchId: 'b-1', teamId: body.teamId, teamName: 'AI', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'عباسی', projectId: body.projectId || null, projectName: 'مدل', projectColor: '#b8d5fa', title: body.title, note: body.note, date: body.date, time: body.time, slot: body.slot, priority: body.priority, status: 'pending' },
+          { id: 'd2', batchId: 'b-1', teamId: body.teamId, teamName: 'AI', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'کریمی', projectId: body.projectId || null, projectName: 'مدل', projectColor: '#b8d5fa', title: body.title, note: body.note, date: body.date, time: body.time, slot: body.slot, priority: body.priority, status: 'pending' },
+        ];
+        return { ok: true, status: 201, json: async () => ({ batchId: 'b-1', delegations: list, delegation: list[0] }) };
+      }
+      if (url.endsWith('/team/delegations/batch/b-1') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            batchId: 'b-1',
+            delegations: [
+              { id: 'd1', batchId: 'b-1', teamId: 't1', teamName: 'AI', toUserId: 'u2', toName: 'عباسی', title: body.title || 'جلسه', date: body.date, time: body.time, slot: body.slot ?? 1, priority: body.priority ?? 2, status: 'pending' },
+              { id: 'd2', batchId: 'b-1', teamId: 't1', teamName: 'AI', toUserId: 'u3', toName: 'کریمی', title: body.title || 'جلسه', date: body.date, time: body.time, slot: body.slot ?? 1, priority: body.priority ?? 2, status: 'pending' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/team/delegations/batch/b-1') && opts.method === 'DELETE') {
+        return { ok: true, status: 200, json: async () => ({ ok: true, deleted: 2 }) };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    },
+  });
+
+  const today = h.eval('TODAY()');
+  h.eval(`
+    S.tasks = [];
+    TEAM.user = { id: 'u1', displayName: 'مدیر' };
+    TEAM.token = 'tok-1';
+    TEAM.teams = [
+      { id: 't1', name: 'AI', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'عباسی' }, { userId: 'u3', displayName: 'کریمی' }] },
+      { id: 't-solo', name: 'تنها', members: [{ userId: 'u1', displayName: 'مدیر' }] }
+    ];
+    TEAM.teamProjects = [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل', color: '#b8d5fa' }];
+  `);
+
+  // 1. includeSelf: false -> delegates without adding local task
+  const res1 = await h.context.createTeamDelegation({
+    teamId: 't1',
+    projectId: 'tp1',
+    includeSelf: false,
+    title: 'مرور مدل',
+    note: 'مرور مدل برای تیم AI',
+    date: today,
+    time: '10:00',
+    slot: 0,
+    priority: 1,
+  });
+  assert.equal(res1.batchId, 'b-1');
+  assert.equal(sent[0].body.toTeam, true);
+  assert.equal(sent[0].body.projectId, 'tp1');
+  assert.equal(h.eval('S.tasks.length'), 0);
+  assert.equal(h.eval('TEAM.outbox.length'), 2);
+
+  // 2. includeSelf: true -> delegates AND adds local personal task with meta.teamProject (not meta.project)
+  const res2 = await h.context.createTeamDelegation({
+    teamId: 't1',
+    projectId: 'tp1',
+    includeSelf: true,
+    title: 'جلسه اسکرام',
+    note: 'جلسه با تیم AI',
+    date: today,
+    time: '11:00',
+    slot: 0,
+    priority: 0,
+  });
+  assert.equal(res2.batchId, 'b-1');
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'جلسه اسکرام');
+  assert.equal(h.eval('S.tasks[0].meta.domain'), 'work');
+  assert.equal(h.eval('S.tasks[0].meta.project'), undefined);
+  assert.equal(h.eval('S.tasks[0].meta.teamProject.id'), 'tp1');
+
+  // 3. Solo team: includeSelf: false rejects; includeSelf: true creates local task without server error
+  await assert.rejects(
+    () => h.context.createTeamDelegation({ teamId: 't-solo', includeSelf: false, title: 'تنها', date: today }),
+    /no_other_members/
+  );
+  const callsBeforeSoloSelf = sent.length;
+  const resSolo = await h.context.createTeamDelegation({ teamId: 't-solo', includeSelf: true, title: 'کار شخصی در تیم', date: today });
+  assert.equal(sent.length, callsBeforeSoloSelf);
+  assert.ok(resSolo.localTask);
+  assert.equal(h.eval('S.tasks.length'), 2);
+
+  // 4. updateDelegationBatch updates matching outbox entries
+  await h.context.updateDelegationBatch('b-1', { title: 'مرور مدل نهایی', date: today, time: '14:00', priority: 0 });
+  const patchReq = sent.find(s => s.url.endsWith('/team/delegations/batch/b-1') && s.method === 'PATCH');
+  assert.equal(patchReq.body.priority, 1);
+  assert.equal(h.eval("TEAM.outbox.filter(d => d.batchId === 'b-1').every(d => d.title === 'مرور مدل نهایی')"), true);
+
+  // 5. deleteDelegationBatch removes all batch entries from outbox
+  await h.context.deleteDelegationBatch('b-1');
+  assert.equal(h.eval("TEAM.outbox.filter(d => d.batchId === 'b-1').length"), 0);
+});
+
+test('catChip and taskTeamProject render team project dot/name and handle deleted team projects', () => {
+  const h = createHarness();
+  const today = h.eval('TODAY()');
+  h.eval(`
+    TEAM.token = 'tok-1';
+    TEAM.teamProjects = [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#ffb3ba' }];
+    TEAM.inbox = [{
+      id: '90', teamId: 't1', teamName: 'AI', projectId: 'tp1', projectName: 'مدل پایه', projectColor: '#ffb3ba',
+      fromUserId: 'u1', fromName: 'عباسی', toUserId: 'u2', toName: 'رضا',
+      title: 'آموزش مدل', date: '${today}', slot: 1, priority: 1, status: 'pending'
+    }];
+    S.tasks = [
+      { id: 10, title: 'کار با پروژه تیمی', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#ffb3ba' } } },
+      { id: 11, title: 'کار با پروژه حذف‌شده', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp-gone', teamId: 't1', teamName: 'AI', name: 'منسوخ', color: '#c5e3ad' } } }
+    ];
+  `);
+
+  const delChip = h.eval("catChip(byId('del-90'))");
+  assert.match(delChip, /مدل پایه/);
+  assert.match(delChip, /#ffb3ba/);
+  assert.match(delChip, /AI/);
+
+  const personalTeamChip = h.eval('catChip(S.tasks[0])');
+  assert.match(personalTeamChip, /مدل پایه/);
+  assert.match(personalTeamChip, /#ffb3ba/);
+
+  const deletedTeamChip = h.eval('catChip(S.tasks[1])');
+  assert.match(deletedTeamChip, /بدون پروژه/);
+  assert.doesNotMatch(deletedTeamChip, /منسوخ/);
+});
+
+test('sw.js handles delegation-updated and delegation-deleted push payloads', async () => {
+  const handlers = {};
+  const notifications = [];
+  const posted = [];
+  const context = vm.createContext({
+    URL,
+    Intl,
+    Date,
+    Response,
+    caches: { open: async () => ({ match: async () => null, put: async () => {} }) },
+    self: {
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      registration: {
+        scope: 'https://example.com/karnama/',
+        showNotification: async (...args) => { notifications.push(args); },
+      },
+      clients: {
+        matchAll: async () => [{
+          url: 'https://example.com/karnama/index.html',
+          postMessage: msg => posted.push(msg),
+        }],
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
+
+  await context.showReminder({
+    data: {
+      json: () => ({
+        type: 'delegation-updated',
+        id: 'd-upd',
+        batchId: 'b-1',
+        title: 'گزارش جدید',
+        teamName: 'AI',
+      }),
+    },
+  });
+  await context.showReminder({
+    data: {
+      json: () => ({
+        type: 'delegation-deleted',
+        id: 'd-del',
+        batchId: 'b-1',
+        title: 'گزارش لغوشده',
+        teamName: 'AI',
+      }),
+    },
+  });
+
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[0][0], 'به‌روزرسانی کار تیمی');
+  assert.equal(notifications[0][1].body, 'گزارش جدید · تیم AI');
+  assert.equal(notifications[1][0], 'لغو کار تیمی');
+  assert.equal(notifications[1][1].body, 'گزارش لغوشده · تیم AI');
+  assert.equal(posted.length, 2);
+  assert.equal(posted[0].delegationType, 'delegation-updated');
+  assert.equal(posted[1].delegationType, 'delegation-deleted');
+});

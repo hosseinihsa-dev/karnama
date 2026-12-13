@@ -9,6 +9,7 @@ function defaultTeamState() {
     recoveryCode: null,
     teams: [],
     teammates: [],
+    teamProjects: [],
     inbox: [],
     outbox: [],
     lastSync: null,
@@ -25,6 +26,7 @@ function loadTeam() {
       recoveryCode: typeof raw.recoveryCode === 'string' && raw.recoveryCode ? raw.recoveryCode : null,
       teams: Array.isArray(raw.teams) ? raw.teams : [],
       teammates: Array.isArray(raw.teammates) ? raw.teammates : [],
+      teamProjects: Array.isArray(raw.teamProjects) ? raw.teamProjects : [],
       inbox: Array.isArray(raw.inbox) ? raw.inbox : [],
       outbox: Array.isArray(raw.outbox) ? raw.outbox : [],
       lastSync: typeof raw.lastSync === 'string' ? raw.lastSync : null,
@@ -119,6 +121,7 @@ async function teamAuth(displayName, recoveryCode) {
   if (prevUserId && prevUserId !== nextUserId) {
     TEAM.teams = [];
     TEAM.teammates = [];
+    TEAM.teamProjects = [];
     TEAM.inbox = [];
     TEAM.outbox = [];
     TEAM.lastSync = null;
@@ -176,6 +179,83 @@ async function teamJoin(inviteCode) {
   return data.team;
 }
 
+async function teamSetLead(teamId, userId, isLead) {
+  const tid = String(teamId || '').trim();
+  const uid = String(userId || '').trim();
+  if (!tid || !uid) throw new Error('invalid_member');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/members/' + encodeURIComponent(uid), {
+    method: 'PATCH',
+    body: JSON.stringify({ isLead: Boolean(isLead) }),
+  });
+  const team = (TEAM.teams || []).find(t => t.id === tid);
+  if (team && Array.isArray(team.members)) {
+    const member = team.members.find(m => m.userId === uid);
+    if (member) member.isLead = Boolean(data.member?.isLead ?? isLead);
+  }
+  saveTeam();
+  rerenderTeam();
+  return data.member;
+}
+
+async function teamCreateProject(teamId, name, color) {
+  const tid = String(teamId || '').trim();
+  const trimmed = String(name || '').trim();
+  if (!tid || !trimmed) throw new Error('invalid_project_name');
+  let chosenColor = typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '';
+  if (!chosenColor && typeof randomProjectColor === 'function') {
+    const used = new Set((TEAM.teamProjects || []).filter(p => p.teamId === tid).map(p => p.color));
+    chosenColor = randomProjectColor(used);
+  }
+  const payload = { name: trimmed };
+  if (chosenColor) payload.color = chosenColor;
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/projects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (data.project) {
+    TEAM.teamProjects = [
+      ...(TEAM.teamProjects || []).filter(p => p.id !== data.project.id),
+      data.project,
+    ];
+    saveTeam();
+    rerenderTeam();
+  }
+  return data.project;
+}
+
+async function teamDeleteProject(teamId, projectId) {
+  const tid = String(teamId || '').trim();
+  const pid = String(projectId || '').trim();
+  if (!tid || !pid) throw new Error('invalid_project_id');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/projects/' + encodeURIComponent(pid), {
+    method: 'DELETE',
+  });
+  TEAM.teamProjects = (TEAM.teamProjects || []).filter(p => p.id !== pid);
+  for (const list of [TEAM.inbox, TEAM.outbox]) {
+    if (!Array.isArray(list)) continue;
+    for (const d of list) {
+      if (d && d.projectId === pid) {
+        d.projectId = null;
+        d.projectName = null;
+        d.projectColor = null;
+      }
+    }
+  }
+  if (typeof S !== 'undefined' && Array.isArray(S.tasks)) {
+    let changed = false;
+    for (const t of S.tasks) {
+      if (t?.meta?.teamProject?.id === pid) {
+        delete t.meta.teamProject;
+        changed = true;
+      }
+    }
+    if (changed && typeof save === 'function') save();
+  }
+  saveTeam();
+  rerenderTeam();
+  return data;
+}
+
 let syncPromise = null;
 
 function ensureTeamSync(maxAgeMs = 5000) {
@@ -197,9 +277,21 @@ function syncTeamData() {
       if (me.user) TEAM.user = me.user;
       TEAM.teams = Array.isArray(me.teams) ? me.teams : [];
       TEAM.teammates = Array.isArray(me.teammates) ? me.teammates : [];
+      TEAM.teamProjects = Array.isArray(me.teamProjects) ? me.teamProjects : [];
       TEAM.inbox = Array.isArray(delegations.inbox) ? delegations.inbox : [];
       TEAM.outbox = Array.isArray(delegations.outbox) ? delegations.outbox : [];
       TEAM.lastSync = new Date().toISOString();
+      if (typeof S !== 'undefined' && Array.isArray(S.tasks)) {
+        const validIds = new Set(TEAM.teamProjects.map(p => p && p.id).filter(Boolean));
+        let pruned = false;
+        for (const t of S.tasks) {
+          if (t?.meta?.teamProject && !validIds.has(t.meta.teamProject.id)) {
+            delete t.meta.teamProject;
+            pruned = true;
+          }
+        }
+        if (pruned && typeof save === 'function') save();
+      }
       saveTeam();
       rerenderTeam();
       return TEAM;
@@ -266,6 +358,7 @@ async function createDelegation(payload) {
     slot: Number.isInteger(payload?.slot) ? payload.slot : null,
     priority: toServerPriority(payload?.priority),
   };
+  if (payload?.projectId) body.projectId = String(payload.projectId).trim();
   const data = await teamRequest('/team/delegations', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -279,6 +372,120 @@ async function createDelegation(payload) {
     rerenderTeam();
   }
   return data.delegation;
+}
+
+function buildLocalTeamTask(payload, team, project) {
+  const today = typeof TODAY === 'function' ? TODAY() : new Date().toISOString().slice(0, 10);
+  const title = String(payload?.title || '').trim();
+  const note = typeof payload?.note === 'string' ? payload.note : title;
+  const priority = Number.isInteger(payload?.priority) ? payload.priority : 1;
+  const time = payload?.time || null;
+  const slot = Number.isInteger(payload?.slot)
+    ? payload.slot
+    : (time && typeof slotOfTime === 'function' ? slotOfTime(time) : 1);
+  let id = Date.now();
+  if (typeof S !== 'undefined' && Array.isArray(S.tasks)) {
+    while (S.tasks.some(t => t.id === id)) id++;
+  }
+  const parsed = typeof classify === 'function' ? classify(note || title) : null;
+  const c = Number.isInteger(payload?.c) ? payload.c : (parsed ? (parsed.c === 11 ? 4 : parsed.c) : 4);
+  const meta = { ...(parsed?.meta || {}), domain: 'work' };
+  if (project) {
+    meta.teamProject = {
+      id: project.id,
+      teamId: project.teamId || team?.id || String(payload?.teamId || '').trim(),
+      teamName: project.teamName || team?.name || '',
+      name: project.name,
+      color: project.color || '#b8d5fa',
+    };
+  }
+  return {
+    id,
+    title,
+    note,
+    c,
+    p: priority,
+    s: slot,
+    date: payload?.date || today,
+    time,
+    done: false,
+    rep: null,
+    rem: priority === 0,
+    meta,
+  };
+}
+
+async function createTeamDelegation(payload) {
+  const teamId = String(payload?.teamId || '').trim();
+  const title = String(payload?.title || '').trim();
+  if (!teamId) throw new Error('invalid_team_id');
+  if (!title) throw new Error('invalid_title');
+  const includeSelf = Boolean(payload?.includeSelf);
+  const projectId = payload?.projectId ? String(payload.projectId).trim() : null;
+  const team = (TEAM.teams || []).find(t => t.id === teamId) || null;
+  const project = projectId
+    ? ((TEAM.teamProjects || []).find(p => p.id === projectId) || payload?.teamProject || null)
+    : null;
+  const knownSolo = Boolean(
+    team
+    && Array.isArray(team.members)
+    && team.members.length > 0
+    && team.members.every(m => m.userId === TEAM.user?.id)
+  );
+  if (knownSolo && !includeSelf) {
+    const err = new Error('no_other_members');
+    err.code = 'no_other_members';
+    throw err;
+  }
+
+  let data = { batchId: null, delegations: [] };
+  if (!knownSolo) {
+    const body = {
+      teamId,
+      toTeam: true,
+      title,
+      note: typeof payload?.note === 'string' ? payload.note : '',
+      date: payload?.date || null,
+      time: payload?.time || null,
+      slot: Number.isInteger(payload?.slot) ? payload.slot : null,
+      priority: toServerPriority(payload?.priority),
+    };
+    if (projectId) body.projectId = projectId;
+    try {
+      data = await teamRequest('/team/delegations', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      if (!(err?.code === 'no_other_members' && includeSelf)) throw err;
+    }
+  }
+
+  const created = Array.isArray(data.delegations)
+    ? data.delegations
+    : (data.delegation ? [data.delegation] : []);
+  if (created.length) {
+    const createdIds = new Set(created.map(d => String(d.id)));
+    TEAM.outbox = [
+      ...created,
+      ...(TEAM.outbox || []).filter(item => !createdIds.has(String(item.id))),
+    ];
+    saveTeam();
+  }
+
+  let localTask = null;
+  if (includeSelf && typeof S !== 'undefined' && Array.isArray(S.tasks)) {
+    localTask = buildLocalTeamTask(payload, team, project);
+    S.tasks = [...S.tasks, localTask];
+    if (typeof save === 'function') save();
+  }
+  rerenderTeam();
+  return {
+    batchId: data.batchId || null,
+    delegations: created,
+    delegation: created[0] || null,
+    localTask,
+  };
 }
 
 async function toggleDelegatedDone(delegationId) {
@@ -355,6 +562,41 @@ async function deleteDelegation(delegationId) {
   });
   TEAM.inbox = (TEAM.inbox || []).filter(d => String(d.id) !== rawId);
   TEAM.outbox = (TEAM.outbox || []).filter(d => String(d.id) !== rawId);
+  saveTeam();
+  rerenderTeam();
+  return data;
+}
+
+async function updateDelegationBatch(batchId, patch) {
+  const bid = String(batchId || '').trim();
+  if (!bid) throw new Error('invalid_batch_id');
+  const body = { ...(patch || {}) };
+  if (body.priority !== undefined) body.priority = toServerPriority(body.priority);
+  const data = await teamRequest('/team/delegations/batch/' + encodeURIComponent(bid), {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+  const updated = Array.isArray(data.delegations) ? data.delegations : [];
+  if (updated.length) {
+    const byIdMap = new Map(updated.map(d => [String(d.id), d]));
+    TEAM.outbox = (TEAM.outbox || []).map(d => byIdMap.get(String(d.id)) || d);
+    for (const d of updated) {
+      if (!TEAM.outbox.some(item => String(item.id) === String(d.id))) TEAM.outbox.unshift(d);
+    }
+  }
+  saveTeam();
+  rerenderTeam();
+  return updated;
+}
+
+async function deleteDelegationBatch(batchId) {
+  const bid = String(batchId || '').trim();
+  if (!bid) throw new Error('invalid_batch_id');
+  const data = await teamRequest('/team/delegations/batch/' + encodeURIComponent(bid), {
+    method: 'DELETE',
+  });
+  TEAM.outbox = (TEAM.outbox || []).filter(d => String(d.batchId || '') !== bid);
+  TEAM.inbox = (TEAM.inbox || []).filter(d => String(d.batchId || '') !== bid);
   saveTeam();
   rerenderTeam();
   return data;

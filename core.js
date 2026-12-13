@@ -158,7 +158,7 @@ const PROJECT_COLORS=[
   '#c9b9ef','#d7bdf5','#e5cef8','#dbb0e4','#e9bde5',
   '#efd0e2','#dabed0','#e6c8bf','#d0c4de','#c2d2dd',
 ];
-const projectColor=value=>PROJECT_COLORS.includes(value)?value:PROJECT_COLORS[0];
+const projectColor=value=>PROJECT_COLORS.includes(value)?value:(typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toLowerCase():PROJECT_COLORS[0]);
 function randomProjectColor(used){
   const available=PROJECT_COLORS.filter(color=>!used.has(color));
   const palette=available.length?available:PROJECT_COLORS;
@@ -166,6 +166,21 @@ function randomProjectColor(used){
 }
 function taskProject(task){
   return taskSpace(task)==='work'&&typeof task.meta?.project==='string'?task.meta.project.trim():'';
+}
+function taskTeamProject(task){
+  if(taskSpace(task)!=='work')return null;
+  const d=task?.meta?.delegated;
+  if(d){
+    if(d.projectId&&d.projectName){
+      return {id:d.projectId,teamId:d.teamId||'',teamName:d.teamName||'',name:d.projectName,color:d.projectColor||''};
+    }
+    return null;
+  }
+  const tp=task?.meta?.teamProject;
+  if(tp&&typeof tp.id==='string'&&tp.id&&typeof tp.name==='string'&&tp.name.trim()){
+    return tp;
+  }
+  return null;
 }
 function restoreProjects(entries,tasks){
   const projects=new Map();
@@ -694,6 +709,64 @@ function assigneeMention(text,teammates){
   const {status,match,candidates,matchedText}=analyzeAssigneeMention(text,teammates);
   return {status,match,candidates,matchedText};
 }
+function analyzeTeamMention(text,teams){
+  const empty={status:'none',match:null,candidates:[],matchedText:'',includeSelfHint:false,span:null};
+  if(!Array.isArray(teams)||!teams.length)return empty;
+  const entries=teams.map(t=>{
+    const rawName=cleanPersianMention(t&&t.name);
+    const shortName=rawName.replace(/^تیم +/,'').trim();
+    const names=[...new Set([rawName,shortName].filter(Boolean))];
+    return {item:t,names};
+  }).filter(e=>e.names.length);
+  if(!entries.length)return empty;
+  const {source,spans,text:raw}=mapNormalizedText(text);
+  if(!source)return empty;
+  const matchesAt=(offset,token)=>{
+    if(!token||!source.startsWith(token,offset)||/[\p{L}\p{N}]/u.test(source.charAt(offset+token.length)))return false;
+    const endSpan=spans[offset+token.length-1];
+    if(endSpan&&/^[\u200c\u200d][\p{L}\p{N}]/u.test(raw.slice(endSpan.end)))return false;
+    return true;
+  };
+  const teamPrepRe=/(?:^|[^\p{L}\p{N}])((?:(?:برای|برا|به|واسه|با) +)?(?:(?:من|خودم) +و +)?(?:(?:کل|همه(?: +ی)?) +)?تیم +)/gu;
+  const found=[];
+  for(const m of source.matchAll(teamPrepRe)){
+    const phraseStart=m.index+m[0].length-m[1].length;
+    const afterTeam=m.index+m[0].length;
+    let bestLen=0,best=[];
+    for(const entry of entries){
+      for(const cand of entry.names){
+        if(!matchesAt(afterTeam,cand))continue;
+        if(cand.length>bestLen){bestLen=cand.length;best=[entry];}
+        else if(cand.length===bestLen&&!best.includes(entry)){best.push(entry);}
+      }
+    }
+    if(!best.length)continue;
+    const includeSelfHint=/(?:^| )با |(?:^| )(?:من|خودم) +و /.test(m[1]);
+    found.push({start:phraseStart,end:afterTeam+bestLen,entries:best,includeSelfHint});
+  }
+  if(!found.length)return empty;
+  const seen=new Set();
+  const candidates=[];
+  for(const f of found){
+    for(const e of f.entries){
+      const k=String(e.item.id||e.names[0]);
+      if(!seen.has(k)){seen.add(k);candidates.push(e.item);}
+    }
+  }
+  const includeSelfHint=found.some(f=>f.includeSelfHint);
+  const spanOf=f=>({start:spans[f.start].start,end:spans[f.end-1].end});
+  if(candidates.length===1){
+    const span=spanOf(found[0]);
+    return {status:'matched',match:candidates[0],candidates,matchedText:raw.slice(span.start,span.end),includeSelfHint,span};
+  }
+  const span=found.length===1?spanOf(found[0]):null;
+  const matchedText=span?raw.slice(span.start,span.end):'';
+  return {status:'ambiguous',match:null,candidates,matchedText,includeSelfHint,span};
+}
+function teamMention(text,teams){
+  const {status,match,candidates,matchedText,includeSelfHint}=analyzeTeamMention(text,teams);
+  return {status,match,candidates,matchedText,includeSelfHint};
+}
 
 /* ---- turn a free description into a short title ---- */
 const T_KILL=[
@@ -704,13 +777,24 @@ const T_WORDS=['پس فردا','پس‌فردا','امروز','فردا','امش
   'هفته دیگه','هفته‌ی دیگه','هفته بعد','هفته‌ی بعد','هفته آینده','هفته‌ی آینده',
   'خیلی فوری','فوری','خیلی مهم','مهمه','ددلاین','سریع','حتما','حتماً',
   'شنبه','یکشنبه','یک شنبه','دوشنبه','دو شنبه','سه‌شنبه','سه شنبه','چهارشنبه','چهار شنبه','پنجشنبه','پنج‌شنبه','پنج شنبه','جمعه'];
-function titleFrom(text,teammates){
+function titleFrom(text,teammates,teams){
   let source=String(text||'');
   let strippedAssignee=false;
+  let assigneeMatched=false;
   if(Array.isArray(teammates)&&teammates.length){
     const mention=analyzeAssigneeMention(source,teammates);
     if((mention.status==='matched'||mention.status==='ambiguous')&&mention.span){
       source=source.slice(0,mention.span.start)+' '+source.slice(mention.span.end);
+      strippedAssignee=true;
+      assigneeMatched=true;
+    }else if(mention.status==='ambiguous'){
+      assigneeMatched=true;
+    }
+  }
+  if(!assigneeMatched&&Array.isArray(teams)&&teams.length){
+    const tMention=analyzeTeamMention(source,teams);
+    if((tMention.status==='matched'||tMention.status==='ambiguous')&&tMention.span){
+      source=source.slice(0,tMention.span.start)+' '+source.slice(tMention.span.end);
       strippedAssignee=true;
     }
   }
@@ -755,10 +839,28 @@ function titleFrom(text,teammates){
 /* ================= helpers ================= */
 function catChip(task){
   if(taskSpace(task)!=='work')return typeof domainChip==='function'?domainChip(task):'';
-  if(task.meta?.delegated)return task.meta.delegated.teamName?`<span class="chip c-nu">${esc(task.meta.delegated.teamName)}</span>`:'';
+  if(task.meta?.delegated){
+    const d=task.meta.delegated;
+    const teamBadge=d.teamName?`<span class="chip c-nu">${esc(d.teamName)}</span>`:'';
+    if(d.projectName){
+      return `${teamBadge}<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(d.projectColor)}" aria-hidden="true"></i><span>${esc(d.projectName)}</span></span>`;
+    }
+    return teamBadge;
+  }
   const project=(S.projects||[]).find(item=>item.id===taskProject(task));
-  if(!project)return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
-  return `<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
+  if(project){
+    return `<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i><span>${esc(project.name)}</span></span>`;
+  }
+  const tp=task.meta?.teamProject;
+  if(tp&&tp.id){
+    const hasSyncedProjects=typeof TEAM!=='undefined'&&TEAM?.token&&Array.isArray(TEAM.teamProjects);
+    const live=hasSyncedProjects?TEAM.teamProjects.find(p=>p.id===tp.id):null;
+    if(hasSyncedProjects&&!live)return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
+    const resolved=live||tp;
+    const teamBadge=resolved.teamName?`<span class="chip c-nu">${esc(resolved.teamName)}</span>`:'';
+    return `${teamBadge}<span class="chip c-nu project-chip task-meta-chip"><i class="project-color-dot" style="--project-color:${projectColor(resolved.color)}" aria-hidden="true"></i><span>${esc(resolved.name)}</span></span>`;
+  }
+  return '<span class="chip c-nu task-meta-chip">بدون پروژه</span>';
 }
 function taskRepeatChip(t){
   return t.rep?`<span class="chip c-inf task-meta-chip">${repLabel(t)}${t.until?' تا '+fa(jdate(t.until)):''}</span>`:'';
@@ -804,6 +906,6 @@ function removeWithUndo(id){
 }
 const norm=s=>String(s||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim().toLowerCase();
 function duplicateOf(task,exceptId=null){
-  return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&taskProject(t)===taskProject(task)&&norm(t.title)===norm(task.title)&&t.date===task.date&&
+  return S.tasks.find(t=>t.id!==exceptId&&taskSpace(t)===taskSpace(task)&&taskProject(t)===taskProject(task)&&(taskTeamProject(t)?.id||'')===(taskTeamProject(task)?.id||'')&&norm(t.title)===norm(task.title)&&t.date===task.date&&
     normalizedStoredTime(t.time)===normalizedStoredTime(task.time)&&(t.rep||null)===(task.rep||null));
 }

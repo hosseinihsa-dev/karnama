@@ -125,6 +125,51 @@ function render(){
       else if(a==='outboxApplyReschedule'){applyOutboxReschedule(rawId,el)}
       else if(a==='outboxEdit'){openOutboxEditPicker(rawId)}
       else if(a==='outboxDelete'){openOutboxDeletePicker(rawId)}
+      else if(a==='outboxBatchEdit'){openOutboxBatchEditPicker(rawId)}
+      else if(a==='outboxBatchDelete'){openOutboxBatchDeletePicker(rawId)}
+      else if(a==='toggleTeamLead'){
+        if(typeof teamSetLead==='function'){
+          const teamId=el.dataset.team,userId=el.dataset.user,nextLead=el.dataset.lead==='1';
+          el.disabled=true;
+          Promise.resolve(teamSetLead(teamId,userId,nextLead)).then(()=>{
+            el.disabled=false;
+            toast(nextLead?'سرتیم تعیین شد.':'نقش سرتیم برداشته شد.',2800);
+          }).catch(()=>{
+            el.disabled=false;
+            toast('تغییر نقش سرتیم انجام نشد؛ اتصال را بررسی کن.',3500);
+          });
+        }
+      }
+      else if(a==='createTeamProject'){
+        if(typeof teamCreateProject==='function'){
+          const teamId=el.dataset.team;
+          const input=v.querySelector(`[data-team-project-input="${teamId}"]`)||document.getElementById('team-project-name-'+teamId);
+          const name=input?input.value.trim():'';
+          if(!name){toast('نام پروژه را وارد کن.',2500);return}
+          el.disabled=true;
+          Promise.resolve(teamCreateProject(teamId,name)).then(()=>{
+            if(input)input.value='';
+            el.disabled=false;
+            toast('پروژه تیمی ساخته شد.',2800);
+          }).catch(()=>{
+            el.disabled=false;
+            toast('ساخت پروژه تیمی انجام نشد؛ دسترسی یا اتصال را بررسی کن.',3800);
+          });
+        }
+      }
+      else if(a==='deleteTeamProject'){
+        if(typeof teamDeleteProject==='function'){
+          const teamId=el.dataset.team,projectId=el.dataset.project;
+          el.disabled=true;
+          Promise.resolve(teamDeleteProject(teamId,projectId)).then(()=>{
+            el.disabled=false;
+            toast('پروژه تیمی حذف شد.',2800);
+          }).catch(()=>{
+            el.disabled=false;
+            toast('حذف پروژه تیمی انجام نشد؛ دسترسی یا اتصال را بررسی کن.',3800);
+          });
+        }
+      }
     };
   });
   bindAdvisorChat();
@@ -410,7 +455,7 @@ function decisionRejectPicker(id,key){
   };
   const prerequisite=()=>{
     pkbx.innerHTML='<h4>اول چه کاری باید انجام شود؟</h4><div class="decision-custom"><label for="prerequisite-text">پیش‌نیاز را طبیعی توضیح بده</label><textarea id="prerequisite-text" placeholder="مثلاً اول باید فایل‌ها را از مرتضی بگیرم"></textarea><button id="prerequisite-save">ساخت پیش‌نیاز و تغییر پیشنهاد</button></div>';
-    pkbx.querySelector('#prerequisite-save').onclick=()=>{const text=pkbx.querySelector('#prerequisite-text').value.trim();if(text.length<3){toast('پیش‌نیاز را بنویس.',2500);return}const base=byId(t.id);if(!base){toast('پیش‌نیاز برای کارهای عادی قابل ثبت است.',3000);return}const parsed=classify(text),title=titleFrom(text.replace(/^اول\s+(?:باید\s+)?/,''));const add=project=>{let task=tasksInSpace().find(x=>!x.done&&x.id!==base.id&&taskProject(x)===(project||'')&&norm(x.title)===norm(title));if(!task){task={id:Date.now(),title,note:text,c:parsed.c===11?12:parsed.c,p:0,s:parsed.s,date:TODAY(),time:parsed.time,done:false,rep:null,meta:{...parsed.meta,domain:S.space}};if(task.meta.context)task.meta.context.prerequisite=null;if(project)task.meta.project=project;S.tasks.push(task)}setExplicitTaskPriority(task,'پیش‌نیاز کار «'+base.title+'»');base.meta=Object.assign({},base.meta||{},{prerequisiteTaskId:task.id});recordDecisionEvent('reject',t,{code:'blocked',text,prerequisiteTaskId:task.id});finish();toast('پیش‌نیاز ساخته شد؛ کار اصلی تا انجام آن کنار گذاشته شد.',4000)};if(S.space==='work')pickWorkProject(taskProject(base),add);else add()};
+    pkbx.querySelector('#prerequisite-save').onclick=()=>{const text=pkbx.querySelector('#prerequisite-text').value.trim();if(text.length<3){toast('پیش‌نیاز را بنویس.',2500);return}const base=byId(t.id);if(!base){toast('پیش‌نیاز برای کارهای عادی قابل ثبت است.',3000);return}const parsed=classify(text),title=titleFrom(text.replace(/^اول\s+(?:باید\s+)?/,''));const add=(project,teamProject)=>{let task=tasksInSpace().find(x=>!x.done&&x.id!==base.id&&taskProject(x)===(project||'')&&norm(x.title)===norm(title));if(!task){task={id:Date.now(),title,note:text,c:parsed.c===11?12:parsed.c,p:0,s:parsed.s,date:TODAY(),time:parsed.time,done:false,rep:null,meta:{...parsed.meta,domain:S.space}};if(task.meta.context)task.meta.context.prerequisite=null;if(project)task.meta.project=project;else if(teamProject)task.meta.teamProject=teamProject;S.tasks.push(task)}setExplicitTaskPriority(task,'پیش‌نیاز کار «'+base.title+'»');base.meta=Object.assign({},base.meta||{},{prerequisiteTaskId:task.id});recordDecisionEvent('reject',t,{code:'blocked',text,prerequisiteTaskId:task.id});finish();toast('پیش‌نیاز ساخته شد؛ کار اصلی تا انجام آن کنار گذاشته شد.',4000)};if(S.space==='work')pickWorkProject(taskProject(base),add);else add()};
   };
   pkbx.innerHTML='<h4>چرا الآن نمی‌تونی؟</h4><button class="op" id="reject-time">زمان دیگری انجام می‌دهم</button><button class="op" id="reject-prerequisite">اول یک کار دیگر لازم است</button><button class="op" id="reject-energy">انرژی ندارم؛ فردا</button>';
   pkbx.querySelector('#reject-time').onclick=()=>schedule();pkbx.querySelector('#reject-prerequisite').onclick=prerequisite;
@@ -456,10 +501,11 @@ function persistTask(task,editing=false){
   S.tasks=tasks;
   return true;
 }
-function addTaskFromAdvisor(text,project){
+function addTaskFromAdvisor(text,project,teamProject){
   const g=Object.assign({titleManual:false},classify(text)),title=titleFrom(text)||text.trim();if(g.c===11&&!/(ایده|فکر|شاید|یادداشت)/.test(text))g.c=12;
   const task={id:Date.now(),title,note:text.trim(),c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:{...g.meta,domain:S.space}};
   if(project)task.meta.project=project;
+  else if(teamProject)task.meta.teamProject=teamProject;
   if(duplicateOf(task))return {duplicate:true,task};
 
   const question=detectImportantAmbiguity(task),entry=question?registerClarificationQuestion(task,question):null;
@@ -481,8 +527,8 @@ function handleAdvisorMessage(raw){
   }
   if(/(?:این|همین).*(?:مهم نیست|کم.?اهمیت)|(?:مهم نیست|کم.?اهمیت).*(?:این|همین)/.test(text)&&current){if(current.meta?.delegated){advisorSay('assistant',DELEGATED_PRIORITY_READONLY);render();return}setExplicitTaskPriority(current,text,'low');advisorSay('assistant',`اهمیت «${current.title}» را پایین‌تر ثبت کردم. ${advisorNextText()}`);render();return}
   if(advisorTaskIntent(text)){
-    const add=project=>{
-    const made=addTaskFromAdvisor(text,project);if(!made)return;
+    const add=(project,teamProject)=>{
+    const made=addTaskFromAdvisor(text,project,teamProject);if(!made)return;
     if(made.duplicate)advisorSay('assistant',`«${made.task.title}» از قبل در کارهایت هست.`);else{const t=made.task,when=t.date===TODAY()?'امروز':t.date===addDays(TODAY(),1)?'فردا':fa(jdate(t.date));advisorSay('assistant',`فهمیدم که این یک کار است؛ «${t.title}» را برای ${when}${t.time?' ساعت '+fa(t.time):''} در «${taskDomainLabel(t)}» ثبت کردم.`)}render();
     };
     if(S.space==='work')pickWorkProject('',add);else add();
@@ -688,9 +734,20 @@ function projectView(){
       ${children.length?`<div class="project-list project-children">${children.map(group).join('')}</div><h3>کارهای ${esc(project.name)}</h3>`:''}
       ${taskList(direct)}</details>`;
   }
-  const unassigned=tasks.filter(task=>!taskProject(task));
+  const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
+  const teamProjectIds=new Set(teamProjects.map(p=>p.id));
+  const matchedTeamProjectId=task=>{
+    const tp=typeof taskTeamProject==='function'?taskTeamProject(task):null;
+    return tp&&teamProjectIds.has(tp.id)?tp.id:'';
+  };
+  const unassigned=tasks.filter(task=>!taskProject(task)&&!matchedTeamProjectId(task));
   const groups=workProjects().map(group).join('')+(unassigned.length?`<details class="project-group"><summary><b>بدون پروژه</b><span>${count(unassigned)}</span></summary>${taskList(unassigned)}</details>`:'');
-  return `<div class="mhead"><b>پروژه‌ها</b></div><div class="project-list">${groups||'<div class="empty">با ثبت اولین کار محل کار، پروژه‌اش را انتخاب کن.</div>'}</div>`;
+  const teamGroups=teamProjects.map(tp=>{
+    const items=tasks.filter(task=>matchedTeamProjectId(task)===tp.id);
+    return `<details class="project-group team-project-group" style="--project-color:${projectColor(tp.color)}"><summary><b>${esc(tp.name)}</b> <span class="chip c-nu team-project-badge">${esc(tp.teamName||'تیم')}</span><span>${count(items)}</span></summary>${taskList(items)}</details>`;
+  }).join('');
+  const teamSection=teamProjects.length?`<div class="ghead"><b>پروژه‌های تیمی</b><i></i><span>${fa(teamProjects.length)} پروژه</span></div><div class="project-list team-project-list">${teamGroups}</div>`:'';
+  return `<div class="mhead"><b>پروژه‌ها</b></div>${teamSection}<div class="project-list">${groups||(!teamProjects.length?'<div class="empty">با ثبت اولین کار محل کار، پروژه‌اش را انتخاب کن.</div>':'')}</div>`;
 }
 function catView(){
   if(S.space==='work')return projectView();
@@ -760,10 +817,17 @@ function openSheet(id){
   if(t&&t.meta?.delegated){delegatedTaskPicker(t);return}
   S.edit=t?t.id:null;
   S.sheetProject=t?taskProject(t):'';
+  const existingTp=t?.meta?.teamProject||null;
+  const hasSyncedTp=typeof TEAM!=='undefined'&&TEAM?.token&&Array.isArray(TEAM.teamProjects);
+  S.sheetTeamProject=(existingTp&&existingTp.id&&(!hasSyncedTp||TEAM.teamProjects.some(p=>p.id===existingTp.id)))?existingTp:null;
   S.sheetProjectManual=Boolean(t);
   S.sheetAssignee=null;
+  S.sheetAssigneeTeam=null;
   S.sheetAssigneeManual=Boolean(t);
   S.sheetAssigneeAmbiguous=null;
+  S.sheetAssigneeTeamAmbiguous=null;
+  S.sheetIncludeSelf=false;
+  S.sheetIncludeSelfManual=false;
   sb.disabled=false;
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
@@ -796,43 +860,102 @@ function updatePv(){
   document.getElementById('task-no-time').setAttribute('aria-pressed',String(!g.time));
   const scheduleIcon=path=>`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${path}"/></svg>`;
   const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  const teams=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams:[];
+  const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
   if(!S.edit&&!S.sheetAssigneeManual){
     const mention=typeof assigneeMention==='function'?assigneeMention(txt,teammates):{status:'none',match:null,candidates:[],matchedText:''};
-    if(mention.status==='matched'){S.sheetAssignee=mention.match;S.sheetAssigneeAmbiguous=null}
-    else if(mention.status==='ambiguous'){S.sheetAssignee=null;S.sheetAssigneeAmbiguous=mention.candidates}
-    else{S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null}
+    if(mention.status==='matched'){
+      S.sheetAssignee=mention.match;S.sheetAssigneeAmbiguous=null;
+      S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
+      if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
+    }else if(mention.status==='ambiguous'){
+      S.sheetAssignee=null;S.sheetAssigneeAmbiguous=mention.candidates;
+      S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
+      if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
+    }else{
+      S.sheetAssignee=null;S.sheetAssigneeAmbiguous=null;
+      const tMention=typeof teamMention==='function'?teamMention(txt,teams):{status:'none',match:null,candidates:[],includeSelfHint:false};
+      if(tMention.status==='matched'){
+        S.sheetAssigneeTeam=tMention.match;S.sheetAssigneeTeamAmbiguous=null;
+        if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=Boolean(tMention.includeSelfHint);
+      }else if(tMention.status==='ambiguous'){
+        S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=tMention.candidates;
+        if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=Boolean(tMention.includeSelfHint);
+      }else{
+        S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
+        if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
+      }
+    }
   }
-  if(!S.sheetProjectManual)S.sheetProject=projectMention(txt);
-  const project=(S.projects||[]).find(item=>item.id===S.sheetProject);
-  const projectIcon=project
-    ? `<i class="project-color-dot" style="--project-color:${projectColor(project.color)}" aria-hidden="true"></i>`
+  const isDelegating=Boolean(!S.edit&&(S.sheetAssignee||S.sheetAssigneeTeam));
+  const targetTeamId=S.sheetAssignee?S.sheetAssignee.teamId:(S.sheetAssigneeTeam?S.sheetAssigneeTeam.id:'');
+  const scopedTeamProjects=targetTeamId?teamProjects.filter(p=>p.teamId===targetTeamId):[];
+  if(isDelegating){
+    if(S.sheetProjectManual){
+      if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==targetTeamId)S.sheetTeamProject=null;
+    }else{
+      const matchedTpId=scopedTeamProjects.length?projectMention(txt,scopedTeamProjects):'';
+      S.sheetTeamProject=matchedTpId?(scopedTeamProjects.find(p=>p.id===matchedTpId)||null):null;
+      S.sheetProject='';
+    }
+  }else if(!S.sheetProjectManual){
+    const personalId=projectMention(txt,S.projects||[]);
+    if(personalId){
+      S.sheetProject=personalId;
+      S.sheetTeamProject=null;
+    }else if(teamProjects.length){
+      const tpId=projectMention(txt,teamProjects);
+      S.sheetTeamProject=tpId?(teamProjects.find(p=>p.id===tpId)||null):null;
+      S.sheetProject='';
+    }else{
+      S.sheetProject='';
+      S.sheetTeamProject=null;
+    }
+  }
+  const project=!isDelegating?(S.projects||[]).find(item=>item.id===S.sheetProject):null;
+  const activeTeamProject=isDelegating
+    ?(S.sheetTeamProject&&S.sheetTeamProject.teamId===targetTeamId?S.sheetTeamProject:null)
+    :(!project&&S.sheetTeamProject?(teamProjects.find(p=>p.id===S.sheetTeamProject.id)||(TEAM?.token?null:S.sheetTeamProject)):null);
+  const shownProject=project||activeTeamProject;
+  const projectIcon=shownProject
+    ? `<i class="project-color-dot" style="--project-color:${projectColor(shownProject.color)}" aria-hidden="true"></i>`
     : scheduleIcon('M3 7V5h6l2 2h10v12H3z');
-  const isDelegating=Boolean(!S.edit&&S.sheetAssignee);
+  const showProjectChip=!isDelegating||scopedTeamProjects.length>0;
   let assigneeChip='';
+  let includeSelfChip='';
   if(!S.edit){
     const ambNames=Array.isArray(S.sheetAssigneeAmbiguous)?[...new Set(S.sheetAssigneeAmbiguous.map(c=>c.displayName).filter(Boolean))]:[];
+    const ambTeams=Array.isArray(S.sheetAssigneeTeamAmbiguous)?S.sheetAssigneeTeamAmbiguous:[];
     const assigneeLabel=S.sheetAssignee
       ? `${esc(S.sheetAssignee.displayName)} (${esc(S.sheetAssignee.teamName||'تیم')})`
-      : ambNames.length
-        ? (ambNames.length===1?`انتخاب ${esc(ambNames[0])} (چند تیم)`:'انتخاب هم‌تیمی (چند مورد)')
-        : 'برای خودم';
-    const assigneeClass=S.sheetAssignee?'c-inf sheet-assignee-on':(ambNames.length?'c-rem sheet-assignee-ambiguous':'c-nu');
+      : S.sheetAssigneeTeam
+        ? `کل تیم ${esc(S.sheetAssigneeTeam.name)}`
+        : ambNames.length
+          ? (ambNames.length===1?`انتخاب ${esc(ambNames[0])} (چند تیم)`:'انتخاب هم‌تیمی (چند مورد)')
+          : ambTeams.length
+            ? `انتخاب تیم (${fa(ambTeams.length)} مورد)`
+            : 'برای خودم';
+    const assigneeClass=(S.sheetAssignee||S.sheetAssigneeTeam)?'c-inf sheet-assignee-on':((ambNames.length||ambTeams.length)?'c-rem sheet-assignee-ambiguous':'c-nu');
     assigneeChip=`<button type="button" class="chip ${assigneeClass}" data-f="assignee">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${assigneeLabel}</span></button>`;
+    if(S.sheetAssigneeTeam){
+      includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${S.sheetIncludeSelf}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
+    }
   }
   pc.innerHTML=
     `<button class="chip c-nu" data-f="date">${scheduleIcon('M5 5h14v16H5zM8 3v4m8-4v4M5 10h14')}<span>${dl}</span></button>`+
-    (isDelegating?'':`<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${project?esc(project.name) :'بدون پروژه'}</span></button>`)+
+    (showProjectChip?`<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${shownProject?esc(shownProject.name):'بدون پروژه'}</span></button>`:'')+
     (isDelegating?'':`<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`)+
-    assigneeChip;
+    assigneeChip+includeSelfChip;
   document.getElementById('schedule-extra').innerHTML=(!isDelegating&&g.rep)?`<button class="chip c-inf" data-f="until">${g.until?'تا '+fa(jdate(g.until)):'بدون پایان'}</button>`:'';
   document.querySelectorAll('#schedule-extra [data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
   pc.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
   const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||S.sheetAssignee||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
+  const mentionTeams=(!S.edit&&!S.sheetAssignee&&!S.sheetAssigneeAmbiguous?.length&&(!S.sheetAssigneeManual||S.sheetAssigneeTeam||S.sheetAssigneeTeamAmbiguous?.length))?teams:undefined;
   const tl=document.getElementById('pv-title');
   tl.style.display=txt?'flex':'none';
-  tl.innerHTML=`<span>عنوان: </span><b>${esc(S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(txt,mentionTeammates))}</b><i>ویرایش</i>`;
+  tl.innerHTML=`<span>عنوان: </span><b>${esc(S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(txt,mentionTeammates,mentionTeams))}</b><i>ویرایش</i>`;
   tl.onclick=()=>{
-    const cur=S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(dr.value.trim(),mentionTeammates);
+    const cur=S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(dr.value.trim(),mentionTeammates,mentionTeams);
     const v=prompt('عنوان کار:',cur);
     if(v&&v.trim()){S.pv.title=v.trim();S.pv.titleManual=true;S.pv.touched=true;updatePv()}
   };
@@ -953,6 +1076,7 @@ pk.querySelector('.bd').onclick=()=>{if(typeof pk._onDismiss==='function')pk._on
 function picker(f){
   if(f==='project'){chooseSheetProject();return}
   if(f==='assignee'){chooseSheetAssignee();return}
+  if(f==='includeSelf'){S.sheetIncludeSelf=!S.sheetIncludeSelf;S.sheetIncludeSelfManual=true;updatePv();return}
   pk._onDismiss=null;
   pkbx.classList.remove('memory-box');
   const g=S.pv,today=TODAY();
@@ -1104,6 +1228,7 @@ function userMemoryPicker(){
 function pickWorkProject(current,onConfirm){
   const dialog=document.getElementById('project-picker');
   const form=dialog.querySelector('form');
+  const fieldsBox=form.querySelector('.project-picker-fields');
   const roots=form.querySelector('.project-options');
   const children=form.querySelector('#project-children');
   const path=form.querySelector('#project-path');
@@ -1112,12 +1237,32 @@ function pickWorkProject(current,onConfirm){
   const error=form.querySelector('#project-error');
   const submit=form.querySelector('[type="submit"]');
   const projects=workProjects();
-  const previous=(S.projects||[]).find(project=>project.id===current);
-  const selected=group=>group.querySelector(':checked')?.value||'';
-  const root=()=>selected(roots)?projects[Number(selected(roots))]||null:null;
+  const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
+  const isTeamCurrent=typeof current==='string'&&current.startsWith('team:');
+  const currentTeamId=isTeamCurrent?current.slice(5):'';
+  const previous=(!isTeamCurrent&&current)?(S.projects||[]).find(project=>project.id===current):null;
+  const selectedRoot=()=>form.querySelector('[name="project-root"]:checked')?.value||'';
+  const selectedChild=()=>children.querySelector(':checked')?.value||'';
+  const root=()=>{const v=selectedRoot();return (v!==''&&v!=='none'&&v!=='new'&&!v.startsWith('team:'))?(projects[Number(v)]||null):null};
   const option=(group,value,name,checked=false,tint='')=>`<label class="project-option"><input type="radio" name="${group}" value="${value}" ${checked?'checked':''}>${tint?`<i class="project-color-dot" style="--project-color:${projectColor(tint)}" aria-hidden="true"></i>`:''}<span>${esc(name)}</span></label>`;
   roots.innerHTML=option('project-root','none','بدون پروژه',!current)+projects.map((project,i)=>option('project-root',i,project.name,project.id===(previous?.parentId||current),project.color)).join('')+
     option('project-root','new','ایجاد پروژهٔ اصلی');
+  let teamFieldset=form.querySelector('#project-team-options');
+  if(teamProjects.length){
+    if(!teamFieldset){
+      teamFieldset=document.createElement('fieldset');
+      teamFieldset.className='project-options';
+      teamFieldset.id='project-team-options';
+      teamFieldset.setAttribute('aria-label','پروژه‌های تیمی');
+      fieldsBox.insertBefore(teamFieldset,children);
+    }
+    teamFieldset.hidden=false;
+    teamFieldset.innerHTML=`<legend class="project-team-legend">پروژه‌های تیمی</legend>`+
+      teamProjects.map(tp=>option('project-root','team:'+tp.id,`${tp.name}${tp.teamName?' ('+tp.teamName+')':''}`,tp.id===currentTeamId,tp.color)).join('');
+  }else if(teamFieldset){
+    teamFieldset.remove();
+    teamFieldset=null;
+  }
   function showChildren(currentChild=''){
     const parent=root();
     children.hidden=!parent;
@@ -1127,27 +1272,44 @@ function pickWorkProject(current,onConfirm){
       option('project-child','new','ایجاد زیرپروژه'):'';
   }
   function update(){
+    const rVal=selectedRoot();
     const parent=root();
-    const child=selected(children);
-    field.hidden=selected(roots)!=='new'&&child!=='new';
+    const child=selectedChild();
+    field.hidden=rVal!=='new'&&child!=='new';
     field.querySelector('label').textContent=parent?'نام زیرپروژهٔ جدید':'نام پروژهٔ جدید';
-    submit.disabled=!selected(roots);
+    submit.disabled=!rVal;
     error.hidden=true;
     input.removeAttribute('aria-invalid');
+    if(rVal.startsWith('team:')){
+      const tp=teamProjects.find(p=>p.id===rVal.slice(5));
+      path.textContent=tp?`${tp.teamName?tp.teamName+' ← ':''}${tp.name}`:'';
+      path.hidden=!path.textContent;
+      return;
+    }
     const destination=parent&&child!=='direct'&&child!=='new'?workProjects(parent.id)[Number(child)]:null;
     const suffix=destination?.name||(!field.hidden?input.value.trim():'');
     path.textContent=[parent?.name,suffix].filter(Boolean).join(' ← ');
     path.hidden=!path.textContent;
   }
   input.value='';
-  roots.onchange=()=>{showChildren();update();if(!field.hidden)input.focus()};
+  const handleRootChange=()=>{showChildren();update();if(!field.hidden)input.focus()};
+  roots.onchange=handleRootChange;
+  if(teamFieldset)teamFieldset.onchange=handleRootChange;
   children.onchange=()=>{update();if(!field.hidden)input.focus()};
   input.oninput=update;
   dialog.querySelector('#project-cancel').onclick=()=>dialog.close();
   form.onsubmit=event=>{
     event.preventDefault();
-    if(!selected(roots))return;
-    if(selected(roots)==='none'){dialog.close();onConfirm('');return}
+    const rVal=selectedRoot();
+    if(!rVal)return;
+    if(rVal==='none'){dialog.close();onConfirm('',null);return}
+    if(rVal.startsWith('team:')){
+      const tp=teamProjects.find(p=>p.id===rVal.slice(5))||null;
+      if(!tp)return;
+      dialog.close();
+      onConfirm('',tp);
+      return;
+    }
     const parent=root();
     let destination=parent;
     if(!field.hidden){
@@ -1166,22 +1328,45 @@ function pickWorkProject(current,onConfirm){
         error.hidden=false;
         return;
       }
-    }else if(selected(children)!=='direct'){
-      destination=workProjects(parent.id)[Number(selected(children))];
+    }else if(selectedChild()!=='direct'){
+      destination=workProjects(parent.id)[Number(selectedChild())];
     }
     if(!destination)return;
     dialog.close();
-    onConfirm(destination.id);
+    onConfirm(destination.id,null);
   };
   showChildren(previous?.parentId?previous.id:'');
   update();
   dialog.showModal();
-  (field.hidden?(children.querySelector(':checked')||roots.querySelector(':checked')||roots.querySelector('input')):input).focus();
+  (field.hidden?(children.querySelector(':checked')||form.querySelector('[name="project-root"]:checked')||roots.querySelector('input')):input).focus();
 }
 
 function chooseSheetProject(){
-  pickWorkProject(S.sheetProject,id=>{
-    S.sheetProject=id;
+  const isDelegating=Boolean(!S.edit&&(S.sheetAssignee||S.sheetAssigneeTeam));
+  if(isDelegating){
+    const targetTeamId=S.sheetAssignee?S.sheetAssignee.teamId:S.sheetAssigneeTeam.id;
+    const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects.filter(p=>p.teamId===targetTeamId):[];
+    pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+    let h='<h4>انتخاب پروژهٔ تیمی</h4>';
+    h+=`<button class="op ${!S.sheetTeamProject?'on':''}" data-team-project-id="">بدون پروژه</button>`;
+    h+=teamProjects.map(tp=>`<button class="op ${S.sheetTeamProject?.id===tp.id?'on':''}" data-team-project-id="${esc(tp.id)}"><i class="project-color-dot" style="--project-color:${projectColor(tp.color)}" aria-hidden="true"></i><span>${esc(tp.name)}</span></button>`).join('');
+    pkbx.innerHTML=h;
+    pkbx.querySelectorAll('[data-team-project-id]').forEach(b=>b.onclick=()=>{
+      const pid=b.dataset.teamProjectId;
+      S.sheetTeamProject=pid?(teamProjects.find(p=>p.id===pid)||null):null;
+      S.sheetProject='';
+      S.sheetProjectManual=true;
+      pk.classList.remove('show');
+      updatePv();
+      pc.querySelector('[data-f="project"]')?.focus();
+    });
+    pk.classList.add('show');
+    return;
+  }
+  const current=S.sheetTeamProject?('team:'+S.sheetTeamProject.id):S.sheetProject;
+  pickWorkProject(current,(id,teamProj)=>{
+    S.sheetProject=id||'';
+    S.sheetTeamProject=teamProj||null;
     S.sheetProjectManual=true;
     updatePv();
     pc.querySelector('[data-f="project"]')?.focus();
@@ -1191,28 +1376,94 @@ function chooseSheetProject(){
 function chooseSheetAssignee(candidates=null,onPicked=null){
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
-  const list=Array.isArray(candidates)&&candidates.length
+  const teams=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams:[];
+  const isAmbiguousTeams=Boolean(
+    (Array.isArray(candidates)&&candidates.length&&candidates[0]&&!candidates[0].userId)
+    ||(!candidates&&!S.sheetAssigneeAmbiguous?.length&&Array.isArray(S.sheetAssigneeTeamAmbiguous)&&S.sheetAssigneeTeamAmbiguous.length)
+  );
+  if(isAmbiguousTeams){
+    const teamList=Array.isArray(candidates)&&candidates.length?candidates:S.sheetAssigneeTeamAmbiguous;
+    let h='<h4>کدام تیم؟</h4>';
+    h+=teamList.map((tm,i)=>{
+      const active=S.sheetAssigneeTeam&&S.sheetAssigneeTeam.id===tm.id;
+      return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(tm.name)}</span></button>`;
+    }).join('');
+    h+=`<button class="op" id="assignee-self">برای خودم (کار شخصی)</button>`;
+    pkbx.innerHTML=h;
+    pkbx.querySelectorAll('[data-assignee-team-idx]').forEach(b=>b.onclick=()=>{
+      const picked=teamList[+b.dataset.assigneeTeamIdx];
+      if(!picked)return;
+      S.sheetAssigneeTeam=picked;S.sheetAssignee=null;S.sheetAssigneeManual=true;
+      S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;
+      if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id){S.sheetTeamProject=null;S.sheetProject=''}
+      pk.classList.remove('show');updatePv();
+      if(typeof onPicked==='function')onPicked(picked);
+    });
+    pkbx.querySelector('#assignee-self').onclick=()=>{
+      S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=true;
+      S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;
+      S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
+      pk.classList.remove('show');updatePv();
+      if(typeof onPicked==='function')onPicked(null);
+    };
+    pk.classList.add('show');
+    return;
+  }
+  const ambList=Array.isArray(candidates)&&candidates.length
     ? candidates
-    : (Array.isArray(S.sheetAssigneeAmbiguous)&&S.sheetAssigneeAmbiguous.length?S.sheetAssigneeAmbiguous:teammates);
-  const title=candidates?.length||S.sheetAssigneeAmbiguous?.length?'کدام هم‌تیمی؟':'سپردن کار به چه کسی؟';
+    : (Array.isArray(S.sheetAssigneeAmbiguous)&&S.sheetAssigneeAmbiguous.length?S.sheetAssigneeAmbiguous:null);
+  const list=ambList||teammates;
+  const showFullPicker=!ambList;
+  const title=ambList?'کدام هم‌تیمی؟':'سپردن کار به چه کسی؟';
   let h=`<h4>${title}</h4>`;
-  if(!list.length){
+  if(showFullPicker){
+    h+=`<button class="op ${!S.sheetAssignee&&!S.sheetAssigneeTeam&&!S.sheetAssigneeAmbiguous?.length?'on':''}" id="assignee-self">برای خودم (کار شخصی)</button>`;
+    if(teams.length){
+      h+=`<div class="assignee-group-label">کل تیم‌ها</div>`;
+      h+=teams.map((tm,i)=>{
+        const active=S.sheetAssigneeTeam&&S.sheetAssigneeTeam.id===tm.id;
+        return `<button class="op ${active?'on':''}" data-assignee-team-idx="${i}"><span>کل تیم ${esc(tm.name)}</span></button>`;
+      }).join('');
+    }
+  }
+  if(!list.length&&(!showFullPicker||!teams.length)){
     h+='<p class="clarify-note">هنوز هم‌تیمی‌ای در تیم‌های شما نیست. برای ساخت تیم یا پیوستن به تیم، بخش «تیم‌ها» را باز کن.</p>';
     h+='<button class="op" id="assignee-go-teams">باز کردن بخش تیم‌ها</button>';
-  }else{
+  }else if(list.length){
+    if(showFullPicker&&teams.length)h+=`<div class="assignee-group-label">هم‌تیمی‌ها</div>`;
     h+=list.map((c,i)=>{
       const active=S.sheetAssignee&&S.sheetAssignee.userId===c.userId&&S.sheetAssignee.teamId===c.teamId;
       return `<button class="op ${active?'on':''}" data-assignee-idx="${i}"><span>${esc(c.displayName)}</span><small style="color:#858891;margin-inline-start:auto">${esc(c.teamName||'')}</small></button>`;
     }).join('');
   }
-  h+=`<button class="op ${!S.sheetAssignee&&!S.sheetAssigneeAmbiguous?.length?'on':''}" id="assignee-self">برای خودم (کار شخصی)</button>`;
+  if(!showFullPicker){
+    h+=`<button class="op ${!S.sheetAssignee&&!S.sheetAssigneeTeam&&!S.sheetAssigneeAmbiguous?.length?'on':''}" id="assignee-self">برای خودم (کار شخصی)</button>`;
+  }
   pkbx.innerHTML=h;
+  pkbx.querySelectorAll('[data-assignee-team-idx]').forEach(b=>b.onclick=()=>{
+    const picked=teams[+b.dataset.assigneeTeamIdx];
+    if(!picked)return;
+    S.sheetAssigneeTeam=picked;
+    S.sheetAssignee=null;
+    S.sheetAssigneeManual=true;
+    S.sheetAssigneeAmbiguous=null;
+    S.sheetAssigneeTeamAmbiguous=null;
+    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.id){S.sheetTeamProject=null;S.sheetProject=''}
+    pk.classList.remove('show');
+    updatePv();
+    if(typeof onPicked==='function')onPicked(picked);
+  });
   pkbx.querySelectorAll('[data-assignee-idx]').forEach(b=>b.onclick=()=>{
     const picked=list[+b.dataset.assigneeIdx];
     if(!picked)return;
     S.sheetAssignee=picked;
+    S.sheetAssigneeTeam=null;
     S.sheetAssigneeManual=true;
     S.sheetAssigneeAmbiguous=null;
+    S.sheetAssigneeTeamAmbiguous=null;
+    S.sheetIncludeSelf=false;
+    S.sheetIncludeSelfManual=false;
+    if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==picked.teamId){S.sheetTeamProject=null;S.sheetProject=''}
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(picked);
@@ -1220,8 +1471,12 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
   const selfBtn=pkbx.querySelector('#assignee-self');
   if(selfBtn)selfBtn.onclick=()=>{
     S.sheetAssignee=null;
+    S.sheetAssigneeTeam=null;
     S.sheetAssigneeManual=true;
     S.sheetAssigneeAmbiguous=null;
+    S.sheetAssigneeTeamAmbiguous=null;
+    S.sheetIncludeSelf=false;
+    S.sheetIncludeSelfManual=false;
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(null);
@@ -1325,9 +1580,12 @@ function saveTaskFromSheet(){
   const txt=dr.value.trim();if(!txt)return;
   const g=S.pv||Object.assign({titleManual:false},classify(txt));
   const project=S.sheetProject;
+  const teamProject=S.sheetTeamProject;
   const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  const teams=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams:[];
   const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||S.sheetAssignee||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
-  const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt,mentionTeammates);
+  const mentionTeams=(!S.edit&&!S.sheetAssignee&&!S.sheetAssigneeAmbiguous?.length&&(!S.sheetAssigneeManual||S.sheetAssigneeTeam||S.sheetAssigneeTeamAmbiguous?.length))?teams:undefined;
+  const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt,mentionTeammates,mentionTeams);
   const today=TODAY();
   const dl=g.date===today?'امروز':g.date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(g.date)]} ${jdate(g.date)}`);
   const analyzed=classify(txt);
@@ -1337,7 +1595,9 @@ function saveTaskFromSheet(){
     const t=JSON.parse(JSON.stringify(original));
     const changes={title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
     changes.meta.domain=S.space;
-    if(project)changes.meta.project=project;else delete changes.meta.project;
+    if(project){changes.meta.project=project;delete changes.meta.teamProject}
+    else if(teamProject){changes.meta.teamProject=teamProject;delete changes.meta.project}
+    else{delete changes.meta.project;delete changes.meta.teamProject}
     if(duplicateOf(changes,S.edit)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
 
     const oldDate=t.date;
@@ -1347,7 +1607,7 @@ function saveTaskFromSheet(){
     if(!persistTask(t,true))return;
     if(oldDate!==t.date)recordTaskPostponedBehavior(t,oldDate,t.date,t.date>oldDate?'postponed':'rescheduled');
     if(g.c!==analyzed.c)learnCat(txt,g.c);
-    closeSheet();S.day=g.date;S.pv=null;S.edit=null;dr.value='';render();
+    closeSheet();S.day=g.date;S.pv=null;S.edit=null;S.sheetTeamProject=null;dr.value='';render();
     if(entry)setTimeout(()=>clarificationPicker(t,question,entry),80);else toast('تغییرات ذخیره شد.',2600);
     return;
   }
@@ -1355,13 +1615,51 @@ function saveTaskFromSheet(){
     chooseSheetAssignee(S.sheetAssigneeAmbiguous,()=>saveTaskFromSheet());
     return;
   }
+  if(S.sheetAssigneeTeamAmbiguous?.length&&!S.sheetAssigneeTeam&&!S.sheetAssignee){
+    chooseSheetAssignee(S.sheetAssigneeTeamAmbiguous,()=>saveTaskFromSheet());
+    return;
+  }
+  if(S.sheetAssigneeTeam){
+    if(typeof createTeamDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
+    const team=S.sheetAssigneeTeam;
+    const includeSelf=Boolean(S.sheetIncludeSelf);
+    const scopedTp=teamProject&&teamProject.teamId===team.id?teamProject:null;
+    sb.disabled=true;
+    return Promise.resolve(createTeamDelegation({
+      teamId:team.id,
+      projectId:scopedTp?.id||null,
+      teamProject:scopedTp,
+      includeSelf,
+      title:ttl,
+      note:txt,
+      date:g.date,
+      time:g.time||null,
+      slot:g.s,
+      priority:g.p,
+      c:g.c,
+    })).then(()=>{
+      sb.disabled=false;
+      closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;S.sheetTeamProject=null;dr.value='';render();
+      toast(includeSelf?`کار به تیم ${team.name} و خودت ثبت شد.`:`کار به تیم ${team.name} ارجاع داده شد.`,3500);
+    }).catch(err=>{
+      sb.disabled=false;
+      const msg=(err?.code==='no_other_members'||err?.message==='no_other_members')
+        ?'عضو دیگری در این تیم نیست؛ برای خودت تیک «خودم هم هستم» را بزن.'
+        :(err?.message==='team_unavailable_file_protocol'
+          ?'ارجاع تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
+          :'ارسال کار به تیم انجام نشد؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن.');
+      toast(msg,4500);
+    });
+  }
   if(S.sheetAssignee){
     if(typeof createDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
     const assignee=S.sheetAssignee;
+    const scopedTp=teamProject&&teamProject.teamId===assignee.teamId?teamProject:null;
     sb.disabled=true;
     return Promise.resolve(createDelegation({
       teamId:assignee.teamId,
       toUserId:assignee.userId,
+      projectId:scopedTp?.id||null,
       title:ttl,
       note:txt,
       date:g.date,
@@ -1370,7 +1668,7 @@ function saveTaskFromSheet(){
       priority:g.p,
     })).then(()=>{
       sb.disabled=false;
-      closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;dr.value='';render();
+      closeSheet();S.day=g.date;S.pv=null;S.sheetAssignee=null;S.sheetAssigneeTeam=null;S.sheetAssigneeManual=false;S.sheetAssigneeAmbiguous=null;S.sheetAssigneeTeamAmbiguous=null;S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;S.sheetTeamProject=null;dr.value='';render();
       toast(`کار به ${assignee.displayName} ارجاع داده شد.`,3500);
     }).catch(err=>{
       sb.disabled=false;
@@ -1383,13 +1681,14 @@ function saveTaskFromSheet(){
   const newTask={id:Date.now(),title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
   newTask.meta.domain=S.space;
   if(project)newTask.meta.project=project;
+  else if(teamProject)newTask.meta.teamProject=teamProject;
   if(duplicateOf(newTask)){toast('این کار قبلاً با همین روز و ساعت ثبت شده است.',4000);return}
   if(S.followupParent){const parent=byId(S.followupParent);if(parent)newTask.meta.prerequisiteTaskIds=[...new Set([...(newTask.meta.prerequisiteTaskIds||[]),parent.id])]}
 
   const question=detectImportantAmbiguity(newTask),entry=question?registerClarificationQuestion(newTask,question):null;
   if(!persistTask(newTask))return;
   if(g.c!==analyzed.c)learnCat(txt,g.c);
-  closeSheet();S.tab=0;S.day=g.date;S.pv=null;dr.value='';render();
+  closeSheet();S.tab=0;S.day=g.date;S.pv=null;S.sheetTeamProject=null;dr.value='';render();
   if(entry)setTimeout(()=>clarificationPicker(newTask,question,entry),80);
   else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl} ${g.time?fa(g.time):SLOTS[g.s]}`);
 };
@@ -1448,35 +1747,79 @@ function outboxView(){
   if(!outbox.length){
     return header+'<div class="empty">هنوز کاری به هم‌تیمی‌ها ارجاع نداده‌ای. هنگام افزودن کار می‌توانی گیرنده را انتخاب کنی.</div>';
   }
-  const pending=outbox.filter(d=>d.status!=='done');
-  const done=outbox.filter(d=>d.status==='done');
-  const renderCard=d=>{
-    const when=`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):(Number.isInteger(d.slot)?' · '+SLOTS[d.slot]:'')}`;
+  const entries=[];
+  const batches=new Map();
+  for(const d of outbox){
+    if(d&&d.batchId){
+      let group=batches.get(d.batchId);
+      if(!group){
+        group={kind:'batch',batchId:d.batchId,items:[]};
+        batches.set(d.batchId,group);
+        entries.push(group);
+      }
+      group.items.push(d);
+    }else if(d){
+      entries.push({kind:'single',item:d});
+    }
+  }
+  const isEntryDone=e=>e.kind==='batch'?e.items.every(m=>m.status==='done'):e.item.status==='done';
+  const pending=entries.filter(e=>!isEntryDone(e));
+  const done=entries.filter(isEntryDone);
+  const whenText=d=>`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):(Number.isInteger(d.slot)?' · '+SLOTS[d.slot]:'')}`;
+  const projectPill=d=>d.projectName?`<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(d.projectColor)}" aria-hidden="true"></i><span>${esc(d.projectName)}</span></span>`:'';
+  const renderRescheduleBox=d=>{
     const hasRes=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
+    if(!hasRes)return '';
     const resWhen=[d.rescheduleDate?dlabel(d.rescheduleDate):'',d.rescheduleTime?'ساعت '+fa(d.rescheduleTime):''].filter(Boolean).join(' · ');
-    return `<div class="outbox-card ${d.status==='done'?'done':''}">
+    return `<div class="outbox-reschedule">
+      <div class="outbox-reschedule-title">پیشنهاد تغییر زمان از ${esc(d.toName||'گیرنده')}${resWhen?': '+resWhen:''}</div>
+      ${d.rescheduleNote?`<div class="outbox-reschedule-note">${esc(d.rescheduleNote)}</div>`:''}
+      <button class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">اعمال زمان پیشنهادی</button>
+    </div>`;
+  };
+  const renderSingle=d=>`<div class="outbox-card ${d.status==='done'?'done':''}">
+    <div class="outbox-top">
+      <b>${esc(d.title)}</b>
+      <span class="chip ${d.status==='done'?'c-rem':'c-inf'}">${d.status==='done'?'انجام‌شده':'در انتظار'}</span>
+    </div>
+    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(d.teamName):''} · ${whenText(d)} ${projectPill(d)}</div>
+    ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
+    ${renderRescheduleBox(d)}
+    <div class="outbox-actions">
+      <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">ویرایش زمان</button>
+      <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
+    </div>
+  </div>`;
+  const renderBatch=group=>{
+    const items=group.items;
+    const lead=items[0];
+    const doneCount=items.filter(m=>m.status==='done').length;
+    const allDone=doneCount===items.length;
+    const badge=allDone?'انجام‌شده':(doneCount>0?`${fa(doneCount)} از ${fa(items.length)} انجام‌شده`:'در انتظار');
+    const memberRows=items.map(m=>`<div class="outbox-member-row">
+      <span class="outbox-member-pill ${m.status==='done'?'done':'pending'}">${esc(m.toName||'هم‌تیمی')} ${m.status==='done'?'✓':'⏳'}</span>
+      ${renderRescheduleBox(m)}
+    </div>`).join('');
+    return `<div class="outbox-card outbox-batch-card ${allDone?'done':''}">
       <div class="outbox-top">
-        <b>${esc(d.title)}</b>
-        <span class="chip ${d.status==='done'?'c-rem':'c-inf'}">${d.status==='done'?'انجام‌شده':'در انتظار'}</span>
+        <b>${esc(lead.title)}</b>
+        <span class="chip ${allDone?'c-rem':'c-inf'}">${badge}</span>
       </div>
-      <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(d.teamName):''} · ${when}</div>
-      ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
-      ${hasRes?`<div class="outbox-reschedule">
-        <div class="outbox-reschedule-title">پیشنهاد تغییر زمان از ${esc(d.toName||'گیرنده')}${resWhen?': '+resWhen:''}</div>
-        ${d.rescheduleNote?`<div class="outbox-reschedule-note">${esc(d.rescheduleNote)}</div>`:''}
-        <button class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">اعمال زمان پیشنهادی</button>
-      </div>`:''}
+      <div class="outbox-meta">تیم ${esc(lead.teamName||'تیم')} · ${fa(items.length)} نفر · ${whenText(lead)} ${projectPill(lead)}</div>
+      ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
+      <div class="outbox-batch-members">${memberRows}</div>
       <div class="outbox-actions">
-        <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">ویرایش زمان</button>
-        <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
+        <button class="b-nu" data-act="outboxBatchEdit" data-id="${esc(group.batchId)}">ویرایش گروهی</button>
+        <button class="b-drop" data-act="outboxBatchDelete" data-id="${esc(group.batchId)}">حذف گروهی</button>
       </div>
     </div>`;
   };
+  const renderEntry=e=>e.kind==='batch'?renderBatch(e):renderSingle(e.item);
   let h=header;
   h+=`<div class="ghead"><b>در انتظار</b><i></i><span>${fa(pending.length)} کار</span></div>`;
-  h+=pending.length?`<div class="list">${pending.map(renderCard).join('')}</div>`:'<div class="empty">همه ارجاع‌ها انجام شده‌اند.</div>';
+  h+=pending.length?`<div class="list">${pending.map(renderEntry).join('')}</div>`:'<div class="empty">همه ارجاع‌ها انجام شده‌اند.</div>';
   h+=`<div class="ghead"><b>انجام‌شده</b><i></i><span>${fa(done.length)} کار</span></div>`;
-  h+=done.length?`<div class="list">${done.map(renderCard).join('')}</div>`:'<div class="empty">هنوز کار انجام‌شده‌ای نیست.</div>';
+  h+=done.length?`<div class="list">${done.map(renderEntry).join('')}</div>`:'<div class="empty">هنوز کار انجام‌شده‌ای نیست.</div>';
   return h;
 }
 
@@ -1498,23 +1841,31 @@ function applyOutboxReschedule(rawId,btn){
   });
 }
 
-function openOutboxEditPicker(rawId){
-  const teamState=typeof TEAM!=='undefined'?TEAM:null;
-  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
-  if(!d)return;
+function openOutboxEditModal({heading,sample,onSave,successMsg}){
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
-  pkbx.innerHTML=`<h4>ویرایش ارجاع</h4>
+  const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))
+    ? TEAM.teamProjects.filter(p=>p.teamId===sample.teamId)
+    : [];
+  const projField=teamProjects.length
+    ? `<label for="outbox-edit-project">پروژه تیمی</label>
+       <select id="outbox-edit-project" class="team-input">
+         <option value="">بدون پروژه</option>
+         ${teamProjects.map(p=>`<option value="${esc(p.id)}" ${sample.projectId===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}
+       </select>`
+    : '';
+  pkbx.innerHTML=`<h4>${heading}</h4>
     <div class="decision-custom" style="border-top:0;padding-top:0;margin-top:0">
       <label for="outbox-edit-title">عنوان</label>
-      <input id="outbox-edit-title" class="team-input" value="${esc(d.title||'')}">
+      <input id="outbox-edit-title" class="team-input" value="${esc(sample.title||'')}">
       <label for="outbox-edit-date">تاریخ</label>
-      <input id="outbox-edit-date" class="team-input" type="date" value="${esc(d.date||TODAY())}">
+      <input id="outbox-edit-date" class="team-input" type="date" value="${esc(sample.date||TODAY())}">
       <label for="outbox-edit-time">ساعت (اختیاری)</label>
-      <input id="outbox-edit-time" class="team-input" type="time" step="60" value="${esc(d.time||'')}">
+      <input id="outbox-edit-time" class="team-input" type="time" step="60" value="${esc(sample.time||'')}">
       <label for="outbox-edit-priority">اولویت</label>
       <select id="outbox-edit-priority" class="team-input">
-        ${PRI.map((label,i)=>`<option value="${i}" ${toClientPriority(d.priority)===i?'selected':''}>${label}</option>`).join('')}
+        ${PRI.map((label,i)=>`<option value="${i}" ${toClientPriority(sample.priority)===i?'selected':''}>${label}</option>`).join('')}
       </select>
+      ${projField}
       <div class="clarify-actions">
         <button type="button" id="outbox-edit-cancel">انصراف</button>
         <button type="button" id="outbox-edit-save">ذخیره تغییرات</button>
@@ -1522,20 +1873,21 @@ function openOutboxEditPicker(rawId){
     </div>`;
   pkbx.querySelector('#outbox-edit-cancel').onclick=()=>pk.classList.remove('show');
   pkbx.querySelector('#outbox-edit-save').onclick=()=>{
-    if(typeof updateDelegation!=='function')return;
     const title=pkbx.querySelector('#outbox-edit-title').value.trim();
-    const date=pkbx.querySelector('#outbox-edit-date').value||d.date;
+    const date=pkbx.querySelector('#outbox-edit-date').value||sample.date;
     const time=pkbx.querySelector('#outbox-edit-time').value||null;
     const priority=Number(pkbx.querySelector('#outbox-edit-priority').value);
+    const projEl=pkbx.querySelector('#outbox-edit-project');
     if(!title){toast('عنوان کار نمی‌تواند خالی باشد.',2500);return}
     const saveBtn=pkbx.querySelector('#outbox-edit-save');
     saveBtn.disabled=true;
     const patch={title,date,time,priority};
     if(time&&typeof slotOfTime==='function')patch.slot=slotOfTime(time);
-    Promise.resolve(updateDelegation(d.id,patch)).then(()=>{
+    if(projEl)patch.projectId=projEl.value||null;
+    Promise.resolve(onSave(patch)).then(()=>{
       saveBtn.disabled=false;
       pk.classList.remove('show');
-      toast('ارجاع به‌روزرسانی شد.',3000);
+      toast(successMsg,3000);
     }).catch(()=>{
       saveBtn.disabled=false;
       toast('ذخیره تغییرات انجام نشد؛ اتصال را بررسی کن.',4000);
@@ -1544,32 +1896,76 @@ function openOutboxEditPicker(rawId){
   pk.classList.add('show');
 }
 
-function openOutboxDeletePicker(rawId){
+function openOutboxEditPicker(rawId){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
-  if(!d)return;
+  if(!d||typeof updateDelegation!=='function')return;
+  openOutboxEditModal({
+    heading:'ویرایش ارجاع',
+    sample:d,
+    onSave:patch=>updateDelegation(d.id,patch),
+    successMsg:'ارجاع به‌روزرسانی شد.',
+  });
+}
+
+function openOutboxBatchEditPicker(batchId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const items=(teamState?.outbox||[]).filter(item=>String(item.batchId||'')===String(batchId));
+  if(!items.length||typeof updateDelegationBatch!=='function')return;
+  openOutboxEditModal({
+    heading:'ویرایش ارجاع گروهی',
+    sample:items[0],
+    onSave:patch=>updateDelegationBatch(batchId,patch),
+    successMsg:'ارجاع گروهی به‌روزرسانی شد.',
+  });
+}
+
+function openOutboxDeleteModal({heading,note,onConfirm,successMsg}){
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
-  pkbx.innerHTML=`<h4>حذف این ارجاع؟</h4>
-    <p class="clarify-note">«${esc(d.title)}» از فهرست ${esc(d.toName||'گیرنده')} هم حذف می‌شود.</p>
+  pkbx.innerHTML=`<h4>${heading}</h4>
+    <p class="clarify-note">${note}</p>
     <div class="clarify-actions">
       <button type="button" id="outbox-delete-cancel">انصراف</button>
       <button type="button" id="outbox-delete-confirm">حذف ارجاع</button>
     </div>`;
   pkbx.querySelector('#outbox-delete-cancel').onclick=()=>pk.classList.remove('show');
   pkbx.querySelector('#outbox-delete-confirm').onclick=()=>{
-    if(typeof deleteDelegation!=='function')return;
     const btn=pkbx.querySelector('#outbox-delete-confirm');
     btn.disabled=true;
-    Promise.resolve(deleteDelegation(d.id)).then(()=>{
+    Promise.resolve(onConfirm()).then(()=>{
       btn.disabled=false;
       pk.classList.remove('show');
-      toast('ارجاع حذف شد.',3000);
+      toast(successMsg,3000);
     }).catch(()=>{
       btn.disabled=false;
       toast('حذف ارجاع انجام نشد؛ اتصال را بررسی کن.',4000);
     });
   };
   pk.classList.add('show');
+}
+
+function openOutboxDeletePicker(rawId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d||typeof deleteDelegation!=='function')return;
+  openOutboxDeleteModal({
+    heading:'حذف این ارجاع؟',
+    note:`«${esc(d.title)}» از فهرست ${esc(d.toName||'گیرنده')} هم حذف می‌شود.`,
+    onConfirm:()=>deleteDelegation(d.id),
+    successMsg:'ارجاع حذف شد.',
+  });
+}
+
+function openOutboxBatchDeletePicker(batchId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const items=(teamState?.outbox||[]).filter(item=>String(item.batchId||'')===String(batchId));
+  if(!items.length||typeof deleteDelegationBatch!=='function')return;
+  openOutboxDeleteModal({
+    heading:'حذف این ارجاع گروهی؟',
+    note:`«${esc(items[0].title)}» برای هر ${fa(items.length)} عضو تیم حذف می‌شود.`,
+    onConfirm:()=>deleteDelegationBatch(batchId),
+    successMsg:'ارجاع گروهی حذف شد.',
+  });
 }
 
 function teamManageView(){
@@ -1682,11 +2078,28 @@ function teamManageView(){
       <button type="button" id="team-join-btn" class="team-primary">پیوستن</button>
     </div>
   </section>`;
+  const teamProjects=Array.isArray(teamState.teamProjects)?teamState.teamProjects:[];
   const teamCards=teams.length
     ? teams.map(team=>{
-        const members=(Array.isArray(team.members)?team.members:[]).map(m=>esc(m.displayName)).filter(Boolean);
+        const membersList=(Array.isArray(team.members)?team.members:[]).filter(m=>m&&m.displayName);
+        const isCreator=Boolean(team.createdBy&&teamState.user?.id&&team.createdBy===teamState.user.id);
+        const myMember=membersList.find(m=>m.userId===teamState.user?.id);
+        const isLead=Boolean(myMember?.isLead);
+        const tProjects=teamProjects.filter(p=>p.teamId===team.id);
+        const memberRows=membersList.length
+          ? membersList.map(m=>`<div class="team-member-row">
+              <span class="team-member-name">${esc(m.displayName)}${m.isLead?' <span class="chip c-inf team-lead-badge">سرتیم</span>':''}</span>
+              ${isCreator?`<button type="button" class="b-nu team-lead-toggle" data-act="toggleTeamLead" data-team="${esc(team.id)}" data-user="${esc(m.userId)}" data-lead="${m.isLead?'0':'1'}" data-id="0">${m.isLead?'حذف سرتیم':'تعیین سرتیم'}</button>`:''}
+            </div>`).join('')
+          : '<div class="team-members">هنوز عضو دیگری نیست.</div>';
+        const projectRows=tProjects.length
+          ? tProjects.map(p=>`<div class="team-project-item">
+              <span class="team-project-label"><i class="project-color-dot" style="--project-color:${projectColor(p.color)}" aria-hidden="true"></i><span>${esc(p.name)}</span></span>
+              ${isLead?`<button type="button" class="b-drop team-project-del" data-act="deleteTeamProject" data-team="${esc(team.id)}" data-project="${esc(p.id)}" data-id="0">حذف</button>`:''}
+            </div>`).join('')
+          : '<div class="team-members">هنوز پروژه تیمی ثبت نشده است.</div>';
         return `<div class="team-card">
-          <div class="team-item-head"><b>${esc(team.name)}</b><span>${fa(members.length)} عضو</span></div>
+          <div class="team-item-head"><b>${esc(team.name)}</b><span>${fa(membersList.length)} عضو</span></div>
           <div class="team-invite-row">
             <span>کد دعوت: <code dir="ltr">${esc(team.inviteCode||'')}</code></span>
             <div class="team-invite-btns">
@@ -1694,7 +2107,12 @@ function teamManageView(){
               <button type="button" class="b-gold" data-act="copyInviteLink" data-copy="${esc(team.inviteCode||'')}" data-id="0">کپی لینک دعوت</button>
             </div>
           </div>
-          <div class="team-members">${members.length?'اعضا: '+members.join('، '):'هنوز عضو دیگری نیست.'}</div>
+          <div class="team-members-list">${memberRows}</div>
+          <div class="team-projects-section">
+            <div class="team-projects-head"><span>پروژه‌های تیم</span></div>
+            <div class="team-projects-list">${projectRows}</div>
+            ${isLead?`<div class="team-inline-form team-project-form"><input id="team-project-name-${esc(team.id)}" data-team-project-input="${esc(team.id)}" placeholder="نام پروژه جدید"><button type="button" class="team-primary" data-act="createTeamProject" data-team="${esc(team.id)}" data-id="0">افزودن پروژه</button></div>`:''}
+          </div>
         </div>`;
       }).join('')
     : '<div class="empty">هنوز عضو هیچ تیمی نیستی. یک تیم بساز یا با کد دعوت عضو شو.</div>';

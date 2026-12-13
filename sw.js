@@ -29,6 +29,10 @@ async function showDelegationNotification(data) {
     title = `پیشنهاد تغییر زمان از طرف ${data.toName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-done') {
     title = `انجام کار توسط ${data.toName || 'هم‌تیمی'}`;
+  } else if (data.type === 'delegation-updated') {
+    title = 'به‌روزرسانی کار تیمی';
+  } else if (data.type === 'delegation-deleted') {
+    title = 'لغو کار تیمی';
   } else if (data.type === 'team-joined') {
     title = 'عضو جدید در تیم';
     body = `${data.memberName || 'هم‌تیمی'} به تیم ${data.teamName || ''} پیوست`;
@@ -67,7 +71,7 @@ async function showDelegationNotification(data) {
 async function showReminder(event) {
   let data;
   try { data = event.data?.json() || {}; } catch { return; }
-  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'team-joined') {
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined') {
     return showDelegationNotification(data);
   }
   const {due, minutes:stage} = data;

@@ -127,6 +127,13 @@ class MockElement {
     this.children.push(node);
     return node;
   }
+  insertBefore(node, refNode) {
+    node.parentNode = this;
+    const idx = refNode ? this.children.indexOf(refNode) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, node);
+    else this.children.push(node);
+    return node;
+  }
   replaceChildren(...nodes) {
     this.children = [];
     nodes.forEach(n => this.appendChild(n));
@@ -204,6 +211,8 @@ class MockElement {
     let s = sel.trim();
     if (!s) return false;
     const attrMatches = [];
+    let requireChecked = false;
+    s = s.replace(/:checked\b/g, () => { requireChecked = true; return ''; });
     s = s.replace(/\[([^\]=]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/g, (_, name, v1, v2, v3) => {
       attrMatches.push({ name: name.trim(), val: v1 ?? v2 ?? v3 ?? null });
       return '';
@@ -226,6 +235,7 @@ class MockElement {
         return false;
       }
     }
+    if (requireChecked && !this.checked) return false;
     return true;
   }
   matchesSelectorChain(chain) {
@@ -306,6 +316,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
             user: initialTeam.user || null,
             teams: initialTeam.teams || [],
             teammates: initialTeam.teammates || [],
+            teamProjects: initialTeam.teamProjects || [],
           };
         },
       };
@@ -611,6 +622,7 @@ test('capture sheet detects teammate, handles disambiguation, submits delegation
   });
 
   // 1. Default chip is برای خودم and [data-f="project"] is present
+  await new Promise(r => setTimeout(r, 10));
   h.eval('S.tasks = []; openSheet();');
   const assigneeChip = () => h.doc.querySelector('[data-f="assignee"]');
   assert.ok(assigneeChip());
@@ -1129,6 +1141,7 @@ test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates 
   });
 
   await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 10));
   h.eval('S.tab = 10; render();');
   const editBtn = h.doc.querySelector('[data-act="outboxEdit"][data-id="out-edit-1"]');
   assert.ok(editBtn);
@@ -1321,4 +1334,333 @@ test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s pollin
   poll.fn();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(countSyncs(), base + 5);
+});
+
+test('capture sheet picks کل تیم, toggles خودم هم هستم, attaches team project, and submits broadcast + personal team project', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [
+        {
+          id: 't1', name: 'AI', inviteCode: 'AI1',
+          members: [
+            { userId: 'u0', displayName: 'مدیر', isLead: true },
+            { userId: 'u1', displayName: 'عباسی', isLead: false },
+            { userId: 'u2', displayName: 'کریمی', isLead: false },
+          ],
+        },
+      ],
+      teammates: [
+        { userId: 'u1', displayName: 'عباسی', teamId: 't1', teamName: 'AI' },
+        { userId: 'u2', displayName: 'کریمی', teamId: 't1', teamName: 'AI' },
+      ],
+      teamProjects: [
+        { id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' },
+      ],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const delegations = [
+          { id: 'd-b1', batchId: 'batch-99', teamId: body.teamId, teamName: 'AI', fromUserId: 'u0', fromName: 'مدیر', toUserId: 'u1', toName: 'عباسی', projectId: body.projectId || null, projectName: body.projectId ? 'مدل پایه' : null, projectColor: body.projectId ? '#b8d5fa' : null, title: body.title, note: body.note, date: body.date, time: body.time, slot: body.slot, priority: body.priority, status: 'pending' },
+          { id: 'd-b2', batchId: 'batch-99', teamId: body.teamId, teamName: 'AI', fromUserId: 'u0', fromName: 'مدیر', toUserId: 'u2', toName: 'کریمی', projectId: body.projectId || null, projectName: body.projectId ? 'مدل پایه' : null, projectColor: body.projectId ? '#b8d5fa' : null, title: body.title, note: body.note, date: body.date, time: body.time, slot: body.slot, priority: body.priority, status: 'pending' },
+        ];
+        return { ok: true, status: 201, async json() { return { batchId: 'batch-99', delegations, delegation: delegations[0] }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+  h.eval('S.tasks = []; openSheet();');
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه اسکرام فردا ساعت 10';
+  draft.dispatchEvent('input');
+
+  // Open assignee picker and pick کل تیم AI
+  h.doc.querySelector('[data-f="assignee"]').click();
+  const teamBtn = h.doc.querySelector('#pick [data-assignee-team-idx="0"]');
+  assert.ok(teamBtn, 'team broadcast option should appear in assignee picker');
+  assert.match(teamBtn.textContent, /کل تیم AI/);
+  teamBtn.click();
+
+  assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't1');
+  assert.match(h.doc.querySelector('[data-f="assignee"]').textContent, /کل تیم AI/);
+
+  // Toggle خودم هم هستم
+  const selfToggle = h.doc.querySelector('[data-f="includeSelf"]');
+  assert.ok(selfToggle, 'خودم هم هستم toggle should appear when whole team selected');
+  assert.equal(h.eval('S.sheetIncludeSelf'), false);
+  selfToggle.click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+
+  // Attach team project
+  const projBtn = h.doc.querySelector('[data-f="project"]');
+  assert.ok(projBtn, 'team project chip should appear for team with projects');
+  projBtn.click();
+  const tpChoice = h.doc.querySelector('#pick [data-team-project-id="tp1"]');
+  assert.ok(tpChoice, 'team project option should appear in picker');
+  tpChoice.click();
+  assert.match(h.doc.querySelector('[data-f="project"]').textContent, /مدل پایه/);
+
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const post = h.requests.find(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
+  assert.ok(post, 'POST /team/delegations should be called');
+  assert.equal(post.body.toTeam, true);
+  assert.equal(post.body.teamId, 't1');
+  assert.equal(post.body.projectId, 'tp1');
+  assert.equal(h.eval('S.tasks.length'), 1, 'includeSelf adds local task');
+  assert.equal(h.eval('S.tasks[0].meta.teamProject.id'), 'tp1');
+  assert.equal(h.eval('S.tasks[0].meta.project'), undefined);
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), false);
+
+  // Auto-detect با تیم AI sets includeSelf=true automatically
+  h.eval('openSheet();');
+  draft.value = 'مرور اسپرینت با تیم AI فردا';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't1');
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+
+  // Personal task can select team project via #project-picker
+  h.eval('openSheet();');
+  draft.value = 'تحقیق شخصی فردا';
+  draft.dispatchEvent('input');
+  h.doc.querySelector('[data-f="assignee"]').click();
+  h.doc.querySelector('#pick #assignee-self').click();
+  h.doc.querySelector('[data-f="project"]').click();
+  const teamFieldset = h.doc.querySelector('#project-team-options');
+  assert.ok(teamFieldset, '#project-team-options should render when TEAM.teamProjects is non-empty');
+  const radio = teamFieldset.querySelector('input[value="team:tp1"]');
+  assert.ok(radio);
+  h.doc.querySelector('#project-picker input[value="none"]').checked = false;
+  radio.checked = true;
+  teamFieldset.dispatchEvent('change');
+  h.doc.querySelector('#project-picker form').dispatchEvent('submit');
+  assert.equal(h.eval('S.sheetTeamProject?.id'), 'tp1');
+  h.doc.getElementById('submit').click();
+  assert.equal(h.eval('S.tasks.length'), 2);
+  assert.equal(h.eval('S.tasks[1].meta.teamProject.id'), 'tp1');
+  assert.equal(h.eval('S.tasks[1].meta.project'), undefined);
+});
+
+test('outboxView groups batchId into one team card with per-member status, reschedule, batch edit, and batch delete', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const nextDate = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u0', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'AI', inviteCode: 'AI1', members: [] }],
+      teammates: [],
+      teamProjects: [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' }],
+      inbox: [],
+      outbox: [
+        { id: 'b1-1', batchId: 'batch-1', teamId: 't1', teamName: 'AI', projectId: 'tp1', projectName: 'مدل پایه', projectColor: '#b8d5fa', fromUserId: 'u0', toUserId: 'u1', toName: 'عباسی', title: 'جلسه اسکرام', date: today, time: '10:00', slot: 0, priority: 1, status: 'done' },
+        { id: 'b1-2', batchId: 'batch-1', teamId: 't1', teamName: 'AI', projectId: 'tp1', projectName: 'مدل پایه', projectColor: '#b8d5fa', fromUserId: 'u0', toUserId: 'u2', toName: 'کریمی', title: 'جلسه اسکرام', date: today, time: '10:00', slot: 0, priority: 1, status: 'pending', rescheduleDate: nextDate, rescheduleTime: '12:00', rescheduleNote: 'تداخل دارم', rescheduleAt: '2026-12-13T08:00:00Z' },
+        { id: 'b1-3', batchId: 'batch-1', teamId: 't1', teamName: 'AI', projectId: 'tp1', projectName: 'مدل پایه', projectColor: '#b8d5fa', fromUserId: 'u0', toUserId: 'u3', toName: 'رضایی', title: 'جلسه اسکرام', date: today, time: '10:00', slot: 0, priority: 1, status: 'pending' },
+      ],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/batch/batch-1') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              batchId: 'batch-1',
+              delegations: [
+                { id: 'b1-1', batchId: 'batch-1', teamId: 't1', teamName: 'AI', toUserId: 'u1', toName: 'عباسی', title: body.title, date: body.date, time: body.time, slot: body.slot ?? 1, priority: body.priority ?? 1, status: 'done' },
+                { id: 'b1-2', batchId: 'batch-1', teamId: 't1', teamName: 'AI', toUserId: 'u2', toName: 'کریمی', title: body.title, date: body.date, time: body.time, slot: body.slot ?? 1, priority: body.priority ?? 1, status: 'pending' },
+                { id: 'b1-3', batchId: 'batch-1', teamId: 't1', teamName: 'AI', toUserId: 'u3', toName: 'رضایی', title: body.title, date: body.date, time: body.time, slot: body.slot ?? 1, priority: body.priority ?? 1, status: 'pending' },
+              ],
+            };
+          },
+        };
+      }
+      if (url.includes('/team/delegations/batch/batch-1') && opts.method === 'DELETE') {
+        return { ok: true, status: 200, async json() { return { ok: true, deleted: 3 }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+  h.eval('S.tab = 10; render();');
+  const cards = h.doc.querySelectorAll('.outbox-batch-card');
+  assert.equal(cards.length, 1, '3-member batch must render as one grouped card');
+  const text = cards[0].textContent;
+  assert.match(text, /تیم AI/);
+  assert.match(text, /۳ نفر/);
+  assert.match(text, /عباسی\s*✓/);
+  assert.match(text, /کریمی\s*⏳/);
+  assert.match(text, /رضایی\s*⏳/);
+  assert.match(text, /تداخل دارم/);
+  assert.ok(cards[0].querySelector('[data-act="outboxApplyReschedule"][data-id="b1-2"]'));
+
+  // Batch edit
+  cards[0].querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-edit-title').value = 'جلسه اسکرام جدید';
+  pick.querySelector('#outbox-edit-save').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.url.includes('/team/delegations/batch/batch-1') && r.method === 'PATCH' && r.body.title === 'جلسه اسکرام جدید'));
+  assert.equal(h.eval('TEAM.outbox[0].title'), 'جلسه اسکرام جدید');
+
+  // Batch delete
+  h.doc.querySelector('[data-act="outboxBatchDelete"][data-id="batch-1"]').click();
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.url.includes('/team/delegations/batch/batch-1') && r.method === 'DELETE'));
+  assert.equal(h.eval('TEAM.outbox.length'), 0);
+});
+
+test('teamManageView shows سرتیم toggle for creator and project create/delete for leads only', async () => {
+  // Creator who is also lead
+  const hLead = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{
+        id: 't1',
+        name: 'AI',
+        createdBy: 'u1',
+        inviteCode: 'AI1',
+        members: [
+          { userId: 'u1', displayName: 'مدیر', isLead: true },
+          { userId: 'u2', displayName: 'عباسی', isLead: false },
+        ],
+      }],
+      teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' }],
+      teamProjects: [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل ۱', color: '#b8d5fa' }],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/team/teams/t1/members/u2') && opts.method === 'PATCH') {
+        return { ok: true, status: 200, async json() { return { member: { teamId: 't1', userId: 'u2', isLead: body.isLead } }; } };
+      }
+      if (url.endsWith('/team/teams/t1/projects') && opts.method === 'POST') {
+        return { ok: true, status: 201, async json() { return { project: { id: 'tp2', teamId: 't1', teamName: 'AI', name: body.name, color: body.color || '#ffb3ba' } }; } };
+      }
+      if (url.endsWith('/team/teams/t1/projects/tp1') && opts.method === 'DELETE') {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+  hLead.eval('S.tab = 11; render();');
+  const toggleBtn = hLead.doc.querySelector('[data-act="toggleTeamLead"][data-team="t1"][data-user="u2"]');
+  assert.ok(toggleBtn, 'creator should see سرتیم toggle for members');
+  toggleBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(hLead.eval("TEAM.teams[0].members.find(m => m.userId === 'u2').isLead"), true);
+
+  const projInput = hLead.doc.getElementById('team-project-name-t1');
+  const projAdd = hLead.doc.querySelector('[data-act="createTeamProject"][data-team="t1"]');
+  assert.ok(projInput && projAdd, 'lead should see inline team project creation controls');
+  projInput.value = 'مدل ۲';
+  projAdd.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(hLead.eval("TEAM.teamProjects.some(p => p.id === 'tp2')"), true);
+
+  const projDel = hLead.doc.querySelector('[data-act="deleteTeamProject"][data-team="t1"][data-project="tp1"]');
+  assert.ok(projDel, 'lead should see delete button on team projects');
+  projDel.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(hLead.eval("TEAM.teamProjects.some(p => p.id === 'tp1')"), false);
+
+  // Non-creator, non-lead member sees projects read-only without toggles or add/delete
+  const hMember = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'عباسی' },
+      token: 'tok-2',
+      recoveryCode: 'REC2',
+      teams: [{
+        id: 't1',
+        name: 'AI',
+        createdBy: 'u1',
+        inviteCode: 'AI1',
+        members: [
+          { userId: 'u1', displayName: 'مدیر', isLead: true },
+          { userId: 'u2', displayName: 'عباسی', isLead: false },
+        ],
+      }],
+      teammates: [{ userId: 'u1', displayName: 'مدیر', teamId: 't1', teamName: 'AI' }],
+      teamProjects: [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل ۱', color: '#b8d5fa' }],
+      inbox: [],
+      outbox: [],
+    },
+  });
+
+  hMember.eval('S.tab = 11; render();');
+  const memberView = hMember.doc.getElementById('view');
+  assert.match(memberView.textContent, /سرتیم/);
+  assert.match(memberView.textContent, /مدل ۱/);
+  assert.equal(memberView.querySelector('[data-act="toggleTeamLead"]'), null);
+  assert.equal(memberView.querySelector('[data-act="createTeamProject"]'), null);
+  assert.equal(memberView.querySelector('[data-act="deleteTeamProject"]'), null);
+});
+
+test('projectView groups both personal and delegated tasks under shared team projects', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u2', displayName: 'سارا' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [{ id: 't1', name: 'AI', inviteCode: 'AI1', members: [] }],
+      teammates: [],
+      teamProjects: [{ id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' }],
+      inbox: [{
+        id: 'del-proj-1',
+        teamId: 't1',
+        teamName: 'AI',
+        projectId: 'tp1',
+        projectName: 'مدل پایه',
+        projectColor: '#b8d5fa',
+        fromUserId: 'u1',
+        fromName: 'مدیر',
+        toUserId: 'u2',
+        toName: 'سارا',
+        title: 'ارزیابی مدل ارجاع‌شده',
+        date: today,
+        slot: 1,
+        priority: 1,
+        status: 'pending',
+      }],
+      outbox: [],
+    },
+  });
+
+  h.eval(`
+    S.space = 'work';
+    S.tab = 4;
+    S.projects = [{ id: 'p-own', name: 'شخصی کاری', parentId: null, color: '#ffb3ba' }];
+    S.tasks = [
+      { id: 1, title: 'کار شخصی پروژه تیمی', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', teamProject: { id: 'tp1', teamId: 't1', teamName: 'AI', name: 'مدل پایه', color: '#b8d5fa' } } },
+      { id: 2, title: 'کار پروژه شخصی', c: 4, p: 1, s: 1, date: '${today}', done: false, meta: { domain: 'work', project: 'p-own' } }
+    ];
+    render();
+  `);
+
+  const view = h.doc.getElementById('view');
+  assert.match(view.textContent, /پروژه‌های تیمی/);
+  const teamGroup = view.querySelector('.team-project-group');
+  assert.ok(teamGroup, 'team project group should render');
+  assert.match(teamGroup.textContent, /مدل پایه/);
+  assert.match(teamGroup.textContent, /AI/);
+  assert.match(teamGroup.textContent, /کار شخصی پروژه تیمی/);
+  assert.match(teamGroup.textContent, /ارزیابی مدل ارجاع‌شده/);
+  assert.doesNotMatch(teamGroup.textContent, /کار پروژه شخصی/);
 });
