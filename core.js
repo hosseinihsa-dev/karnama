@@ -949,6 +949,33 @@ const T_WORDS=['پس فردا','پس‌فردا','امروز','فردا','امش
   'هفته دیگه','هفته‌ی دیگه','هفته بعد','هفته‌ی بعد','هفته آینده','هفته‌ی آینده',
   'خیلی فوری','فوری','خیلی مهم','مهمه','ددلاین','سریع','حتما','حتماً',
   'شنبه','یکشنبه','یک شنبه','دوشنبه','دو شنبه','سه‌شنبه','سه شنبه','چهارشنبه','چهار شنبه','پنجشنبه','پنج‌شنبه','پنج شنبه','جمعه'];
+function stripTitleScheduleTokens(raw,strippedAssignee){
+  let t=String(raw||'');
+  T_KILL.forEach(r=>{t=t.replace(r,'')});
+  t=t.replace(/(^|\s)(یادم\s*(?:بنداز|بیار)(?:\s*که)?|یادآوریم\s*کن(?:\s*که)?|یادآوری\s*کن(?:\s*که)?)(?=\s|$)/g,' ');
+  t=t.replace(/ساعت\s*[\d۰-۹٠-٩]+([:.٫][\d۰-۹٠-٩]+)?/g,' ');
+  t=t.replace(/(?<![\p{L}\p{N}])[\d۰-۹٠-٩]{1,2}[:٫][\d۰-۹٠-٩]{2}(?![\p{L}\p{N}])/gu,' ');
+  const dateHit=typeof TODAY==='function'?readJalaliDateMatch(t,TODAY()):null;
+  if(dateHit&&dateHit.end>dateHit.start){
+    t=t.slice(0,dateHit.start)+' '+t.slice(dateHit.end);
+  }
+  t=t.replace(/تا\s*(آخر|پایان)\s*(این\s*)?(ماه|هفته)/g,' ');
+  t=t.replace(/تا\s*[\d۰-۹]{1,3}\s*(روز|هفته|ماه)\s*(دیگه|بعد|آینده)?/g,' ');
+  T_WORDS.slice().sort((a,b)=>b.length-a.length).forEach(w=>{t=t.split(w).join(' ')});
+  t=t.replace(/(^|\s)(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعته|ساعت|دقیقه‌ای|دقیقه|دقه)(?=\s|$)/g,' ');
+  const clockHit=scanClockMatch(t);
+  if(clockHit&&clockHit.end>clockHit.start){
+    t=t.slice(0,clockHit.start)+' '+t.slice(clockHit.end);
+  }
+  t=t.replace(/(^|\s)هر(\s|$)/g,' ');
+  t=t.replace(/\s+/g,' ').replace(/^[\s,،.\-–—]+|[\s,،.\-–—]+$/g,'');
+  t=t.replace(/^(که|را|رو|در|به|از)\s+/,'');
+  t=t.replace(/\s+(از|در|به|روز|تاریخ)\s*$/,'');
+  if(strippedAssignee){
+    t=t.replace(/\s+ثبت\s*کن(?:ید)?\s*$/,'').replace(/\s+(?:را|رو|با)\s*$/,'').trim();
+  }
+  return t.trim();
+}
 function titleFrom(text,teammates,teams){
   let source=String(text||'');
   let strippedAssignee=false;
@@ -989,12 +1016,23 @@ function titleFrom(text,teammates,teams){
     }
   }
   const raw=source.replace(/\s+/g,' ').trim();
-  const person=raw.match(/(?:با\s+)?((?:آقای|خانم|دکتر|مهندس|استاد)\s+[آ-ی‌]+)/);
-  if(person&&/تماس|زنگ/.test(raw)){
-    let topic=(raw.match(/(?:درباره|راجع\s*به)\s+(.+)/)||[])[1]||'';
-    topic=topic.replace(/\s+(?:صحبت|هماهنگ|سؤال|سوال|پرس‌وجو)\s*(?:کنم|بکنم|داشته باشم)?\s*$/,'').replace(/^(?:مبلغ\s+نهایی\s+|موضوع\s+)/,'').trim();
-    topic=topic.split(' ').slice(0,4).join(' ');
-    return `تماس با ${person[1]}${topic?' درباره '+topic:''}`;
+  const sepMatch=raw.match(/(?:\s+و)?\s+(?:درباره|راجع\s*به|در\s*مورد|برای|(?:به\s+)?جهت|بابت|چون|وگرنه|در\s*غیر\s*این\s*صورت)(?=\s)/);
+  const callHead=sepMatch?raw.slice(0,sepMatch.index):raw;
+  const callTail=sepMatch?raw.slice(sepMatch.index).replace(/^\s+و\s+/,' ').trim():'';
+  const person=callHead.match(/(?:تماس\s+با|زنگ\s+(?:به|با))\s+((?:آقای|خانم|دکتر|مهندس|استاد)\s+[آ-ی‌]+)/)
+    ||callHead.match(/(?:^|\s)(?:با|به)\s+((?:آقای|خانم|دکتر|مهندس|استاد)\s+[آ-ی‌]+)(?=\s+(?:[\p{L}\p{N}]+\s+){0,2}?(?:تماس|زنگ))/u);
+  if(person&&/تماس|زنگ/.test(callHead)){
+    const about=callTail.match(/^(?:درباره|راجع\s*به|در\s*مورد)\s+(.+)/);
+    if(about){
+      let topic=about[1].replace(/\s+(?:صحبت|هماهنگ|سؤال|سوال|پرس‌وجو)\s*(?:کنم|بکنم|داشته باشم)?\s*$/,'').replace(/^(?:مبلغ\s+نهایی\s+|موضوع\s+)/,'').trim();
+      topic=stripTitleScheduleTokens(topic,strippedAssignee).split(' ').filter(Boolean).slice(0,6).join(' ');
+      return `تماس با ${person[1]}${topic?' درباره '+topic:''}`;
+    }
+    if(/^(?:برای|(?:به\s+)?جهت|بابت)(?=\s)/.test(callTail)){
+      const reason=stripTitleScheduleTokens(callTail,strippedAssignee);
+      if(reason)return `تماس با ${person[1]} ${reason}`;
+    }
+    return `تماس با ${person[1]}`;
   }
   let action=raw.split(/\s+(?:چون|وگرنه|در\s+غیر\s+این\s+صورت)\s+/)[0]
     .replace(/^تا\s+(?:پس\s*فردا|فردا|امروز|(?:آخر|پایان)\s+(?:این\s+)?(?:هفته|ماه)|شنبه|یک[‌ ]?شنبه|دو[‌ ]?شنبه|سه[‌ ]?شنبه|چهار[‌ ]?شنبه|پنج[‌ ]?شنبه|جمعه)\s+/,'').trim();
@@ -1004,32 +1042,9 @@ function titleFrom(text,teammates,teams){
   if(am)return `ارسال ${am[1].trim()}`;
   am=action.match(/^(.+?)\s+(?:را|رو)\s+تحویل\s*(?:بدم|بدهم)$/);
   if(am)return `تحویل ${am[1].trim()}`;
-  let t=raw;
-  T_KILL.forEach(r=>{t=t.replace(r,'')});
-  t=t.replace(/(^|\s)(یادم\s*(?:بنداز|بیار)(?:\s*که)?|یادآوریم\s*کن(?:\s*که)?|یادآوری\s*کن(?:\s*که)?)(?=\s|$)/g,' ');
-  t=t.replace(/ساعت\s*[\d۰-۹٠-٩]+([:.٫][\d۰-۹٠-٩]+)?/g,' ');
-  t=t.replace(/(?<![\p{L}\p{N}])[\d۰-۹٠-٩]{1,2}[:٫][\d۰-۹٠-٩]{2}(?![\p{L}\p{N}])/gu,' ');
-  const dateHit=typeof TODAY==='function'?readJalaliDateMatch(t,TODAY()):null;
-  if(dateHit&&dateHit.end>dateHit.start){
-    t=t.slice(0,dateHit.start)+' '+t.slice(dateHit.end);
-  }
-  t=t.replace(/تا\s*(آخر|پایان)\s*(این\s*)?(ماه|هفته)/g,' ');
-  t=t.replace(/تا\s*[\d۰-۹]{1,3}\s*(روز|هفته|ماه)\s*(دیگه|بعد|آینده)?/g,' ');
-  T_WORDS.slice().sort((a,b)=>b.length-a.length).forEach(w=>{t=t.split(w).join(' ')});
-  t=t.replace(/(^|\s)(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعته|ساعت|دقیقه‌ای|دقیقه|دقه)(?=\s|$)/g,' ');
-  const clockHit=scanClockMatch(t);
-  if(clockHit&&clockHit.end>clockHit.start){
-    t=t.slice(0,clockHit.start)+' '+t.slice(clockHit.end);
-  }
-  t=t.replace(/(^|\s)هر(\s|$)/g,' ');
-  t=t.replace(/\s+/g,' ').replace(/^[\s,،.\-–—]+|[\s,،.\-–—]+$/g,'');
-  t=t.replace(/^(که|را|رو|در|به|از)\s+/,'');
-  t=t.replace(/\s+(از|در|به|روز|تاریخ)\s*$/,'');
-  if(strippedAssignee){
-    t=t.replace(/\s+ثبت\s*کن(?:ید)?\s*$/,'').replace(/\s+(?:را|رو|با)\s*$/,'').trim();
-  }
+  let t=stripTitleScheduleTokens(raw,strippedAssignee);
   const w=t.split(' ').filter(Boolean);
-  if(w.length>8)t=w.slice(0,8).join(' ')+'…';
+  if(w.length>12)t=w.slice(0,12).join(' ')+'…';
   t=t.trim();
   return t.length>=3?t:(raw||String(text||'').trim()).slice(0,60);
 }

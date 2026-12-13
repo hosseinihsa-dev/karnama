@@ -421,3 +421,30 @@ test('teamMention handles generic team phrases (برای همه تیم، برا�
   // Title strips generic team phrase cleanly
   assert.equal(ctx.titleFrom('جلسه اسکرام برای همه تیم فردا 18', [], singleTeam), 'جلسه اسکرام');
 });
+
+test('titleFrom keeps primary contact target when purpose or topic mentions another honorific person', () => {
+  assert.equal(
+    ctx.titleFrom('فردا تماس با سید مساعد برای هماهنگی با آقای گلکار'),
+    'تماس با سید مساعد برای هماهنگی با آقای گلکار'
+  );
+  assert.equal(
+    ctx.titleFrom('فردا تماس با سید مساعد به جهت هماهنگی با آقای گلکار'),
+    'تماس با سید مساعد به جهت هماهنگی با آقای گلکار'
+  );
+  assert.equal(
+    ctx.titleFrom('فردا تماس با سید مساعد درباره آقای گلکار'),
+    'تماس با سید مساعد درباره آقای گلکار'
+  );
+  assert.equal(
+    ctx.titleFrom('فردا تماس با آقای حسینی برای هماهنگی با آقای گلکار ساعت ۱۴'),
+    'تماس با آقای حسینی برای هماهنگی با آقای گلکار'
+  );
+  assert.equal(
+    ctx.titleFrom('فردا با آقای حسینی تماس بگیرم برای هماهنگی با آقای گلکار'),
+    'تماس با آقای حسینی برای هماهنگی با آقای گلکار'
+  );
+  assert.equal(
+    ctx.titleFrom('با مدیر تماس بگیرم چون آقای گلکار منتظره'),
+    'با مدیر تماس بگیرم چون آقای گلکار منتظره'
+  );
+});
