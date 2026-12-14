@@ -1134,15 +1134,12 @@ function followupRetryPicker(task){
     calendar+='</div>';
     pkbx.innerHTML=`<div class="clarify-kicker">پیگیری نوبت ${fa(nextRound)}</div>
       <h4>زمان پیگیری «${esc(task.title)}»</h4>
-      <div class="defer-calendar"><p class="defer-selected">${selectedLabel}</p>
-        <div class="date-quick"><button type="button" data-fup-day="${tomorrow}" class="${pickDate===tomorrow?'on':''}">فردا</button></div>
+      <div class="defer-calendar followup-calendar"><p class="defer-selected">${selectedLabel}</p>
         <div class="mhead"><button type="button" class="mnav" data-fup-month="${addDays(first,-1)}" aria-label="ماه قبل">›</button><b>${JM[parts.m-1]}</b><button type="button" class="mnav" data-fup-month="${addDays(last,1)}" aria-label="ماه بعد">‹</button></div>${calendar}
       </div>
-      <div class="decision-custom">
-        <label for="followup-time">ساعت پیگیری (اختیاری)</label>
-        <input id="followup-time" class="team-input" type="time" step="60" value="${esc(pickTime)}">
-        <label for="followup-note">یادداشت کوتاه (اختیاری)</label>
-        <textarea id="followup-note" rows="2" placeholder="مثلاً جواب نداد، دوباره پیگیری کنم">${esc(pickNote)}</textarea>
+      <div class="followup-fields">
+        <div class="followup-time-row"><label for="followup-time">ساعت پیگیری (اختیاری)</label><input id="followup-time" class="team-input" type="time" step="60" value="${esc(pickTime)}"></div>
+        <textarea id="followup-note" rows="1" placeholder="یادداشت کوتاه اختیاری (مثلاً جواب نداد)">${esc(pickNote)}</textarea>
         <div class="clarify-actions">
           <button type="button" id="followup-back">بازگشت</button>
           <button type="button" id="followup-save">ثبت پیگیری نوبت ${fa(nextRound)}</button>
@@ -2491,7 +2488,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v106');
+    const cache = await caches.open('karnama-v107');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

@@ -1921,8 +1921,7 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
   assert.match(pick.textContent, /نوبت ۳/);
   pick.querySelector('#followup-pick').click();
   const quickBtns = pick.querySelectorAll('[data-fup-day]');
-  assert.equal(quickBtns.length, 1, 'should show only فردا quick button above calendar');
-  assert.match(quickBtns[0].textContent, /فردا/);
+  assert.equal(quickBtns.length, 0, 'should not show فردا quick tab above calendar');
   const dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);
   assert.ok(dayCell, 'calendar should contain day3 cell');
   dayCell.click();
