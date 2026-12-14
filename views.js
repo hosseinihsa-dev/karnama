@@ -74,7 +74,7 @@ function render(){
       else if(a==='delegatedReschedule'){const t=byId(id);if(t?.meta?.delegated)delegatedReschedulePicker(t)}
       else if(a==='today'){const t=byId(id),from=t&&t.date;if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,from,TODAY(),'rescheduled');patch(id,{date:TODAY()})}}
       else if(a==='tomorrow'){const t=byId(id),to=addDays(TODAY(),1);if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,t.date,to);patch(id,{date:to,moved:(byId(id).moved||0)+1})}}
-      else if(a==='done'){const t=byId(id);if(t?.meta?.delegated){toggle(id,TODAY());return}if(t){recordTaskCompletedBehavior(t,TODAY());t.date=TODAY();t.done=true;save();askFollowupTask(t)}}
+      else if(a==='done'){const t=byId(id);if(t?.meta?.delegated){toggle(id,TODAY());return}if(t){const prevDate=t.date;recordTaskCompletedBehavior(t,TODAY());t.date=TODAY();t.done=true;save();askFollowupTask(t,{key:TODAY(),prevDate})}}
       else if(a==='drop'){const t=byId(id);if(t&&!t.meta?.delegated)removeWithUndo(id)}
       else if(a==='allToday'){overdue.filter(t=>!t.meta?.delegated).forEach(t=>{recordTaskPostponedBehavior(t,t.date,TODAY(),'rescheduled');t.date=TODAY()});save();render()}
       else if(a==='sort'){S.sort=+el.dataset.v;render()}
@@ -96,7 +96,7 @@ function render(){
         if(x){recordDecisionEvent('start',x);toast(`«${x.title}» را شروع کردی؛ وقتی تمام شد تیک انجام را بزن.`,3500)}
       }
       else if(a==='decisionReject')decisionRejectPicker(id,el.dataset.key);
-      else if(a==='decisionDone'){const x=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(t=>t.id===id&&decisionKey(t)===(el.dataset.key||decisionKey(t)))||byId(id);if(x&&x.meta&&x.meta.advisorStudy){const p=studyById(x.meta.studyId),st=p&&studyStats(p);if(p&&st.target){S.awaitingFollowup=true;addStudyProgress(p.id,st.target);askFollowupTask(x)}}else if(x)toggle(x.id,x.key||TODAY())}
+      else if(a==='decisionDone'){const x=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(t=>t.id===id&&decisionKey(t)===(el.dataset.key||decisionKey(t)))||byId(id);if(x&&x.meta&&x.meta.advisorStudy){const p=studyById(x.meta.studyId),st=p&&studyStats(p);if(p&&st.target){S.awaitingFollowup=true;addStudyProgress(p.id,st.target);askFollowupTask(x,{key:TODAY(),studyAmount:st.target})}}else if(x)toggle(x.id,x.key||TODAY())}
       else if(a==='addTask')openSheet();
       else if(a==='allTasks'){S.tab=7;S.taskMode='all';render()}
       else if(a==='taskMode'){S.taskMode=el.dataset.v;render()}
@@ -1123,7 +1123,7 @@ function createFollowupRetry(task,options={}){
   return nextTask;
 }
 
-function followupRetryPicker(task){
+function followupRetryPicker(task,undoCtx={}){
   const today=TODAY();
   const tomorrow=addDays(today,1);
   const nextRound=Math.max(1,Number(task?.meta?.followupRound)||1)+1;
@@ -1161,7 +1161,7 @@ function followupRetryPicker(task){
       pickTime=timeEl?timeEl.value:pickTime;pickNote=noteEl?noteEl.value:pickNote;
       draw(b.dataset.fupMonth);
     });
-    pkbx.querySelector('#followup-back').onclick=()=>askFollowupTask(task);
+    pkbx.querySelector('#followup-back').onclick=()=>askFollowupTask(task,undoCtx);
     pkbx.querySelector('#followup-save').onclick=()=>{
       createFollowupRetry(task,{
         date:pickDate,
@@ -1173,20 +1173,43 @@ function followupRetryPicker(task){
   draw();
 }
 
-function askFollowupTask(task){
+function askFollowupTask(task,undoCtx={}){
   S.awaitingFollowup=true;
   pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   const finish=()=>{pk._onDismiss=null;pk.classList.remove('show');S.awaitingFollowup=false;S.followupParent=null;render()};
   pk._onDismiss=finish;
   const canRetry=Boolean(task&&!task.meta?.delegated&&!task.meta?.advisorStudy);
-  const nextRound=Math.max(1,Number(task?.meta?.followupRound)||1)+1;
+  const head=`<button type="button" class="followup-undo" id="followup-undo" aria-label="برگرداندن تیک کار">×</button><h4 class="followup-title">کار انجام شد <span class="followup-check">✓</span></h4><div class="followup-task-name">${esc(task?.title||'')}</div>`;
   if(canRetry){
-    pkbx.innerHTML=`<h4>کار انجام شد ✓</h4><p>اگر به نتیجه نرسید (نوبت ${fa(nextRound)})، پیگیری بعدی را ثبت کن یا کار تازه‌ای بساز:</p><div class="followup-row"><button class="op on" id="followup-tomorrow">پیگیری فردا</button><button class="op" id="followup-pick">پیگیری روز دیگر</button></div><button class="op" id="followup-yes">کار بعدی دیگری ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>`;
+    pkbx.innerHTML=head+'<div class="followup-row"><button class="op" id="followup-tomorrow">پیگیری فردا</button><button class="op" id="followup-pick">پیگیری روز دیگر</button></div><div class="followup-row"><button class="op" id="followup-yes">ثبت کار بعدی</button><button class="op" id="followup-no">پیشنهاد بعدی</button></div>';
     pkbx.querySelector('#followup-tomorrow').onclick=()=>createFollowupRetry(task,{date:addDays(TODAY(),1)});
-    pkbx.querySelector('#followup-pick').onclick=()=>followupRetryPicker(task);
+    pkbx.querySelector('#followup-pick').onclick=()=>followupRetryPicker(task,undoCtx);
   }else{
-    pkbx.innerHTML='<h4>کار انجام شد ✓</h4><p>آیا بعد از این کار، کار دیگری می‌خواهی ثبت کنی؟</p><button class="op" id="followup-yes">بله، کار بعدی را ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>';
+    pkbx.innerHTML=head+'<div class="followup-row"><button class="op" id="followup-yes">ثبت کار بعدی</button><button class="op" id="followup-no">پیشنهاد بعدی</button></div>';
   }
+  pkbx.querySelector('#followup-undo').onclick=()=>{
+    if(task?.meta?.advisorStudy){
+      const p=studyById(task.meta.studyId);
+      const day=undoCtx.key||TODAY();
+      if(p&&p.logs&&undoCtx.studyAmount){
+        const next=(+p.logs[day]||0)-undoCtx.studyAmount;
+        if(next>0)p.logs[day]=next;else delete p.logs[day];
+        saveStudy();
+      }
+    }else if(task){
+      const base=byId(task.id)||task;
+      if(base.rep){
+        if(base.doneOn&&undoCtx.key)delete base.doneOn[undoCtx.key];
+      }else{
+        base.done=false;
+        if(undoCtx.prevDate)base.date=undoCtx.prevDate;
+      }
+      if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(base.id);
+      save();
+    }
+    finish();
+    toast('تیک کار برگشت.',2500);
+  };
   pkbx.querySelector('#followup-no').onclick=finish;
   pkbx.querySelector('#followup-yes').onclick=()=>{pk._onDismiss=null;pk.classList.remove('show');S.followupParent=task.id>0&&!task.rep&&!task.meta?.advisorStudy?task.id:null;openSheet()};
   pk.classList.add('show');
@@ -2612,7 +2635,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v109');
+    const cache = await caches.open('karnama-v110');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

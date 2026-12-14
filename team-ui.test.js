@@ -1922,12 +1922,25 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
 
   const pick = h.doc.getElementById('pick');
   assert.equal(pick.classList.contains('show'), true);
-  assert.ok(pick.querySelector('.followup-row'));
+  assert.equal(pick.querySelectorAll('.followup-row').length, 2);
+  assert.ok(pick.querySelector('.followup-title'));
+  assert.ok(pick.querySelector('.followup-check'));
+  assert.equal(pick.querySelector('.followup-task-name').textContent, 'پیگیری از فاضلی');
+  assert.ok(pick.querySelector('#followup-undo'));
+  assert.equal(pick.querySelector('#followup-tomorrow').classList.contains('on'), false);
   assert.equal(pick.querySelector('#followup-tomorrow').textContent, 'پیگیری فردا');
   assert.equal(pick.querySelector('#followup-pick').textContent, 'پیگیری روز دیگر');
-  assert.match(pick.textContent, /نوبت ۲/);
+  assert.equal(pick.querySelector('#followup-yes').textContent, 'ثبت کار بعدی');
+  assert.equal(pick.querySelector('#followup-no').textContent, 'پیشنهاد بعدی');
+  assert.doesNotMatch(pick.textContent, /نوبت/);
 
-  // 1-click tomorrow follow-up -> keeps task 100 done, adds round 2 for tomorrow
+  // Clicking × undoes accidental completion cleanly
+  pick.querySelector('#followup-undo').click();
+  assert.equal(pick.classList.contains('show'), false);
+  assert.equal(h.eval('S.tasks[0].done'), false);
+
+  // Re-mark task 100 done and proceed with 1-click tomorrow follow-up -> keeps task 100 done, adds round 2 for tomorrow
+  h.eval(`toggle(100, '${today}');`);
   pick.querySelector('#followup-tomorrow').click();
   assert.equal(pick.classList.contains('show'), false);
   const afterR2 = JSON.parse(h.eval('JSON.stringify(S.tasks)'));
@@ -1944,10 +1957,11 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
   assert.equal(r2.meta.followupParentId, 100);
   assert.match(h.eval(`taskChips(S.tasks[1])`), /پیگیری ۲/);
 
-  // Mark round 2 done -> opens picker with نوبت ۳ -> choose custom date via calendar + time + note (including same-day/custom-day!)
+  // Mark round 2 done -> opens clean 2x2 dialog -> choose custom date via calendar + time + note (round 3)
   h.eval(`toggle(${r2.id}, '${tomorrow}');`);
-  assert.match(pick.textContent, /نوبت ۳/);
+  assert.doesNotMatch(pick.textContent, /اگر به نتیجه نرسید/);
   pick.querySelector('#followup-pick').click();
+  assert.match(pick.textContent, /پیگیری نوبت ۳/);
   const quickBtns = pick.querySelectorAll('[data-fup-day]');
   assert.equal(quickBtns.length, 0, 'should not show فردا quick tab above calendar');
   const dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);

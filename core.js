@@ -1111,7 +1111,7 @@ function toggle(id,k){
   else {t.done=!t.done;completed=t.done}
   if(completed&&typeof recordTaskCompletedBehavior==='function')recordTaskCompletedBehavior(t,k);
   if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(id);
-  save();if(completed&&typeof askFollowupTask==='function')askFollowupTask(t);render();
+  save();if(completed&&typeof askFollowupTask==='function')askFollowupTask(t,{key:k,prevDate:t.date});render();
 }
 function remove(id){
   const index=S.tasks.findIndex(t=>t.id===id);if(index<0)return null;

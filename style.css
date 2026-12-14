@@ -216,6 +216,9 @@ nav button.on span{color:#B5DA32}
 #pick .op{padding:11px 13px;border-radius:13px;background:#1b1d23;font:500 13px inherit;color:#D9D6CF;text-align:right;display:flex;align-items:center;gap:8px}
 #pick .op.on{background:rgba(181,218,50,.14);color:#B5DA32}
 .followup-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.followup-row .op{justify-content:center;text-align:center;padding:11px 6px;font-size:12px!important;white-space:nowrap}
+.followup-title{text-align:center;margin:2px 0 0!important;font-size:14px!important}.followup-check{color:#B5DA32;font-weight:800;margin-inline-start:4px}
+.followup-task-name{text-align:center;font:500 12px/1.6 inherit;color:#9A9DA5;margin:0 0 6px;word-break:break-word}
+.followup-undo{position:absolute;top:10px;left:10px;width:32px;height:32px;border-radius:10px;background:#1d1f25;color:#858891;font:300 22px/1 inherit;display:grid;place-items:center}
 .clarify-kicker{font:700 10px inherit;color:#B5DA32}.clarify-note{font:400 10.5px/1.7 inherit;color:#858891;margin:-2px 0 3px}.clarify-note+textarea{width:100%;min-height:76px;resize:none;border-radius:13px;border:1px solid #30323a;background:#1b1d23;color:#eeece7;padding:10px 11px;font:500 12.5px/1.7 inherit;outline:none;direction:rtl}.clarify-note+textarea:focus{border-color:#B5DA32}.clarify-actions{display:grid;grid-template-columns:1fr 1.3fr;gap:8px;margin-top:3px}.clarify-actions button{min-height:46px;border-radius:13px;font:700 12px inherit}.clarify-actions button:first-child{background:#25272e;color:#a7a9af}.clarify-actions button:last-child{background:#B5DA32;color:#101408}
 .cat-mode#pick{padding:12px}
 #pick .bx.cat-mode{max-width:410px;max-height:88dvh;padding:18px}
