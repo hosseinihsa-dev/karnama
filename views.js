@@ -70,7 +70,7 @@ function render(){
     el.onclick=()=>{
       const rawId=el.dataset.id,id=/^-?\d+$/.test(rawId)?+rawId:rawId,a=el.dataset.act;
       if(a==='toggle')toggle(id,el.dataset.date||TODAY());
-      else if(a==='edit')openSheet(id);
+      else if(a==='edit'){if(el.dataset.studyId)editStudySheet(el.dataset.studyId);else openSheet(id)}
       else if(a==='delegatedReschedule'){const t=byId(id);if(t?.meta?.delegated)delegatedReschedulePicker(t)}
       else if(a==='today'){const t=byId(id),from=t&&t.date;if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,from,TODAY(),'rescheduled');patch(id,{date:TODAY()})}}
       else if(a==='tomorrow'){const t=byId(id),to=addDays(TODAY(),1);if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,t.date,to);patch(id,{date:to,moved:(byId(id).moved||0)+1})}}
@@ -236,12 +236,16 @@ function advisorMetadata(task){
   return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${followup}${sender}</div>`;
 }
 
+function advisorProposalEditBtn(task){
+  const label=task?.meta?.delegated?'جزئیات':'ویرایش';
+  const extra=task?.meta?.advisorStudy?` data-study-id="${esc(task.meta.studyId)}"`:'';
+  return `<button data-act="edit" data-id="${task.id}"${extra}>${label}</button>`;
+}
 function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowMin)){
   const allTasks='<button class="primary" data-act="allTasks" data-id="0">دیدن کارهای ثبت‌شده</button>';
   if(upcoming){
     const target=advisorCountdownTarget({date:upcoming.date,time:upcoming.time});
-    const editLabel=upcoming.meta?.delegated?'جزئیات':'ویرایش';
-    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${advisorMetadata(upcoming)}${advisorCountdownMarkup(target,true)}<div><button data-act="edit" data-id="${upcoming.id}">${editLabel}</button><button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
+    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${advisorMetadata(upcoming)}${advisorCountdownMarkup(target,true)}<div>${advisorProposalEditBtn(upcoming)}<button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
   }
   const hasTasks=tasksInSpace().some(task=>!task.done);
   const detail=hasTasks?'کارهای ثبت‌شده را در فهرست کارها ببین.':'با دکمهٔ زیر یک کار تازه اضافه کن.';
@@ -345,7 +349,7 @@ function advisorHome(overdue,list,doneN,today){
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
-  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorMetadata(x.task)}${countdown}<div><button data-act="decisionReject" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">الان نمی‌تونم</button><button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
+  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   const guide=S.onboardingGuide?`<div class="team-card team-welcome-card onboarding-guide"><div class="team-welcome-kicker">خوش آمدی${S.onboardingGuide.teamName?' به تیم «'+esc(teamTitleName(S.onboardingGuide.teamName))+'»':''}</div><p class="team-note">حسابت آماده شد و عضو تیم شدی. از همین صفحه می‌توانی اولین کارت را برای خودت یا اعضای تیم ثبت کنی.</p><div class="team-invite-confirm-actions"><button type="button" class="team-primary" data-act="onboardingAddTask" data-id="0">ثبت اولین کار</button><button type="button" class="b-nu" data-act="dismissOnboarding" data-id="0">متوجه شدم</button></div></div>`:'';
   return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 117 117" aria-hidden="true"><circle cx="25.8" cy="22.8" r="15.8"/><path d="M54 0L82 0L81.5 14L79.5 24L76.5 33L72.5 41L63 54L76 46.5L87 42.5L97 40.5L117 40L117 69L108 68.5L106.5 68L93 70.5L84 74.5L81 76.5L78 79.5L76 80.5L70.5 87L66.5 94L63.5 103L63 117L34 117L34.5 104L35.5 98L38.5 87L40.5 82L41.5 81L45.5 73L53 63L50 64.5L46 67.5L40 70.5L29 74.5L18 76.5L0 77L0 48L19 47.5L26 45.5L32 42.5L38 38.5L42.5 34L43.5 32L45.5 30L50.5 21L52.5 14Z"/><circle cx="91.2" cy="94.2" r="15.8"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${guide}${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
@@ -427,7 +431,7 @@ function decisionPanel(today,x=chooseNextTask(tasksInSpace(),today),advisor=fals
     <div class="decision-label">${advisor?'به نظرم الآن بهتره روی این تمرکز کنی':'پیشنهاد chika'}</div><h2>${esc(t.title)}</h2>
     <div class="decision-meta"><span>${taskDomainLabel(t)}${when}</span>${x.duration?`<span>${fa(x.duration)} دقیقه</span>`:''}</div>
     <p class="decision-reason">${esc(x.reason)}</p>
-    <div class="decision-actions"><button class="decision-later" data-act="decisionReject" data-id="${t.id}" data-key="${esc(key)}">الان نمی‌تونم</button><button class="decision-start" data-act="decisionStart" data-id="${t.id}" data-key="${esc(key)}">شروع می‌کنم</button></div>
+    <div class="decision-actions">${advisorProposalEditBtn(t).replace('<button ','<button class="decision-later" ')}<button class="decision-start" data-act="decisionStart" data-id="${t.id}" data-key="${esc(key)}">شروع می‌کنم</button></div>
     ${advisor?`<button class="decision-done" data-act="decisionDone" data-id="${t.id}" data-key="${esc(key)}">این کار را انجام دادم</button>`:''}
     ${x.secondaryWarning?`<div class="decision-secondary"><b>برای بعد یادت باشد:</b> «${esc(x.secondaryWarning.task.title)}» مهم است، اما الآن ${esc(x.secondaryWarning.reason)}</div>`:''}
   </section>`;
@@ -2488,7 +2492,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v107');
+    const cache = await caches.open('karnama-v108');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

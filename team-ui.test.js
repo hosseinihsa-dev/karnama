@@ -964,10 +964,37 @@ test('advisorHome picks delegated inbox task, answers چرا؟, guards priority 
   h.context.advisorSay = (role, msg) => replies.push({ role, msg });
   h.eval("S.tasks = []; S.space = 'work'; S.tab = 0; render();");
 
-  // 1. advisorHome selects delegated task and shows sender attribution
+  // 1. advisorHome selects delegated task and shows sender attribution and جزئیات button (no الان نمی‌تونم)
   const viewHtml = h.doc.getElementById('view').innerHTML;
   assert.match(viewHtml, /گزارش فوری تیمی/);
   assert.match(viewHtml, /از طرف عباسی/);
+  assert.match(viewHtml, /<button data-act="edit" data-id="del-77">جزئیات<\/button>/);
+  assert.doesNotMatch(viewHtml, /الان نمی‌تونم/);
+
+  // 1b. Regular untimed task in پیشنهاد الآن shows ویرایش button opening #ov
+  h.eval(`
+    TEAM.inbox = [];
+    S.tasks = [{ id: 501, title: 'تماس با مشتری', note: 'تماس با مشتری', c: 0, p: 0, s: 1, date: '${today}', time: null, done: false, rep: null, meta: { domain: 'work' } }];
+    save(); render();
+  `);
+  const untimedHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(untimedHtml, /پیشنهاد الآن/);
+  assert.match(untimedHtml, /<button data-act="edit" data-id="501">ویرایش<\/button>/);
+  assert.doesNotMatch(untimedHtml, /الان نمی‌تونم/);
+  h.doc.querySelector('.advisor-proposal [data-act="edit"][data-id="501"]').click();
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
+  h.eval('closeSheet();');
+
+  // 1c. Restore delegated task for remaining priority checks
+  h.eval(`
+    S.tasks = [];
+    TEAM.inbox = [{
+      id: '77', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'عباسی',
+      toUserId: 'u2', toName: 'سارا', title: 'گزارش فوری تیمی', note: 'با جزئیات کامل',
+      date: '${today}', time: null, slot: 1, priority: 1, status: 'pending'
+    }];
+    render();
+  `);
 
   // 2. advisorWaitingCard shows از طرف ... and جزئیات button for upcoming delegated task
   const waitingHtml = h.eval(`advisorWaitingCard('${today}', 540, Object.assign({}, byId('del-77'), { time: '16:00' }))`);
