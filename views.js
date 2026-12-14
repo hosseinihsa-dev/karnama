@@ -59,7 +59,7 @@ function render(){
   const showSettings=S.tab===9;
   document.getElementById('settings-view').hidden=!showSettings;
   v.hidden=showSettings;
-  if(showSettings){v.replaceChildren();return}
+  if(showSettings){if(typeof renderCalendarSettings==='function')renderCalendarSettings();v.replaceChildren();return}
   const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
@@ -1845,12 +1845,99 @@ if(menuOutbox)menuOutbox.onclick=()=>{S.tab=10;closeMenu();if(typeof ensureTeamS
 const menuTeams=document.getElementById('menu-teams');
 if(menuTeams)menuTeams.onclick=()=>{S.tab=11;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync(0).catch(()=>{});render()};
 document.getElementById('menu-settings').onclick=()=>{
-  S.tab=9;closeMenu();render();
+  S.tab=9;closeMenu();
+  if(typeof fetchCalendarStatus==='function')fetchCalendarStatus().catch(()=>{});
+  render();
   document.getElementById('settings-title').focus();
 };
 document.getElementById('settings-backup').onclick=doBackup;
 document.getElementById('settings-restore').onclick=()=>impEl?.click();
 document.getElementById('settings-clear-tasks').onclick=clearAllTasks;
+function renderCalendarSettings(){
+  const connectBtn=document.getElementById('gcal-connect');
+  const syncBtn=document.getElementById('gcal-sync');
+  const discBtn=document.getElementById('gcal-disconnect');
+  const statusEl=document.getElementById('gcal-status');
+  if(!connectBtn||!syncBtn||!discBtn||!statusEl)return;
+  const cal=typeof TEAM!=='undefined'&&TEAM?.calendar?TEAM.calendar:{};
+  if(typeof isFileProtocol==='function'&&isFileProtocol()){
+    connectBtn.hidden=false;connectBtn.disabled=true;
+    syncBtn.hidden=true;discBtn.hidden=true;
+    statusEl.textContent='اتصال Google Calendar فقط در نسخهٔ آنلاین (وب‌اپ) فعال است.';
+    return;
+  }
+  if(cal.configured===false){
+    connectBtn.hidden=false;connectBtn.disabled=true;
+    syncBtn.hidden=true;discBtn.hidden=true;
+    statusEl.textContent='تنظیمات اتصال Google Calendar هنوز روی سرور کامل نشده است.';
+    return;
+  }
+  connectBtn.disabled=false;
+  if(cal.connected){
+    connectBtn.hidden=true;
+    syncBtn.hidden=false;
+    discBtn.hidden=false;
+    const syncInfo=cal.lastSyncAt
+      ? ' · آخرین همگام‌سازی: '+new Date(cal.lastSyncAt).toLocaleString('fa-IR',{hour:'2-digit',minute:'2-digit',month:'short',day:'numeric'})
+      : '';
+    statusEl.textContent=`متصل به ${cal.email||'حساب گوگل'} · تقویم «chika»${syncInfo}${cal.lastError?` (${cal.lastError})`:''}`;
+  }else{
+    connectBtn.hidden=false;
+    connectBtn.textContent=cal.lastError==='google_revoked'?'اتصال مجدد به Google Calendar':'اتصال به Google Calendar';
+    syncBtn.hidden=true;
+    discBtn.hidden=true;
+    statusEl.textContent=cal.lastError==='google_revoked'
+      ?'دسترسی Google Calendar قطع شده است؛ دوباره متصل شو.'
+      :'کارهای شخصی و تیمی به‌صورت خودکار و یک‌طرفه در تقویم اختصاصی «chika» ثبت می‌شوند.';
+  }
+}
+const gcalConnectBtn=document.getElementById('gcal-connect');
+const gcalSyncBtn=document.getElementById('gcal-sync');
+const gcalDiscBtn=document.getElementById('gcal-disconnect');
+if(gcalConnectBtn){
+  gcalConnectBtn.onclick=async()=>{
+    if(typeof connectGoogleCalendar!=='function')return;
+    gcalConnectBtn.disabled=true;
+    try{await connectGoogleCalendar()}
+    catch(err){
+      gcalConnectBtn.disabled=false;
+      const msg=err?.code==='calendar_not_configured'
+        ?'کلیدهای Google Calendar روی سرور تنظیم نشده‌اند.'
+        :'اتصال به Google Calendar برقرار نشد.';
+      const st=document.getElementById('gcal-status');
+      if(st)st.textContent=msg;
+      toast(msg,3200);
+    }
+  };
+}
+if(gcalSyncBtn){
+  gcalSyncBtn.onclick=async()=>{
+    if(typeof syncPersonalCalendarNow!=='function')return;
+    gcalSyncBtn.disabled=true;
+    try{
+      await syncPersonalCalendarNow({force:true,resyncDelegated:true});
+      toast('همگام‌سازی Google Calendar انجام شد.',2800);
+    }catch{
+      toast('همگام‌سازی با تقویم گوگل ناموفق بود.',3000);
+    }finally{
+      gcalSyncBtn.disabled=false;
+      renderCalendarSettings();
+    }
+  };
+}
+if(gcalDiscBtn){
+  gcalDiscBtn.onclick=()=>{
+    if(typeof disconnectGoogleCalendar!=='function')return;
+    openOutboxDeleteModal({
+      heading:'قطع اتصال تقویم گوگل؟',
+      note:'همگام‌سازی خودکار کارها با Google Calendar متوقف می‌شود.',
+      confirmLabel:'قطع اتصال',
+      errorMsg:'قطع اتصال انجام نشد.',
+      onConfirm:()=>disconnectGoogleCalendar().then(()=>renderCalendarSettings()),
+      successMsg:'اتصال Google Calendar قطع شد.',
+    });
+  };
+}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sideMenu.classList.contains('show'))closeMenu()});
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()}});
@@ -2084,13 +2171,13 @@ function openOutboxBatchEditPicker(batchId){
   });
 }
 
-function openOutboxDeleteModal({heading,note,onConfirm,successMsg}){
+function openOutboxDeleteModal({heading,note,confirmLabel='حذف ارجاع',onConfirm,successMsg,errorMsg='حذف ارجاع انجام نشد؛ اتصال را بررسی کن.'}){
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   pkbx.innerHTML=`<h4>${heading}</h4>
     <p class="clarify-note">${note}</p>
     <div class="clarify-actions">
       <button type="button" id="outbox-delete-cancel">انصراف</button>
-      <button type="button" id="outbox-delete-confirm">حذف ارجاع</button>
+      <button type="button" id="outbox-delete-confirm">${esc(confirmLabel)}</button>
     </div>`;
   pkbx.querySelector('#outbox-delete-cancel').onclick=()=>pk.classList.remove('show');
   pkbx.querySelector('#outbox-delete-confirm').onclick=()=>{
@@ -2102,7 +2189,7 @@ function openOutboxDeleteModal({heading,note,onConfirm,successMsg}){
       toast(successMsg,3000);
     }).catch(()=>{
       btn.disabled=false;
-      toast('حذف ارجاع انجام نشد؛ اتصال را بررسی کن.',4000);
+      toast(errorMsg,4000);
     });
   };
   pk.classList.add('show');
@@ -2416,7 +2503,40 @@ function handleInviteParam(){
   }
 }
 
+function handleCalendarParam(){
+  if(typeof location==='undefined'||!location.search)return;
+  let status='',reason='';
+  try{
+    const qs=new URLSearchParams(location.search);
+    status=qs.get('gcal')||'';
+    reason=qs.get('reason')||'';
+  }catch{}
+  if(!status)return;
+  if(typeof history!=='undefined'&&typeof history.replaceState==='function'){
+    try{
+      const url=new URL(location.href);
+      url.searchParams.delete('gcal');
+      url.searchParams.delete('reason');
+      history.replaceState(null,'',url.pathname+url.search+url.hash);
+    }catch{}
+  }
+  S.tab=9;
+  if(status==='connected'){
+    toast('تقویم گوگل متصل شد؛ همگام‌سازی کارها شروع شد.',3800);
+    if(typeof fetchCalendarStatus==='function'){
+      fetchCalendarStatus().then(()=>{
+        if(typeof syncPersonalCalendarNow==='function')return syncPersonalCalendarNow({force:true,resyncDelegated:true});
+      }).catch(()=>{});
+    }
+  }else if(status==='cancelled'){
+    toast('اتصال Google Calendar لغو شد.',3000);
+  }else{
+    toast(`اتصال Google Calendar ناموفق بود${reason?` (${reason})`:''}.`,3800);
+  }
+}
+
 handleInviteParam();
+handleCalendarParam();
 if(typeof queueMicrotask==='function'&&typeof ensureTeamSync==='function'){
   queueMicrotask(()=>{if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{})});
 }
@@ -2492,7 +2612,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v108');
+    const cache = await caches.open('karnama-v109');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

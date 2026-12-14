@@ -315,6 +315,7 @@ S.tasks=normalizeStoredTasks(load());
 function save(tasks=S.tasks,projects=S.projects){
   try{
     localStorage.setItem(KEY,JSON.stringify({tasks,projects}));
+    if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync();
     return true;
   }catch(e){return false}
 }
@@ -1098,7 +1099,7 @@ function toast(msg,ms=3800,actionLabel=null,action=null){
   clearTimeout(toast._t);toast._t=setTimeout(()=>e.classList.remove('show'),ms);
 }
 const byId=id=>id==null?undefined:S.tasks.find(t=>String(t.id)===String(id))||(typeof delegatedInboxTasks==='function'?delegatedInboxTasks().find(t=>String(t.id)===String(id)):undefined);
-function patch(id,ch){if(String(id).startsWith('del-'))return;const t=byId(id);if(t)Object.assign(t,ch);save();render()}
+function patch(id,ch){if(String(id).startsWith('del-'))return;const t=byId(id);if(t)Object.assign(t,ch);if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(id);save();render()}
 function toggle(id,k){
   if(String(id).startsWith('del-')){
     if(typeof toggleDelegatedDone==='function')Promise.resolve(toggleDelegatedDone(String(id).slice(4))).catch(()=>{});
@@ -1109,6 +1110,7 @@ function toggle(id,k){
   if(t.rep){t.doneOn=t.doneOn||{};if(t.doneOn[k])delete t.doneOn[k];else{t.doneOn[k]=1;completed=true}}
   else {t.done=!t.done;completed=t.done}
   if(completed&&typeof recordTaskCompletedBehavior==='function')recordTaskCompletedBehavior(t,k);
+  if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(id);
   save();if(completed&&typeof askFollowupTask==='function')askFollowupTask(t);render();
 }
 function remove(id){

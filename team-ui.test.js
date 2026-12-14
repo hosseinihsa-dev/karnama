@@ -370,6 +370,7 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
       pathname: '/index.html',
       href: 'https://karnama.example/index.html' + locationSearch,
       search: locationSearch,
+      assign(u) { this._assigned = u; },
     },
     history: {
       replaceState() {},
@@ -1969,4 +1970,68 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
 
   // duplicateOf permits round 2 even if scheduled on same day as done round 1
   assert.equal(h.eval(`Boolean(duplicateOf({ ...S.tasks[0], meta: { domain: 'work', project: 'p1', followupRound: 2 } }))`), false);
+});
+
+test('Settings Google Calendar card connects, syncs on ?gcal=connected, and disconnects cleanly', async () => {
+  let gcalConnected = false;
+  const h = createUiHarness({
+    locationSearch: '?gcal=connected',
+    initialTeam: {
+      user: { id: 'u1', displayName: 'سارا' },
+      token: 'tok-gcal',
+      recoveryCode: 'KRN-1111-2222',
+      teams: [],
+      teammates: [],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/calendar/status')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              configured: true,
+              connected: true,
+              email: 'sara@gmail.com',
+              calendarId: 'cal-sara',
+              lastSyncAt: '2026-12-14T12:00:00Z',
+            };
+          },
+        };
+      }
+      if (url.endsWith('/calendar/sync')) {
+        gcalConnected = true;
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ok: true, synced: body?.tasks?.length || 0, deleted: 0, lastSyncAt: '2026-12-14T12:05:00Z' };
+          },
+        };
+      }
+      if (url.endsWith('/calendar/connection')) {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(h.eval('S.tab'), 9, '?gcal=connected opens Settings view');
+  assert.equal(gcalConnected, true, '?gcal=connected triggers initial personal + delegated sync');
+  assert.equal(h.doc.getElementById('gcal-connect').hidden, true);
+  assert.equal(h.doc.getElementById('gcal-sync').hidden, false);
+  assert.equal(h.doc.getElementById('gcal-disconnect').hidden, false);
+  assert.match(h.doc.getElementById('gcal-status').textContent, /sara@gmail\.com/);
+
+  // Manual disconnect via in-app confirm
+  h.doc.getElementById('gcal-disconnect').click();
+  const okBtn = h.doc.querySelector('#outbox-delete-confirm');
+  assert.ok(okBtn);
+  okBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.doc.getElementById('gcal-connect').hidden, false);
+  assert.equal(h.doc.getElementById('gcal-disconnect').hidden, true);
 });

@@ -636,6 +636,7 @@ async function handleDelegationsCollection(request, db, env, user) {
         title: d.title,
         teamName: d.teamName,
       })));
+      await syncDelegationsToGoogleCalendar(db, env, delegations);
       return json({batchId, delegations, delegation: delegations[0]}, 201);
     }
 
@@ -659,6 +660,7 @@ async function handleDelegationsCollection(request, db, env, user) {
       title: delegation.title,
       teamName: delegation.teamName,
     });
+    await syncDelegationsToGoogleCalendar(db, env, [delegation]);
     return json({delegation}, 201);
   }
 
@@ -736,6 +738,7 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
       title: r.title,
       teamName: r.team_name,
     })));
+    await Promise.allSettled(rows.map(r => deleteDelegationCalendarEvent(db, env, r.to_user_id, r.id)));
     return json({ok: true, deleted: rows.length});
   }
 
@@ -774,6 +777,7 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
     title: d.title,
     teamName: d.teamName,
   })));
+  await syncDelegationsToGoogleCalendar(db, env, delegations);
   return json({batchId, delegations});
 }
 
@@ -788,6 +792,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   if (request.method === 'DELETE') {
     if (!isSender) return json({error: 'forbidden'}, 403);
     await db.prepare('DELETE FROM delegated_tasks WHERE id = ?').bind(delegationId).run();
+    await deleteDelegationCalendarEvent(db, env, existing.to_user_id, delegationId);
     return json({ok: true, id: delegationId});
   }
 
@@ -870,6 +875,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
         teamName: updated.teamName,
       });
     }
+    if (hasStatus) await syncDelegationsToGoogleCalendar(db, env, [updated]);
     return json({delegation: updated});
   }
 
@@ -891,6 +897,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     .bind(...patch.binds).run();
 
   const updated = formatDelegation(await getDelegationById(db, delegationId));
+  await syncDelegationsToGoogleCalendar(db, env, [updated]);
   return json({delegation: updated});
 }
 
@@ -952,8 +959,735 @@ async function handleTeamRequest(request, env, path) {
   return json({}, 404);
 }
 
+const CALENDAR_SCOPE = 'openid email https://www.googleapis.com/auth/calendar.app.created';
+const CALENDAR_DEFAULT_NAME = 'chika';
+const CALENDAR_DEFAULT_TZ = 'Asia/Tehran';
+const CALENDAR_DONE_COLOR_ID = '8';
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const GOOGLE_CALENDAR_API = 'https://www.googleapis.com/calendar/v3';
+
+function toBase64Url(bytes) {
+  let bin = '';
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < view.length; i++) bin += String.fromCharCode(view[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(str) {
+  const padded = String(str || '').replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(String(str || '').length / 4) * 4, '=');
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function calendarSecretSource(env) {
+  return String(env.CALENDAR_ENCRYPTION_KEY || env.GOOGLE_STATE_SECRET || env.GOOGLE_CLIENT_SECRET || 'chika-dev-calendar-secret');
+}
+
+async function importCalendarAesKey(env) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(calendarSecretSource(env)));
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function importCalendarHmacKey(env) {
+  const secret = String(env.GOOGLE_STATE_SECRET || env.GOOGLE_CLIENT_SECRET || calendarSecretSource(env));
+  const raw = new TextEncoder().encode(secret);
+  return crypto.subtle.importKey('raw', raw, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
+}
+
+async function encryptCalendarSecret(plain, env) {
+  const key = await importCalendarAesKey(env);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode(String(plain || '')));
+  return `v1:${toBase64Url(iv)}:${toBase64Url(encrypted)}`;
+}
+
+async function decryptCalendarSecret(cipher, env) {
+  const parts = String(cipher || '').split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1') throw new Error('invalid_cipher');
+  const key = await importCalendarAesKey(env);
+  const iv = fromBase64Url(parts[1]);
+  const data = fromBase64Url(parts[2]);
+  const decrypted = await crypto.subtle.decrypt({name: 'AES-GCM', iv}, key, data);
+  return new TextDecoder().decode(decrypted);
+}
+
+async function signOAuthState(payload, env) {
+  const encoded = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await importCalendarHmacKey(env);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encoded));
+  return `${encoded}.${toBase64Url(sig)}`;
+}
+
+async function verifyOAuthState(token, env) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  const key = await importCalendarHmacKey(env);
+  const ok = await crypto.subtle.verify('HMAC', key, fromBase64Url(parts[1]), new TextEncoder().encode(parts[0]));
+  if (!ok) return null;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[0])));
+    if (!parsed || typeof parsed.userId !== 'string' || !Number.isFinite(parsed.exp) || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function safeCalendarReturnUrl(rawUrl, appOrigin) {
+  const base = String(appOrigin || '').replace(/\/+$/g, '');
+  if (!base) return '/';
+  const fallback = `${base}/karnama/`;
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallback;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== base) return fallback;
+    parsed.searchParams.delete('gcal');
+    parsed.searchParams.delete('reason');
+    return parsed.href;
+  } catch {
+    return fallback;
+  }
+}
+
+function redirectCalendarResult(returnUrl, status, reason = '') {
+  const target = new URL(returnUrl);
+  target.searchParams.set('gcal', status);
+  if (reason) target.searchParams.set('reason', reason);
+  return new Response(null, {status: 302, headers: {Location: target.href, 'Cache-Control': 'no-store'}});
+}
+
+function safeTimeZone(tz) {
+  if (typeof tz !== 'string' || !tz.trim()) return CALENDAR_DEFAULT_TZ;
+  try {
+    new Intl.DateTimeFormat('en-US', {timeZone: tz.trim()});
+    return tz.trim();
+  } catch {
+    return CALENDAR_DEFAULT_TZ;
+  }
+}
+
+function todayInTimeZone(timeZone = CALENDAR_DEFAULT_TZ) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTimeZone(timeZone),
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function calendarTimeOffset(timeZone, dateStr) {
+  try {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const probe = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const parts = new Intl.DateTimeFormat('en-US', {timeZone: safeTimeZone(timeZone), timeZoneName: 'longOffset'}).formatToParts(probe);
+    const raw = parts.find(p => p.type === 'timeZoneName')?.value || '';
+    if (raw === 'GMT' || raw === 'UTC') return '+00:00';
+    const match = /^GMT([+-]\d{2}:\d{2})$/.exec(raw);
+    if (match) return match[1];
+  } catch {}
+  return '+03:30';
+}
+
+function addDaysToIso(dateStr, deltaDays) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const pad = n => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+function addMinutesToLocalIso(dateStr, timeStr, minutes, offset) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, hh, mm + minutes, 0));
+  const pad = n => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}:00${offset}`;
+}
+
+function calendarRecurrenceRule(rep, until) {
+  const freq = rep === 'هر روز' || rep === 'هر چند ساعت' ? 'DAILY'
+    : rep === 'هر هفته' ? 'WEEKLY'
+    : rep === 'هر ماه' ? 'MONTHLY'
+    : '';
+  if (!freq) return undefined;
+  let rule = `RRULE:FREQ=${freq}`;
+  if (typeof until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    rule += `;UNTIL=${until.replace(/-/g, '')}T235959Z`;
+  }
+  return [rule];
+}
+
+function buildGoogleEventResource(item, timeZone = CALENDAR_DEFAULT_TZ) {
+  const tz = safeTimeZone(timeZone);
+  const date = parseValidDate(item.date);
+  if (!date.ok || !date.value) return null;
+  const parsedTime = parseValidTime(item.time);
+  const timeVal = parsedTime.ok ? parsedTime.value : null;
+  const done = Boolean(item.done || item.status === 'done');
+  const title = String(item.title || '').trim();
+  if (!title) return null;
+
+  const summary = `${done ? '✓ ' : ''}${title}`.slice(0, 500);
+  const descLines = [];
+  if (item.sourceKind === 'delegated') {
+    if (item.fromName) descLines.push(`از طرف: ${item.fromName}`);
+    if (item.teamName) descLines.push(`تیم: ${item.teamName}`);
+  }
+  if (item.projectName) descLines.push(`پروژه: ${item.projectName}`);
+  const cleanNote = String(item.note || '').trim();
+  if (cleanNote && cleanNote !== title) descLines.push(cleanNote);
+  if (descLines.length) descLines.push('');
+  descLines.push('ثبت‌شده در chika');
+
+  let start;
+  let end;
+  if (timeVal) {
+    const durationMin = Number.isSafeInteger(item.durationMin) && item.durationMin >= 5 && item.durationMin <= 720
+      ? item.durationMin : 30;
+    const offset = calendarTimeOffset(tz, date.value);
+    start = {dateTime: `${date.value}T${timeVal}:00${offset}`, timeZone: tz};
+    end = {dateTime: addMinutesToLocalIso(date.value, timeVal, durationMin, offset), timeZone: tz};
+  } else {
+    start = {date: date.value};
+    end = {date: addDaysToIso(date.value, 1)};
+  }
+
+  const event = {
+    summary,
+    description: descLines.join('\n').slice(0, 3000),
+    start,
+    end,
+    extendedProperties: {
+      private: {
+        chikaSourceKind: String(item.sourceKind || 'personal'),
+        chikaSourceId: String(item.sourceId),
+      },
+    },
+  };
+  if (done) event.colorId = CALENDAR_DONE_COLOR_ID;
+  const recurrence = calendarRecurrenceRule(item.rep, item.until);
+  if (recurrence) event.recurrence = recurrence;
+  return event;
+}
+
+function decodeEmailFromIdToken(idToken) {
+  try {
+    const parts = String(idToken || '').split('.');
+    if (parts.length < 2) return null;
+    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[1])));
+    return typeof payload?.email === 'string' && payload.email ? payload.email : null;
+  } catch {
+    return null;
+  }
+}
+
+async function exchangeGoogleToken(params) {
+  const body = new URLSearchParams(params);
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: body.toString(),
+  });
+  const data = await res.json().catch(() => ({}));
+  return {ok: res.ok, status: res.status, data};
+}
+
+async function refreshConnectionAccessToken(db, env, conn) {
+  const refreshToken = await decryptCalendarSecret(conn.refresh_token, env);
+  const res = await exchangeGoogleToken({
+    client_id: env.GOOGLE_CLIENT_ID,
+    client_secret: env.GOOGLE_CLIENT_SECRET,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token',
+  });
+  const now = new Date().toISOString();
+  if (!res.ok || !res.data?.access_token) {
+    const errCode = res.data?.error === 'invalid_grant' ? 'google_revoked' : `token_refresh_${res.status || 'failed'}`;
+    conn.last_error = errCode;
+    await db.prepare('UPDATE calendar_connections SET last_error = ?, updated_at = ? WHERE user_id = ?')
+      .bind(errCode, now, conn.user_id).run();
+    return null;
+  }
+  const expiresAt = new Date(Date.now() + Math.max(60, Number(res.data.expires_in) || 3600) * 1000).toISOString();
+  const encAccess = await encryptCalendarSecret(res.data.access_token, env);
+  await db.prepare(
+    'UPDATE calendar_connections SET access_token = ?, access_expires_at = ?, last_error = NULL, updated_at = ? WHERE user_id = ?'
+  ).bind(encAccess, expiresAt, now, conn.user_id).run();
+  conn.access_token = encAccess;
+  conn.access_expires_at = expiresAt;
+  conn.last_error = null;
+  return res.data.access_token;
+}
+
+async function getValidAccessToken(db, env, conn, forceRefresh = false) {
+  if (!forceRefresh && conn.access_token && conn.access_expires_at) {
+    const expiresMs = Date.parse(conn.access_expires_at);
+    if (Number.isFinite(expiresMs) && expiresMs - Date.now() > 60_000) {
+      try {
+        return await decryptCalendarSecret(conn.access_token, env);
+      } catch {}
+    }
+  }
+  return refreshConnectionAccessToken(db, env, conn);
+}
+
+async function googleCalendarFetch(db, env, conn, url, options = {}) {
+  let token = await getValidAccessToken(db, env, conn, false);
+  if (!token) return {ok: false, status: 401, data: {error: 'token_unavailable'}};
+  const run = accessToken => fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(options.body ? {'Content-Type': 'application/json'} : {}),
+      ...(options.headers || {}),
+    },
+  });
+  let res = await run(token);
+  if (res.status === 401) {
+    token = await getValidAccessToken(db, env, conn, true);
+    if (!token) return {ok: false, status: 401, data: {error: 'token_unavailable'}};
+    res = await run(token);
+  }
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+  return {ok: res.ok, status: res.status, data};
+}
+
+async function ensureSecondaryChikaCalendar(db, env, conn) {
+  if (conn._verifiedCalendarId && conn._verifiedCalendarId === conn.calendar_id) {
+    return conn._verifiedCalendarId;
+  }
+  if (conn.calendar_id) {
+    const check = await googleCalendarFetch(
+      db, env, conn,
+      `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(conn.calendar_id)}`
+    );
+    if (check.ok && check.data?.id) {
+      conn._verifiedCalendarId = check.data.id;
+      return check.data.id;
+    }
+    if (check.status !== 404 && check.status !== 410 && !check.ok) return null;
+  }
+
+  const list = await googleCalendarFetch(db, env, conn, `${GOOGLE_CALENDAR_API}/users/me/calendarList`);
+  const existing = list.ok && Array.isArray(list.data?.items)
+    ? list.data.items.find(c => !c.primary && c.summary === CALENDAR_DEFAULT_NAME) : null;
+  let calId = existing?.id || null;
+  if (!calId) {
+    const created = await googleCalendarFetch(db, env, conn, `${GOOGLE_CALENDAR_API}/calendars`, {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: CALENDAR_DEFAULT_NAME,
+        timeZone: safeTimeZone(conn.sync_timezone),
+      }),
+    });
+    if (!created.ok || !created.data?.id) return null;
+    calId = created.data.id;
+  }
+
+  await googleCalendarFetch(
+    db, env, conn,
+    `${GOOGLE_CALENDAR_API}/users/me/calendarList/${encodeURIComponent(calId)}?colorRgbFormat=true`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({backgroundColor: '#b5da32', foregroundColor: '#101408', selected: true}),
+    }
+  );
+  conn.calendar_id = calId;
+  conn._verifiedCalendarId = calId;
+  await db.prepare('UPDATE calendar_connections SET calendar_id = ?, updated_at = ? WHERE user_id = ?')
+    .bind(calId, new Date().toISOString(), conn.user_id).run();
+  return calId;
+}
+
+async function upsertMappedCalendarEvent(db, env, conn, item) {
+  const resource = buildGoogleEventResource(item, conn.sync_timezone);
+  if (!resource) return {action: 'skipped'};
+
+  const payloadJson = JSON.stringify(resource);
+  const payloadHash = await sha256Hex(payloadJson);
+  const mapping = await db.prepare(
+    'SELECT id, google_calendar_id, google_event_id, payload_hash FROM calendar_event_map WHERE user_id = ? AND source_kind = ? AND source_id = ?'
+  ).bind(conn.user_id, item.sourceKind, String(item.sourceId)).first();
+
+  if (mapping && mapping.payload_hash === payloadHash && conn.calendar_id && mapping.google_calendar_id === conn.calendar_id) {
+    return {action: 'unchanged'};
+  }
+
+  const calId = await ensureSecondaryChikaCalendar(db, env, conn);
+  if (!calId) return {action: 'error'};
+
+  const now = new Date().toISOString();
+  if (mapping && mapping.google_event_id) {
+    const patchRes = await googleCalendarFetch(
+      db, env, conn,
+      `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(mapping.google_event_id)}`,
+      {method: 'PATCH', body: payloadJson}
+    );
+    if (patchRes.ok) {
+      await db.prepare('UPDATE calendar_event_map SET payload_hash = ?, google_calendar_id = ?, updated_at = ? WHERE id = ?')
+        .bind(payloadHash, calId, now, mapping.id).run();
+      return {action: 'updated'};
+    }
+    if (patchRes.status !== 404 && patchRes.status !== 410) {
+      await db.prepare('UPDATE calendar_connections SET last_error = ?, updated_at = ? WHERE user_id = ?')
+        .bind(`event_patch_${patchRes.status}`, now, conn.user_id).run();
+      return {action: 'error'};
+    }
+  }
+
+  const createRes = await googleCalendarFetch(
+    db, env, conn,
+    `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calId)}/events`,
+    {method: 'POST', body: payloadJson}
+  );
+  if (!createRes.ok || !createRes.data?.id) {
+    await db.prepare('UPDATE calendar_connections SET last_error = ?, updated_at = ? WHERE user_id = ?')
+      .bind(`event_create_${createRes.status || 'failed'}`, now, conn.user_id).run();
+    return {action: 'error'};
+  }
+
+  if (mapping) {
+    await db.prepare(
+      'UPDATE calendar_event_map SET google_calendar_id = ?, google_event_id = ?, payload_hash = ?, updated_at = ? WHERE id = ?'
+    ).bind(calId, createRes.data.id, payloadHash, now, mapping.id).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO calendar_event_map (id, user_id, source_kind, source_id, google_calendar_id, google_event_id, payload_hash, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), conn.user_id, item.sourceKind, String(item.sourceId), calId, createRes.data.id, payloadHash, now).run();
+  }
+  return {action: 'created'};
+}
+
+async function deleteMappedCalendarEvent(db, env, conn, sourceKind, sourceId) {
+  const mapping = await db.prepare(
+    'SELECT id, google_calendar_id, google_event_id FROM calendar_event_map WHERE user_id = ? AND source_kind = ? AND source_id = ?'
+  ).bind(conn.user_id, sourceKind, String(sourceId)).first();
+  if (!mapping) return false;
+  if (mapping.google_calendar_id && mapping.google_event_id) {
+    const res = await googleCalendarFetch(
+      db, env, conn,
+      `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(mapping.google_calendar_id)}/events/${encodeURIComponent(mapping.google_event_id)}`,
+      {method: 'DELETE'}
+    );
+    if (!res.ok && res.status !== 404 && res.status !== 410 && res.status !== 401) {
+      return false;
+    }
+  }
+  await db.prepare('DELETE FROM calendar_event_map WHERE id = ?').bind(mapping.id).run();
+  return true;
+}
+
+function calendarConfigured(env) {
+  return Boolean(env?.GOOGLE_CLIENT_ID && env?.GOOGLE_CLIENT_SECRET);
+}
+
+async function getCalendarConnection(db, userId) {
+  return db.prepare('SELECT * FROM calendar_connections WHERE user_id = ?').bind(userId).first();
+}
+
+function delegationToCalendarItem(d) {
+  return {
+    sourceKind: 'delegated',
+    sourceId: d.id,
+    title: d.title,
+    note: d.note || '',
+    date: d.date,
+    time: d.time || null,
+    done: d.status === 'done',
+    fromName: d.fromName || '',
+    teamName: d.teamName || '',
+    projectName: d.projectName || '',
+  };
+}
+
+async function syncDelegationsToGoogleCalendar(db, env, delegations) {
+  if (!db || !calendarConfigured(env) || !Array.isArray(delegations) || !delegations.length) return;
+  const userIds = [...new Set(delegations.map(d => d?.toUserId).filter(Boolean))];
+  if (!userIds.length) return;
+  const placeholders = userIds.map(() => '?').join(', ');
+  const {results: conns} = await db.prepare(`SELECT * FROM calendar_connections WHERE user_id IN (${placeholders})`)
+    .bind(...userIds).all();
+  if (!conns?.length) return;
+  const connByUser = new Map(conns.map(c => [c.user_id, c]));
+  const tasks = [];
+  for (const d of delegations) {
+    const conn = connByUser.get(d?.toUserId);
+    if (!conn || !d.date) continue;
+    tasks.push(upsertMappedCalendarEvent(db, env, conn, delegationToCalendarItem(d)).then(async r => {
+      if (r.action === 'created' || r.action === 'updated') {
+        await db.prepare('UPDATE calendar_connections SET last_sync_at = ?, last_error = NULL, updated_at = ? WHERE user_id = ?')
+          .bind(new Date().toISOString(), new Date().toISOString(), conn.user_id).run();
+      }
+    }));
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function deleteDelegationCalendarEvent(db, env, userId, delegationId) {
+  if (!db || !calendarConfigured(env) || !userId || !delegationId) return;
+  const conn = await getCalendarConnection(db, userId);
+  if (!conn) return;
+  await deleteMappedCalendarEvent(db, env, conn, 'delegated', delegationId).catch(() => {});
+}
+
+async function syncOpenDelegationsForUser(db, env, conn) {
+  if (!db || !calendarConfigured(env) || !conn) return 0;
+  const today = todayInTimeZone(conn.sync_timezone);
+  const {results: rows} = await db.prepare(
+    `${DELEGATION_SELECT} WHERE dt.to_user_id = ? AND dt.date IS NOT NULL AND (dt.status = 'pending' AND dt.date >= ? OR dt.status = 'done' AND dt.date >= ?)`
+  ).bind(conn.user_id, today, today).all();
+  let synced = 0;
+  for (const row of rows || []) {
+    const r = await upsertMappedCalendarEvent(db, env, conn, delegationToCalendarItem(formatDelegation(row)));
+    if (r.action === 'created' || r.action === 'updated') synced++;
+  }
+  return synced;
+}
+
+async function handleCalendarGoogleCallback(request, env) {
+  const db = env.DB;
+  const url = new URL(request.url);
+  const stateParam = url.searchParams.get('state');
+  const code = url.searchParams.get('code');
+  const errParam = url.searchParams.get('error');
+  const state = stateParam ? await verifyOAuthState(stateParam, env) : null;
+  const returnUrl = safeCalendarReturnUrl(state?.returnUrl, env.APP_ORIGIN);
+
+  if (errParam === 'access_denied') return redirectCalendarResult(returnUrl, 'cancelled');
+  if (!db || !calendarConfigured(env) || !state || !code) {
+    return redirectCalendarResult(returnUrl, 'error', 'invalid_oauth_callback');
+  }
+
+  const redirectUri = `${url.origin}/calendar/google/callback`;
+  const tokenRes = await exchangeGoogleToken({
+    code,
+    client_id: env.GOOGLE_CLIENT_ID,
+    client_secret: env.GOOGLE_CLIENT_SECRET,
+    redirect_uri: redirectUri,
+    grant_type: 'authorization_code',
+  });
+  if (!tokenRes.ok || !tokenRes.data?.access_token) {
+    return redirectCalendarResult(returnUrl, 'error', 'token_exchange_failed');
+  }
+
+  const existingConn = await getCalendarConnection(db, state.userId);
+  const refreshTokenRaw = tokenRes.data.refresh_token
+    || (existingConn?.refresh_token ? await decryptCalendarSecret(existingConn.refresh_token, env).catch(() => null) : null);
+  if (!refreshTokenRaw) {
+    return redirectCalendarResult(returnUrl, 'error', 'missing_refresh_token');
+  }
+
+  let email = decodeEmailFromIdToken(tokenRes.data.id_token) || existingConn?.email || null;
+  if (!email) {
+    const infoRes = await fetch(GOOGLE_USERINFO_URL, {headers: {Authorization: `Bearer ${tokenRes.data.access_token}`}})
+      .then(r => r.ok ? r.json() : null).catch(() => null);
+    if (infoRes?.email) email = infoRes.email;
+  }
+
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + Math.max(60, Number(tokenRes.data.expires_in) || 3600) * 1000).toISOString();
+  const encRefresh = await encryptCalendarSecret(refreshTokenRaw, env);
+  const encAccess = await encryptCalendarSecret(tokenRes.data.access_token, env);
+  const tz = safeTimeZone(state.timeZone || existingConn?.sync_timezone);
+
+  const conn = {
+    user_id: state.userId,
+    provider: 'google',
+    email,
+    calendar_id: existingConn?.calendar_id || null,
+    refresh_token: encRefresh,
+    access_token: encAccess,
+    access_expires_at: expiresAt,
+    sync_timezone: tz,
+  };
+
+  if (existingConn) {
+    await db.prepare(
+      `UPDATE calendar_connections
+       SET email = ?, refresh_token = ?, access_token = ?, access_expires_at = ?, sync_timezone = ?, last_error = NULL, updated_at = ?
+       WHERE user_id = ?`
+    ).bind(email, encRefresh, encAccess, expiresAt, tz, now, state.userId).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO calendar_connections (user_id, provider, email, calendar_id, refresh_token, access_token, access_expires_at, sync_timezone, last_sync_at, last_error, created_at, updated_at)
+       VALUES (?, 'google', ?, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+    ).bind(state.userId, email, encRefresh, encAccess, expiresAt, tz, now, now).run();
+  }
+
+  const calId = await ensureSecondaryChikaCalendar(db, env, conn);
+  if (!calId) {
+    await db.prepare('UPDATE calendar_connections SET last_error = ?, updated_at = ? WHERE user_id = ?')
+      .bind('calendar_create_failed', new Date().toISOString(), state.userId).run();
+    return redirectCalendarResult(returnUrl, 'error', 'calendar_create_failed');
+  }
+
+  await syncOpenDelegationsForUser(db, env, conn).catch(() => {});
+  await db.prepare('UPDATE calendar_connections SET last_sync_at = ?, last_error = NULL, updated_at = ? WHERE user_id = ?')
+    .bind(new Date().toISOString(), new Date().toISOString(), state.userId).run();
+
+  return redirectCalendarResult(returnUrl, 'connected');
+}
+
+async function handleCalendarRequest(request, env, path) {
+  const db = env.DB;
+  if (!db) return json({error: 'db_unavailable'}, 503);
+  const user = await authenticateTeamUser(request, db);
+  if (!user) return json({error: 'unauthorized'}, 401);
+
+  if (path === '/calendar/status') {
+    if (request.method !== 'GET') return json({}, 405);
+    const conn = await getCalendarConnection(db, user.id);
+    const countRow = conn
+      ? await db.prepare('SELECT COUNT(*) AS cnt FROM calendar_event_map WHERE user_id = ?').bind(user.id).first()
+      : null;
+    return json({
+      configured: calendarConfigured(env),
+      connected: Boolean(conn && conn.last_error !== 'google_revoked'),
+      email: conn?.email || null,
+      calendarId: conn?.calendar_id || null,
+      lastSyncAt: conn?.last_sync_at || null,
+      lastError: conn?.last_error || null,
+      mappedCount: Number(countRow?.cnt) || 0,
+    });
+  }
+
+  if (path === '/calendar/google/start') {
+    if (request.method !== 'POST') return json({}, 405);
+    if (!calendarConfigured(env)) return json({error: 'calendar_not_configured'}, 503);
+    const parsed = request.body ? await readJsonBody(request) : {ok: true, data: {}};
+    if (!parsed.ok) return json({}, parsed.status);
+    const body = parsed.data || {};
+    const returnUrl = safeCalendarReturnUrl(body.returnUrl, env.APP_ORIGIN);
+    const timeZone = safeTimeZone(body.timeZone);
+    const state = await signOAuthState({
+      userId: user.id,
+      returnUrl,
+      timeZone,
+      exp: Date.now() + 15 * 60_000,
+      nonce: randomHex(8),
+    }, env);
+    const redirectUri = `${new URL(request.url).origin}/calendar/google/callback`;
+    const authUrl = new URL(GOOGLE_AUTH_URL);
+    authUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', CALENDAR_SCOPE);
+    authUrl.searchParams.set('access_type', 'offline');
+    authUrl.searchParams.set('prompt', 'consent');
+    authUrl.searchParams.set('include_granted_scopes', 'true');
+    authUrl.searchParams.set('state', state);
+    return json({authUrl: authUrl.href});
+  }
+
+  if (path === '/calendar/sync') {
+    if (request.method !== 'POST') return json({}, 405);
+    if (!calendarConfigured(env)) return json({error: 'calendar_not_configured'}, 503);
+    const conn = await getCalendarConnection(db, user.id);
+    if (!conn) return json({error: 'calendar_not_connected'}, 404);
+    const parsed = await readJsonBody(request, 131072);
+    if (!parsed.ok) return json({}, parsed.status);
+    const body = parsed.data || {};
+    if (typeof body.timeZone === 'string' && body.timeZone.trim()) {
+      const tz = safeTimeZone(body.timeZone);
+      if (tz !== conn.sync_timezone) {
+        conn.sync_timezone = tz;
+        await db.prepare('UPDATE calendar_connections SET sync_timezone = ?, updated_at = ? WHERE user_id = ?')
+          .bind(tz, new Date().toISOString(), user.id).run();
+      }
+    }
+
+    const incomingTasks = Array.isArray(body.tasks) ? body.tasks.slice(0, 400) : [];
+    const liveIds = Array.isArray(body.liveIds) ? new Set(body.liveIds.map(id => String(id))) : null;
+
+    let synced = 0;
+    let deleted = 0;
+    for (const rawTask of incomingTasks) {
+      if (!rawTask || rawTask.id == null || !rawTask.date) continue;
+      const item = {
+        sourceKind: 'personal',
+        sourceId: String(rawTask.id),
+        title: rawTask.title,
+        note: rawTask.note || '',
+        date: rawTask.date,
+        time: rawTask.time || null,
+        done: Boolean(rawTask.done),
+        rep: rawTask.rep || null,
+        until: rawTask.until || null,
+        projectName: rawTask.projectName || '',
+        durationMin: rawTask.durationMin,
+      };
+      const res = await upsertMappedCalendarEvent(db, env, conn, item);
+      if (res.action === 'created' || res.action === 'updated') synced++;
+      if (conn.last_error === 'google_revoked') break;
+    }
+
+    if (liveIds && conn.last_error !== 'google_revoked') {
+      const {results: mappedRows} = await db.prepare(
+        "SELECT source_id FROM calendar_event_map WHERE user_id = ? AND source_kind = 'personal'"
+      ).bind(user.id).all();
+      for (const row of mappedRows || []) {
+        if (!liveIds.has(String(row.source_id))) {
+          if (await deleteMappedCalendarEvent(db, env, conn, 'personal', row.source_id)) deleted++;
+        }
+      }
+    }
+
+    if (body.resyncDelegated === true && conn.last_error !== 'google_revoked') {
+      synced += await syncOpenDelegationsForUser(db, env, conn);
+    }
+
+    const now = new Date().toISOString();
+    if (conn.last_error !== 'google_revoked') {
+      await db.prepare('UPDATE calendar_connections SET last_sync_at = ?, last_error = NULL, updated_at = ? WHERE user_id = ?')
+        .bind(now, now, user.id).run();
+    }
+    const fresh = await getCalendarConnection(db, user.id);
+    return json({
+      ok: fresh?.last_error !== 'google_revoked',
+      synced,
+      deleted,
+      lastSyncAt: fresh?.last_sync_at || null,
+      lastError: fresh?.last_error || null,
+    }, fresh?.last_error === 'google_revoked' ? 401 : 200);
+  }
+
+  if (path === '/calendar/connection') {
+    if (request.method !== 'DELETE') return json({}, 405);
+    const conn = await getCalendarConnection(db, user.id);
+    if (conn?.refresh_token) {
+      try {
+        const rt = await decryptCalendarSecret(conn.refresh_token, env);
+        await fetch(`${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(rt)}`, {method: 'POST'}).catch(() => {});
+      } catch {}
+    }
+    await db.prepare('DELETE FROM calendar_event_map WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM calendar_connections WHERE user_id = ?').bind(user.id).run();
+    return json({ok: true});
+  }
+
+  return json({}, 404);
+}
+
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === '/calendar/google/callback' && request.method === 'GET') {
+      return handleCalendarGoogleCallback(request, env);
+    }
     if (request.headers.get('Origin') !== env.APP_ORIGIN) return json({}, 403);
     const headers = {
       'Access-Control-Allow-Origin': env.APP_ORIGIN,
@@ -962,13 +1696,14 @@ export default {
       'Cache-Control': 'no-store',
       Vary: 'Origin',
     };
-    const path = new URL(request.url).pathname;
     let result;
     if (request.method === 'OPTIONS') result = new Response(null, {status:204});
     else if (path === '/key' && request.method === 'GET') {
       result = env.VAPID_PUBLIC_KEY ? json({publicKey:env.VAPID_PUBLIC_KEY}) : json({}, 503);
     } else if (path === '/team' || path.startsWith('/team/')) {
       result = await handleTeamRequest(request, env, path);
+    } else if (path === '/calendar' || path.startsWith('/calendar/')) {
+      result = await handleCalendarRequest(request, env, path);
     } else if (path !== '/schedule') result = json({}, 404);
     else if (!['GET','PUT','DELETE'].includes(request.method)) result = json({}, 405);
     else {

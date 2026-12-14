@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v108 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v109 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v108 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v108');
+  assert.equal(vm.runInContext('C', context), 'karnama-v109');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=108'));
-  assert.equal(files.some(f => f.includes('v=107')), false);
+  assert.ok(files.some(f => f === './team.js?v=109'));
+  assert.equal(files.some(f => f.includes('v=108')), false);
 
   let completion;
   handlers.push({
@@ -1242,4 +1242,70 @@ test('sw.js handles delegation-updated and delegation-deleted push payloads', as
   assert.equal(notifications.length, 3);
   assert.equal(notifications[2][1].body, 'کریمی به تیم پیوست');
   assert.equal(notifications[2][1].tag, 'karnama-team-joined-t1-u99');
+});
+
+test('team.js collects active/repeating/dirty personal tasks, preserves liveIds, and handles Google Calendar connect/sync/disconnect', async () => {
+  const calls = [];
+  const assigned = [];
+  const h = createHarness({
+    locationObj: { protocol: 'https:', href: 'https://hosseinihsa-dev.github.io/karnama/', assign: u => assigned.push(u) },
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ url, method: opts.method || 'GET', body, auth: opts.headers?.Authorization });
+      if (url.endsWith('/team/auth')) {
+        return Response.json({ user: { id: 'u10', displayName: 'کاربر chika' }, token: 'tok-cal', recoveryCode: 'KRN-1111-2222' }, { status: 201 });
+      }
+      if (url.endsWith('/calendar/google/start')) {
+        return Response.json({ authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=abc' });
+      }
+      if (url.endsWith('/calendar/status')) {
+        return Response.json({ configured: true, connected: true, email: 'me@gmail.com', calendarId: 'cal-9', lastSyncAt: '2026-12-14T12:00:00Z' });
+      }
+      if (url.endsWith('/calendar/sync')) {
+        return Response.json({ ok: true, synced: body?.tasks?.length || 0, deleted: 0, lastSyncAt: '2026-12-14T12:05:00Z' });
+      }
+      if (url.endsWith('/calendar/connection')) {
+        return Response.json({ ok: true });
+      }
+      return Response.json({});
+    },
+  });
+  const ctx = h.context;
+  const today = h.eval('TODAY()');
+  const pastDay = h.eval(`addDays('${today}', -3)`);
+  h.eval(`
+    S.tasks = [
+      { id: 1, title: 'گذشته تیک‌نخورده', date: '${pastDay}', time: null, done: false },
+      { id: 2, title: 'امروز ساعتی', date: '${today}', time: '14:00', done: false, meta: { durationMin: 45 } },
+      { id: 3, title: 'روزانه', date: '${h.eval(`addDays('${today}', -10)`)}', time: null, rep: 'هر روز', doneOn: {} },
+      { id: 4, title: 'گذشته تیک‌شده الان', date: '${h.eval(`addDays('${today}', -2)`)}', time: null, done: true },
+    ];
+    TEAM.inbox = [
+      { id: '9', teamId: 't1', teamName: 'AI', fromUserId: 'u1', fromName: 'م', toUserId: 'u10', toName: 'س', title: 'تیمی', date: '${today}', time: null, slot: 1, priority: 2, status: 'pending' },
+    ];
+  `);
+
+  // Connect without prior team account auto-provisions lightweight user via /team/auth and redirects to OAuth URL
+  await ctx.connectGoogleCalendar();
+  assert.equal(h.eval('TEAM.token'), 'tok-cal');
+  assert.equal(assigned[0], 'https://accounts.google.com/o/oauth2/v2/auth?state=abc');
+
+  // Refresh status
+  const st = await ctx.fetchCalendarStatus();
+  assert.equal(st.connected, true);
+  assert.equal(st.email, 'me@gmail.com');
+
+  // Dirty past task #4 is included alongside future/today #2 and repeating #3; delegated items excluded; all 4 personal IDs in liveIds
+  h.eval('dirtyCalendarTaskIds.add("4");');
+  const syncData = await ctx.syncPersonalCalendarNow();
+  assert.equal(syncData.synced, 3);
+  const syncReq = calls.find(c => c.url.endsWith('/calendar/sync'));
+  assert.deepEqual(syncReq.body.liveIds, ['1', '2', '3', '4']);
+  assert.deepEqual(syncReq.body.tasks.map(t => t.id), ['2', '3', '4']);
+  assert.equal(syncReq.body.tasks[0].durationMin, 45);
+  assert.equal(syncReq.body.tasks[1].durationMin, 30);
+
+  // Disconnect clears connected flag
+  await ctx.disconnectGoogleCalendar();
+  assert.equal(h.eval('TEAM.calendar.connected'), false);
 });

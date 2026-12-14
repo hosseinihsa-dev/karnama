@@ -415,10 +415,10 @@ body.advisor-mode main{padding-bottom:38px}
 .settings-card p:empty{display:none}
 .settings-actions{display:grid;gap:8px;margin-block-start:10px}
 .settings-actions button{min-height:44px;padding:8px 12px;border-radius:13px;background:#1e2027;color:#f2f0eb;text-align:start;font:inherit;font-size:var(--text-body);font-weight:700}
-.settings-actions button:is(#settings-backup,#push-reminders){background:#B5DA32;color:#101408}
+.settings-actions button:is(#settings-backup,#push-reminders,#gcal-connect){background:#B5DA32;color:#101408}
 .settings-actions button:disabled{opacity:.5}
 .settings-actions button:focus-visible{outline:2px solid #DDF874;outline-offset:2px}
-.settings-actions #settings-clear-tasks{color:#ff9999;border:1px solid #744343}
+.settings-actions #settings-clear-tasks,.settings-actions #gcal-disconnect{color:#ff9999;border:1px solid #744343}
 #prev .sheet-project span{min-inline-size:0;overflow-wrap:anywhere}
 
 /* ---------- team delegation & management ---------- */

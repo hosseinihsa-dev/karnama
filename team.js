@@ -2,6 +2,18 @@
 const TEAM_KEY = 'karnama.team.v1';
 const TEAM_SERVICE_URL = 'https://karnama-reminders.hosseini-hsa.workers.dev';
 
+function defaultCalendarState() {
+  return {
+    configured: null,
+    connected: false,
+    email: null,
+    calendarId: null,
+    lastSyncAt: null,
+    lastError: null,
+    dirty: false,
+  };
+}
+
 function defaultTeamState() {
   return {
     user: null,
@@ -13,6 +25,7 @@ function defaultTeamState() {
     inbox: [],
     outbox: [],
     lastSync: null,
+    calendar: defaultCalendarState(),
   };
 }
 
@@ -20,6 +33,7 @@ function loadTeam() {
   try {
     const raw = JSON.parse(localStorage.getItem(TEAM_KEY));
     if (!raw || typeof raw !== 'object') return defaultTeamState();
+    const cal = raw.calendar && typeof raw.calendar === 'object' ? raw.calendar : {};
     return {
       user: raw.user || null,
       token: typeof raw.token === 'string' && raw.token ? raw.token : null,
@@ -30,6 +44,15 @@ function loadTeam() {
       inbox: Array.isArray(raw.inbox) ? raw.inbox : [],
       outbox: Array.isArray(raw.outbox) ? raw.outbox : [],
       lastSync: typeof raw.lastSync === 'string' ? raw.lastSync : null,
+      calendar: {
+        configured: typeof cal.configured === 'boolean' ? cal.configured : null,
+        connected: Boolean(cal.connected),
+        email: typeof cal.email === 'string' ? cal.email : null,
+        calendarId: typeof cal.calendarId === 'string' ? cal.calendarId : null,
+        lastSyncAt: typeof cal.lastSyncAt === 'string' ? cal.lastSyncAt : null,
+        lastError: typeof cal.lastError === 'string' ? cal.lastError : null,
+        dirty: Boolean(cal.dirty),
+      },
     };
   } catch {
     return defaultTeamState();
@@ -129,6 +152,7 @@ async function teamAuth(displayName, recoveryCode) {
     TEAM.outbox = [];
     TEAM.lastSync = null;
     TEAM.recoveryCode = null;
+    TEAM.calendar = defaultCalendarState();
   }
   TEAM.user = data.user || null;
   TEAM.token = data.token || null;
@@ -659,16 +683,201 @@ function delegatedInboxTasks() {
   }, []);
 }
 
+let calendarSyncPromise = null;
+let calendarSyncTimer = null;
+const dirtyCalendarTaskIds = new Set();
+
+function resolveClientTimeZone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && typeof tz === 'string') return tz;
+  } catch {}
+  return 'Asia/Tehran';
+}
+
+function updateCalendarUiHook() {
+  if (typeof renderCalendarSettings === 'function') renderCalendarSettings();
+}
+
+function collectCalendarPersonalTasks() {
+  const today = typeof TODAY === 'function' ? TODAY() : new Date().toISOString().slice(0, 10);
+  const all = typeof S !== 'undefined' && Array.isArray(S?.tasks) ? S.tasks : [];
+  const liveIds = [];
+  const tasks = [];
+  for (const t of all) {
+    if (!t || t.id == null || t.meta?.delegated) continue;
+    const idStr = String(t.id);
+    liveIds.push(idStr);
+    if (!t.date) continue;
+    const shouldInclude = t.date >= today || Boolean(t.rep) || dirtyCalendarTaskIds.has(idStr);
+    if (!shouldInclude) continue;
+    let projectName = '';
+    if (typeof taskTeamProject === 'function' && taskTeamProject(t)?.name) {
+      projectName = taskTeamProject(t).name;
+    } else if (typeof taskProject === 'function' && typeof projName === 'function' && taskProject(t)) {
+      projectName = projName(taskProject(t)) || '';
+    }
+    const durationMin = Number.isSafeInteger(t.meta?.durationMin) ? t.meta.durationMin : 30;
+    tasks.push({
+      id: idStr,
+      title: String(t.title || ''),
+      note: typeof t.note === 'string' ? t.note : '',
+      date: t.date,
+      time: t.time || null,
+      done: t.rep
+        ? (typeof isDone === 'function' ? isDone(t, today) : false)
+        : Boolean(t.done),
+      rep: t.rep || null,
+      until: t.until || null,
+      projectName,
+      durationMin,
+    });
+  }
+  return {tasks, liveIds};
+}
+
+async function fetchCalendarStatus() {
+  if (!TEAM.token || isFileProtocol()) {
+    TEAM.calendar = {
+      ...(TEAM.calendar || defaultCalendarState()),
+      connected: false,
+    };
+    saveTeam();
+    updateCalendarUiHook();
+    return TEAM.calendar;
+  }
+  const data = await teamRequest('/calendar/status');
+  TEAM.calendar = {
+    configured: Boolean(data.configured),
+    connected: Boolean(data.connected),
+    email: data.email || null,
+    calendarId: data.calendarId || null,
+    lastSyncAt: data.lastSyncAt || null,
+    lastError: data.lastError || null,
+    dirty: Boolean(TEAM.calendar?.dirty),
+  };
+  saveTeam();
+  updateCalendarUiHook();
+  return TEAM.calendar;
+}
+
+async function syncPersonalCalendarNow(options = {}) {
+  if (isFileProtocol() || !TEAM.token) return null;
+  const connected = Boolean(TEAM.calendar?.connected);
+  if (!connected && !options.force) return null;
+  if (calendarSyncPromise) return calendarSyncPromise;
+  calendarSyncPromise = (async () => {
+    try {
+      const {tasks, liveIds} = collectCalendarPersonalTasks();
+      const sentDirty = [...dirtyCalendarTaskIds];
+      const data = await teamRequest('/calendar/sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          timeZone: resolveClientTimeZone(),
+          tasks,
+          liveIds,
+          resyncDelegated: Boolean(options.resyncDelegated),
+        }),
+      });
+      for (const id of sentDirty) dirtyCalendarTaskIds.delete(id);
+      TEAM.calendar = {
+        ...(TEAM.calendar || defaultCalendarState()),
+        configured: true,
+        connected: data.ok !== false,
+        lastSyncAt: data.lastSyncAt || new Date().toISOString(),
+        lastError: data.lastError || null,
+        dirty: false,
+      };
+      saveTeam();
+      updateCalendarUiHook();
+      return data;
+    } catch (err) {
+      if (err?.status === 401 && err?.code === 'google_revoked') {
+        TEAM.calendar = {
+          ...(TEAM.calendar || defaultCalendarState()),
+          connected: false,
+          lastError: 'google_revoked',
+          dirty: false,
+        };
+      } else {
+        TEAM.calendar = {
+          ...(TEAM.calendar || defaultCalendarState()),
+          dirty: true,
+        };
+      }
+      saveTeam();
+      updateCalendarUiHook();
+      throw err;
+    } finally {
+      calendarSyncPromise = null;
+    }
+  })();
+  return calendarSyncPromise;
+}
+
+function schedulePersonalCalendarSync(taskId) {
+  if (taskId != null) dirtyCalendarTaskIds.add(String(taskId));
+  if (isFileProtocol() || !TEAM.token || !TEAM.calendar?.connected) return;
+  TEAM.calendar.dirty = true;
+  saveTeam();
+  if (typeof setTimeout !== 'function') {
+    syncPersonalCalendarNow().catch(() => {});
+    return;
+  }
+  if (calendarSyncTimer) clearTimeout(calendarSyncTimer);
+  calendarSyncTimer = setTimeout(() => {
+    calendarSyncTimer = null;
+    syncPersonalCalendarNow().catch(() => {});
+  }, 350);
+}
+
+async function connectGoogleCalendar() {
+  if (isFileProtocol()) throw new Error('team_unavailable_file_protocol');
+  if (!TEAM.token) {
+    await teamAuth('کاربر chika');
+  }
+  const returnUrl = typeof location !== 'undefined' && location?.href
+    ? location.href.split('#')[0] : '';
+  const data = await teamRequest('/calendar/google/start', {
+    method: 'POST',
+    body: JSON.stringify({
+      returnUrl,
+      timeZone: resolveClientTimeZone(),
+    }),
+  });
+  if (data?.authUrl && typeof location !== 'undefined' && typeof location.assign === 'function') {
+    location.assign(data.authUrl);
+  }
+  return data;
+}
+
+async function disconnectGoogleCalendar() {
+  if (!TEAM.token || isFileProtocol()) return null;
+  const data = await teamRequest('/calendar/connection', {method: 'DELETE'});
+  dirtyCalendarTaskIds.clear();
+  TEAM.calendar = {
+    ...defaultCalendarState(),
+    configured: TEAM.calendar?.configured ?? true,
+  };
+  saveTeam();
+  updateCalendarUiHook();
+  return data;
+}
+
 if (!isFileProtocol()) {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
       syncTeamData().catch(() => {});
       syncTeamPush().catch(() => {});
+      if (TEAM.calendar?.connected && TEAM.calendar?.dirty) syncPersonalCalendarNow().catch(() => {});
     });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) syncTeamData().catch(() => {});
+      if (!document.hidden) {
+        syncTeamData().catch(() => {});
+        if (TEAM.calendar?.connected && TEAM.calendar?.dirty) syncPersonalCalendarNow().catch(() => {});
+      }
     });
   }
   if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
@@ -680,6 +889,9 @@ if (!isFileProtocol()) {
     Promise.resolve().then(() => {
       syncTeamData().catch(() => {});
       syncTeamPush().catch(() => {});
+      fetchCalendarStatus().then(st => {
+        if (st?.connected && TEAM.calendar?.dirty) return syncPersonalCalendarNow();
+      }).catch(() => {});
     });
   }
 }
