@@ -1894,8 +1894,9 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
 
   const pick = h.doc.getElementById('pick');
   assert.equal(pick.classList.contains('show'), true);
-  assert.ok(pick.querySelector('#followup-tomorrow'));
-  assert.ok(pick.querySelector('#followup-pick'));
+  assert.ok(pick.querySelector('.followup-row'));
+  assert.equal(pick.querySelector('#followup-tomorrow').textContent, 'پیگیری فردا');
+  assert.equal(pick.querySelector('#followup-pick').textContent, 'پیگیری روز دیگر');
   assert.match(pick.textContent, /نوبت ۲/);
 
   // 1-click tomorrow follow-up -> keeps task 100 done, adds round 2 for tomorrow

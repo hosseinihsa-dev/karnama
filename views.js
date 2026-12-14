@@ -1180,7 +1180,7 @@ function askFollowupTask(task){
   const canRetry=Boolean(task&&!task.meta?.delegated&&!task.meta?.advisorStudy);
   const nextRound=Math.max(1,Number(task?.meta?.followupRound)||1)+1;
   if(canRetry){
-    pkbx.innerHTML=`<h4>کار انجام شد ✓</h4><p>اگر به نتیجه نرسید، پیگیری بعدی را ثبت کن یا کار تازه‌ای بساز:</p><button class="op on" id="followup-tomorrow">به نتیجه نرسید · پیگیری فردا (نوبت ${fa(nextRound)})</button><button class="op" id="followup-pick">پیگیری در تاریخ دیگر… (نوبت ${fa(nextRound)})</button><button class="op" id="followup-yes">کار بعدی دیگری ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>`;
+    pkbx.innerHTML=`<h4>کار انجام شد ✓</h4><p>اگر به نتیجه نرسید (نوبت ${fa(nextRound)})، پیگیری بعدی را ثبت کن یا کار تازه‌ای بساز:</p><div class="followup-row"><button class="op on" id="followup-tomorrow">پیگیری فردا</button><button class="op" id="followup-pick">پیگیری روز دیگر</button></div><button class="op" id="followup-yes">کار بعدی دیگری ثبت می‌کنم</button><button class="op" id="followup-no">نه، پیشنهاد بعدی را نشان بده</button>`;
     pkbx.querySelector('#followup-tomorrow').onclick=()=>createFollowupRetry(task,{date:addDays(TODAY(),1)});
     pkbx.querySelector('#followup-pick').onclick=()=>followupRetryPicker(task);
   }else{
@@ -2491,7 +2491,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v105');
+    const cache = await caches.open('karnama-v106');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
