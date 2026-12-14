@@ -60,6 +60,11 @@ function loadTeam() {
 }
 
 let TEAM = loadTeam();
+if (typeof S !== 'undefined' && S?.calendarResyncNeeded && TEAM.calendar) {
+  TEAM.calendar.dirty = true;
+  S.calendarResyncNeeded = false;
+  saveTeam();
+}
 
 function saveTeam(state = TEAM) {
   try {

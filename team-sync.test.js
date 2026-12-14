@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v110 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v111 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v110 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v110');
+  assert.equal(vm.runInContext('C', context), 'karnama-v111');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=110'));
-  assert.equal(files.some(f => f.includes('v=109')), false);
+  assert.ok(files.some(f => f === './team.js?v=111'));
+  assert.equal(files.some(f => f.includes('v=110')), false);
 
   let completion;
   handlers.push({
@@ -1308,4 +1308,38 @@ test('team.js collects active/repeating/dirty personal tasks, preserves liveIds,
   // Disconnect clears connected flag
   await ctx.disconnectGoogleCalendar();
   assert.equal(h.eval('TEAM.calendar.connected'), false);
+});
+
+test('fresh storage has no demo seed tasks and untouched legacy demo tasks are cleaned with calendar resync flag', () => {
+  const emptyHarness = createHarness();
+  assert.deepEqual(JSON.parse(emptyHarness.eval('JSON.stringify(S.tasks)')), []);
+  assert.equal(emptyHarness.eval('TEAM.calendar.dirty'), false);
+
+  const storage = new Map([
+    ['karnama.v1', JSON.stringify({
+      tasks: [
+        { id: 1, title: 'یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند', c: 11, p: 1, s: 0, date: '2026-12-10', done: false },
+        { id: 2, title: 'نیم ساعت پیاده‌روی', c: 6, p: 1, s: 2, date: '2026-12-10', done: false, rep: 'هر روز' },
+        { id: 3, title: 'قبض برق را پرداخت کنم', c: 7, p: 0, s: 1, date: '2026-12-08', done: false },
+        { id: 99, title: 'جلسه واقعی تیم', c: 4, p: 1, s: 1, date: '2026-12-14', done: false, meta: { domain: 'work' } },
+      ],
+      projects: [],
+    })],
+    ['karnama.team.v1', JSON.stringify({
+      token: 'tok-1',
+      calendar: { configured: true, connected: true, email: 'm@gmail.com', dirty: false },
+    })],
+  ]);
+  const legacyHarness = createHarness({
+    storageOverride: {
+      getItem: key => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => { storage.set(key, String(value)); },
+      removeItem: key => { storage.delete(key); },
+    },
+  });
+  const remaining = JSON.parse(legacyHarness.eval('JSON.stringify(S.tasks)'));
+  assert.deepEqual(remaining.map(t => t.id), [99]);
+  assert.equal(legacyHarness.eval('TEAM.calendar.dirty'), true);
+  const persisted = JSON.parse(storage.get('karnama.v1'));
+  assert.deepEqual(persisted.tasks.map(t => t.id), [99]);
 });

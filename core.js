@@ -250,23 +250,28 @@ function createWorkProject(name,parentId){
   S.projects=[...(S.projects||[]),project];
   return project;
 }
+function isLegacyDemoSeedTask(t){
+  if(!t||typeof t!=='object'||t.note||t.time||t.meta?.domain||t.meta?.delegated)return false;
+  if(t.id===1&&t.title==='یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند'&&t.c===11)return true;
+  if(t.id===2&&t.title==='نیم ساعت پیاده‌روی'&&t.c===6&&t.rep==='هر روز')return true;
+  if(t.id===3&&t.title==='قبض برق را پرداخت کنم'&&t.c===7)return true;
+  return false;
+}
 function load(){
   try{
     const r=JSON.parse(localStorage.getItem(KEY));
     if(r&&Array.isArray(r.tasks)){
-      S.projects=restoreProjects(r.projects,r.tasks);
-      if(JSON.stringify(r.projects||[])!==JSON.stringify(S.projects)){
-        try{localStorage.setItem(KEY,JSON.stringify({...r,projects:S.projects}))}catch(e){}
+      const cleaned=r.tasks.filter(t=>!isLegacyDemoSeedTask(t));
+      const stripped=cleaned.length!==r.tasks.length;
+      S.projects=restoreProjects(r.projects,cleaned);
+      if(stripped||JSON.stringify(r.projects||[])!==JSON.stringify(S.projects)){
+        try{localStorage.setItem(KEY,JSON.stringify({...r,tasks:cleaned,projects:S.projects}))}catch(e){}
       }
-      return r.tasks;
+      if(stripped)S.calendarResyncNeeded=true;
+      return cleaned;
     }
   }catch(e){}
-  const t=TODAY();
-  return [
-    {id:1,title:'یک کار بنویس تا کارنما خودش دسته‌بندی‌اش کند',c:11,p:1,s:0,date:t,done:false},
-    {id:2,title:'نیم ساعت پیاده‌روی',c:6,p:1,s:2,date:t,done:false,rep:'هر روز'},
-    {id:3,title:'قبض برق را پرداخت کنم',c:7,p:0,s:1,date:addDays(t,-2),done:false},
-  ];
+  return [];
 }
 function taskSpace(task){
   const domain=task.meta?.domain;
