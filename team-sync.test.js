@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v111 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v112 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v111 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v111');
+  assert.equal(vm.runInContext('C', context), 'karnama-v112');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=111'));
-  assert.equal(files.some(f => f.includes('v=110')), false);
+  assert.ok(files.some(f => f === './team.js?v=112'));
+  assert.equal(files.some(f => f.includes('v=111')), false);
 
   let completion;
   handlers.push({
@@ -1342,4 +1342,63 @@ test('fresh storage has no demo seed tasks and untouched legacy demo tasks are c
   assert.equal(legacyHarness.eval('TEAM.calendar.dirty'), true);
   const persisted = JSON.parse(storage.get('karnama.v1'));
   assert.deepEqual(persisted.tasks.map(t => t.id), [99]);
+});
+
+test('createTeamDelegation supports selective userIds subset with optional includeSelf', async () => {
+  const requests = [];
+  const h = createHarness({
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      requests.push({ url, body });
+      return {
+        ok: true,
+        status: 201,
+        async json() {
+          return {
+            batchId: 'b-sub',
+            delegations: (body.toUserIds || []).map((uid, idx) => ({
+              id: `d-${idx}`,
+              batchId: 'b-sub',
+              teamId: body.teamId,
+              teamName: 'هوش مصنوعی',
+              fromUserId: 'u1',
+              fromName: 'مدیر',
+              toUserId: uid,
+              toName: uid === 'u2' ? 'عباسی' : 'فاضلی',
+              title: body.title,
+              status: 'pending',
+            })),
+          };
+        },
+      };
+    },
+  });
+  h.eval(`
+    TEAM.user = { id: 'u1', displayName: 'مدیر' };
+    TEAM.token = 'tok';
+    TEAM.teams = [{ id: 't1', name: 'هوش مصنوعی', members: [] }];
+  `);
+  const res = await h.context.createTeamDelegation({
+    teamId: 't1',
+    userIds: ['u2', 'u3'],
+    includeSelf: false,
+    title: 'جلسه دونفره',
+    date: '2026-12-16',
+    time: '10:00',
+  });
+  assert.equal(requests[0].body.toTeam, undefined);
+  assert.deepEqual(requests[0].body.toUserIds, ['u2', 'u3']);
+  assert.equal(res.batchId, 'b-sub');
+  assert.equal(h.eval('S.tasks.length'), 0);
+  assert.equal(h.eval('TEAM.outbox.length'), 2);
+
+  await h.context.createTeamDelegation({
+    teamId: 't1',
+    userIds: ['u2', 'u3'],
+    includeSelf: true,
+    title: 'جلسه سه‌نفره',
+    date: '2026-12-16',
+  });
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'جلسه سه‌نفره');
 });

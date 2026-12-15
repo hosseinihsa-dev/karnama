@@ -147,7 +147,7 @@ function dailyPlan(list,fromMin){
 
 /* ================= state ================= */
 const KEY='karnama.v1';
-let S={tab:0,space:'work',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,tasks:null};
+let S={tab:0,space:'work',sort:1,day:TODAY(),month:TODAY(),cat:null,taskMode:'today',advisorChat:[],sheet:false,pv:null,edit:null,planPreview:false,sheetAssignees:[],tasks:null};
 const PROJECT_COLORS=[
   '#ffb3ba','#ffc1cc','#f7a8b8','#eab1c4','#f8c8dc',
   '#ffb7a5','#ffcab0','#ffd2b2','#f6c6aa','#eec4a0',
@@ -713,9 +713,20 @@ function mapNormalizedText(rawText){
   return {source:outChars.join(''),spans:outSpans,text};
 }
 
+const SELF_INCLUSION_RE=/(?:^|[^\p{L}\p{N}])(با +حضور +(?:خودم|من)|(?:خودم|من(?:م)?) +(?:هم +)?(?:هستم|باشم)|(?:خودمم|منم) *(?:هم +)?(?:هستم|باشم))(?![\p{L}\p{N}])/gu;
+function findSelfInclusionSpans(source,spans){
+  const selfSpans=[];
+  for(const sm of source.matchAll(SELF_INCLUSION_RE)){
+    const sIdx=sm.index+sm[0].length-sm[1].length;
+    const eIdx=sIdx+sm[1].length;
+    selfSpans.push({start:spans[sIdx].start,end:spans[eIdx-1].end});
+  }
+  return selfSpans;
+}
+
 function analyzeAssigneeMention(text,teammates,options={}){
   const allowBare=options?.allowBare!==false;
-  const empty={status:'none',match:null,candidates:[],matchedText:'',span:null};
+  const empty={status:'none',match:null,candidates:[],matchedText:'',span:null,spans:[],includeSelfHint:false,selfSpans:[]};
   if(!Array.isArray(teammates)||!teammates.length)return empty;
   const entries=teammates.map(t=>{
     const name=cleanPersianMention(t&&t.displayName);
@@ -777,18 +788,18 @@ function analyzeAssigneeMention(text,teammates,options={}){
   };
   const prepRe=/(?:^|[^\p{L}\p{N}])((?:برای|برا|به|واسه) +)/gu;
   const honorificRe=/^(?:اقای|خانم|دکتر|مهندس|استاد) +/;
-  const found=[];
-  for(const m of source.matchAll(prepRe)){
-    const prepStart=m.index+m[0].length-m[1].length;
-    const afterPrep=m.index+m[0].length;
-    const offsets=[afterPrep];
-    let cur=afterPrep;
+  const collectHonorificOffsets=startOffset=>{
+    const offsets=[startOffset];
+    let cur=startOffset;
     for(let h=0;h<2;h++){
       const hm=source.slice(cur).match(honorificRe);
       if(!hm)break;
       cur+=hm[0].length;
       offsets.push(cur);
     }
+    return offsets;
+  };
+  const matchPersonAt=offsets=>{
     const pickLongest=matcher=>{
       let bestEnd=0,bestLen=0,best=[];
       for(const offset of offsets){
@@ -808,9 +819,26 @@ function analyzeAssigneeMention(text,teammates,options={}){
     };
     let {best,bestEnd}=pickLongest(e=>[e.name]);
     if(!best.length)({best,bestEnd}=pickLongest(e=>e.tokens));
+    return {best,bestEnd};
+  };
+  const found=[];
+  for(const m of source.matchAll(prepRe)){
+    const prepStart=m.index+m[0].length-m[1].length;
+    const afterPrep=m.index+m[0].length;
+    const {best,bestEnd}=matchPersonAt(collectHonorificOffsets(afterPrep));
     if(!best.length)continue;
     const qualified=applyTeamQualifier(best,bestEnd);
     found.push({start:prepStart,end:qualified.end,entries:qualified.entries});
+    let cursor=qualified.end;
+    while(cursor<source.length){
+      const cm=source.slice(cursor).match(/^( *(?:، *|و +|یا +))(?! *(?:برای|برا|به|واسه) +)/);
+      if(!cm)break;
+      const next=matchPersonAt(collectHonorificOffsets(cursor+cm[1].length));
+      if(!next.best.length)break;
+      const nextQualified=applyTeamQualifier(next.best,next.bestEnd);
+      found.push({start:cursor,end:nextQualified.end,entries:nextQualified.entries});
+      cursor=nextQualified.end;
+    }
   }
   if(!found.length&&allowBare){
     const bareHonorificRe=/(?:^|[^\p{L}\p{N}])((?:اقای|خانم|دکتر|مهندس|استاد) +)$/u;
@@ -859,13 +887,15 @@ function analyzeAssigneeMention(text,teammates,options={}){
     }
   }
   const spanOf=f=>({start:spans[f.start].start,end:spans[f.end-1].end});
+  const allSpans=found.map(spanOf);
+  const selfSpans=findSelfInclusionSpans(source,spans);
   if(candidates.length===1){
     const span=spanOf(found[0]);
-    return {status:'matched',match:candidates[0],candidates,matchedText:raw.slice(span.start,span.end),span};
+    return {status:'matched',match:candidates[0],candidates,matchedText:raw.slice(span.start,span.end),span,spans:allSpans,includeSelfHint:selfSpans.length>0,selfSpans};
   }
   const span=found.length===1?spanOf(found[0]):null;
   const matchedText=span?raw.slice(span.start,span.end):'';
-  return {status:'ambiguous',match:null,candidates,matchedText,span};
+  return {status:'ambiguous',match:null,candidates,matchedText,span,spans:allSpans,includeSelfHint:selfSpans.length>0,selfSpans};
 }
 function assigneeMention(text,teammates,options){
   const {status,match,candidates,matchedText}=analyzeAssigneeMention(text,teammates,options);
@@ -924,13 +954,7 @@ function analyzeTeamMention(text,teams){
       if(!seen.has(k)){seen.add(k);candidates.push(e.item);}
     }
   }
-  const selfInclusionRe=/(?:^|[^\p{L}\p{N}])(با +حضور +(?:خودم|من)|(?:خودم|من(?:م)?) +(?:هم +)?(?:هستم|باشم)|(?:خودمم|منم) *(?:هم +)?(?:هستم|باشم))(?![\p{L}\p{N}])/gu;
-  const selfSpans=[];
-  for(const sm of source.matchAll(selfInclusionRe)){
-    const sIdx=sm.index+sm[0].length-sm[1].length;
-    const eIdx=sIdx+sm[1].length;
-    selfSpans.push({start:spans[sIdx].start,end:spans[eIdx-1].end});
-  }
+  const selfSpans=findSelfInclusionSpans(source,spans);
   const includeSelfHint=found.some(f=>f.includeSelfHint)||selfSpans.length>0;
   const spanOf=f=>({start:spans[f.start].start,end:spans[f.end-1].end});
   if(candidates.length===1){
@@ -982,6 +1006,21 @@ function stripTitleScheduleTokens(raw,strippedAssignee){
   }
   return t.trim();
 }
+function stripSourceSpans(source,spanList){
+  const toStrip=(spanList||[]).filter(Boolean).sort((a,b)=>b.start-a.start);
+  let out=source;
+  let prevStart=out.length+1;
+  for(const sp of toStrip){
+    if(sp.end>prevStart)continue;
+    let cutEnd=sp.end;
+    if(prevStart<=out.length&&/^\s*(?:و|،|یا)\s*$/.test(out.slice(sp.end,prevStart))){
+      cutEnd=prevStart;
+    }
+    out=out.slice(0,sp.start)+' '+out.slice(cutEnd);
+    prevStart=sp.start;
+  }
+  return out;
+}
 function titleFrom(text,teammates,teams){
   let source=String(text||'');
   let strippedAssignee=false;
@@ -990,8 +1029,9 @@ function titleFrom(text,teammates,teams){
   const hasTeammates=Array.isArray(teammates)&&teammates.length>0;
   if(hasTeammates){
     const prepMention=analyzeAssigneeMention(source,teammates,{allowBare:false});
-    if((prepMention.status==='matched'||prepMention.status==='ambiguous')&&prepMention.span){
-      source=source.slice(0,prepMention.span.start)+' '+source.slice(prepMention.span.end);
+    const prepSpans=prepMention.spans?.length?prepMention.spans:(prepMention.span?[prepMention.span]:[]);
+    if((prepMention.status==='matched'||prepMention.status==='ambiguous')&&prepSpans.length){
+      source=stripSourceSpans(source,[...prepSpans,...(prepMention.selfSpans||[])]);
       strippedAssignee=true;
       assigneeMatched=true;
     }else if(prepMention.status==='ambiguous'){
@@ -1001,13 +1041,7 @@ function titleFrom(text,teammates,teams){
   if(!assigneeMatched&&Array.isArray(teams)&&teams.length){
     const tMention=analyzeTeamMention(source,teams);
     if((tMention.status==='matched'||tMention.status==='ambiguous')&&tMention.span){
-      const toStrip=[tMention.span,...(tMention.selfSpans||[])].filter(Boolean).sort((a,b)=>b.start-a.start);
-      let prevStart=source.length+1;
-      for(const sp of toStrip){
-        if(sp.end>prevStart)continue;
-        source=source.slice(0,sp.start)+' '+source.slice(sp.end);
-        prevStart=sp.start;
-      }
+      source=stripSourceSpans(source,[tMention.span,...(tMention.selfSpans||[])]);
       strippedAssignee=true;
       teamMatched=true;
     }else if(tMention.status==='ambiguous'){
@@ -1016,8 +1050,9 @@ function titleFrom(text,teammates,teams){
   }
   if(!assigneeMatched&&!teamMatched&&hasTeammates){
     const bareMention=analyzeAssigneeMention(source,teammates,{allowBare:true});
-    if((bareMention.status==='matched'||bareMention.status==='ambiguous')&&bareMention.span){
-      source=source.slice(0,bareMention.span.start)+' '+source.slice(bareMention.span.end);
+    const bareSpans=bareMention.spans?.length?bareMention.spans:(bareMention.span?[bareMention.span]:[]);
+    if((bareMention.status==='matched'||bareMention.status==='ambiguous')&&bareSpans.length){
+      source=stripSourceSpans(source,[...bareSpans,...(bareMention.selfSpans||[])]);
       strippedAssignee=true;
     }
   }

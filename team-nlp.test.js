@@ -448,3 +448,27 @@ test('titleFrom keeps primary contact target when purpose or topic mentions anot
     'با مدیر تماس بگیرم چون آقای گلکار منتظره'
   );
 });
+
+test('analyzeAssigneeMention detects coordinated multi-teammates and titleFrom strips all matched names', () => {
+  const abbasi = { userId: 'u-ab', displayName: 'عباسی', teamId: 't-ai', teamName: 'AI' };
+  const fazeli = { userId: 'u-fa', displayName: 'فاضلی', teamId: 't-ai', teamName: 'AI' };
+  const karimi = { userId: 'u-ka', displayName: 'کریمی', teamId: 't-ai', teamName: 'AI' };
+  const teamPool = [abbasi, fazeli, karimi];
+
+  const two = ctx.analyzeAssigneeMention('جلسه برای عباسی و فاضلی فردا ساعت ۱۰', teamPool, { allowBare: false });
+  assert.equal(two.status, 'ambiguous');
+  assert.deepEqual(plain(two.candidates.map(c => c.userId)), ['u-ab', 'u-fa']);
+  assert.equal(two.includeSelfHint, false);
+  assert.equal(
+    ctx.titleFrom('جلسه برای عباسی و فاضلی فردا ساعت ۱۰', teamPool, [{ id: 't-ai', name: 'AI' }]),
+    'جلسه'
+  );
+
+  const threeWithSelf = ctx.analyzeAssigneeMention('هماهنگی برای عباسی، فاضلی و کریمی خودم هم هستم ساعت 14', teamPool, { allowBare: false });
+  assert.deepEqual(plain(threeWithSelf.candidates.map(c => c.userId)), ['u-ab', 'u-fa', 'u-ka']);
+  assert.equal(threeWithSelf.includeSelfHint, true);
+  assert.equal(
+    ctx.titleFrom('هماهنگی برای عباسی، فاضلی و کریمی خودم هم هستم ساعت 14', teamPool, [{ id: 't-ai', name: 'AI' }]),
+    'هماهنگی'
+  );
+});

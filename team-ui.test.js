@@ -1807,6 +1807,7 @@ test('capture sheet prioritizes explicit teamMention over bare teammate match, s
   h.eval(`openSheet(); S.sheetProject = 'p-own'; S.sheetProjectManual = true; updatePv();`);
   h.doc.querySelector('[data-f="assignee"]').click();
   h.doc.querySelector('#pick [data-assignee-idx="1"]').click();
+  h.doc.querySelector('#pick #assignee-confirm').click();
   assert.equal(h.eval('S.sheetProject'), '');
   assert.equal(h.eval('S.sheetProjectManual'), false);
 });
@@ -2048,4 +2049,109 @@ test('Settings Google Calendar card connects, syncs on ?gcal=connected, and disc
   await new Promise(r => setTimeout(r, 20));
   assert.equal(h.doc.getElementById('gcal-connect').hidden, false);
   assert.equal(h.doc.getElementById('gcal-disconnect').hidden, true);
+});
+
+test('multi-assignee picker marks subset of teammates without self and submits batch + NLP auto-detects same-team group', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [
+        {
+          id: 't-ai',
+          name: 'هوش مصنوعی',
+          inviteCode: 'AI1',
+          members: [
+            { userId: 'u1', displayName: 'مدیر' },
+            { userId: 'u2', displayName: 'عباسی' },
+            { userId: 'u3', displayName: 'فاضلی' },
+            { userId: 'u4', displayName: 'کریمی' },
+          ],
+        },
+      ],
+      teammates: [
+        { userId: 'u2', displayName: 'عباسی', teamId: 't-ai', teamName: 'هوش مصنوعی' },
+        { userId: 'u3', displayName: 'فاضلی', teamId: 't-ai', teamName: 'هوش مصنوعی' },
+        { userId: 'u4', displayName: 'کریمی', teamId: 't-ai', teamName: 'هوش مصنوعی' },
+      ],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/team/delegations') && opts?.method === 'POST') {
+        const ids = body.toUserIds || [body.toUserId];
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              batchId: ids.length > 1 ? 'b-multi' : null,
+              delegations: ids.map((uid, idx) => ({
+                id: `del-${idx + 1}`,
+                batchId: ids.length > 1 ? 'b-multi' : null,
+                teamId: body.teamId,
+                teamName: 'هوش مصنوعی',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: uid,
+                toName: uid === 'u2' ? 'عباسی' : uid === 'u3' ? 'فاضلی' : 'کریمی',
+                title: body.title,
+                date: body.date,
+                time: body.time,
+                slot: body.slot ?? 1,
+                priority: body.priority ?? 2,
+                status: 'pending',
+              })),
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 10));
+
+  // 1. Open assignee picker, mark 2 out of 3 teammates, confirm -> includeSelf stays false by default
+  h.eval('openSheet();');
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه هماهنگی فردا ساعت ۱۱';
+  draft.dispatchEvent('input');
+  h.doc.querySelector('[data-f="assignee"]').click();
+  h.doc.querySelector('#pick [data-assignee-idx="0"]').click();
+  h.doc.querySelector('#pick [data-assignee-idx="1"]').click();
+  assert.equal(h.doc.getElementById('pick').classList.contains('show'), true);
+  assert.match(h.doc.querySelector('#pick #assignee-confirm').textContent, /۲ نفر/);
+  h.doc.querySelector('#pick #assignee-confirm').click();
+  assert.equal(h.doc.getElementById('pick').classList.contains('show'), false);
+  assert.equal(h.eval('S.sheetAssignees.map(a=>a.userId).join(",")'), 'u2,u3');
+  assert.equal(h.eval('S.sheetIncludeSelf'), false);
+  assert.match(h.doc.querySelector('[data-f="assignee"]').textContent, /عباسی، فاضلی/);
+  assert.ok(h.doc.querySelector('[data-f="includeSelf"]'));
+
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  const posts = h.requests.filter(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body.toUserIds, ['u2', 'u3']);
+  assert.equal(posts[0].body.toTeam, undefined);
+  assert.equal(h.eval('S.tasks.length'), 0);
+
+  // Batch appears as a 2-person card in outbox
+  h.eval('S.tab = 10; render();');
+  const card = h.doc.querySelector('.outbox-batch-card');
+  assert.ok(card);
+  assert.match(card.textContent, /۲ نفر/);
+  assert.match(card.textContent, /عباسی/);
+  assert.match(card.textContent, /فاضلی/);
+  assert.doesNotMatch(card.textContent, /کریمی/);
+
+  // 2. Typing coordinated names auto-selects same-team group cleanly
+  h.eval('openSheet();');
+  draft.value = 'بررسی مدل برای عباسی و کریمی فردا 15';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignees.map(a=>a.userId).join(",")'), 'u2,u4');
+  assert.match(h.doc.getElementById('pv-title').textContent, /بررسی مدل/);
+  assert.doesNotMatch(h.doc.getElementById('pv-title').textContent, /عباسی|کریمی/);
 });

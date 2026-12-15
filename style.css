@@ -491,4 +491,8 @@ body.advisor-mode main{padding-bottom:38px}
 .team-lead-toggle,.team-project-del{min-height:36px;padding:6px 10px;border-radius:10px;font:650 11px inherit;white-space:nowrap}
 .team-projects-section{display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid #24262d}
 .team-projects-head{font:700 12px/1.5 inherit;color:#9A9DA5}
+.assignee-check{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:6px;border:1.5px solid #4A4D57;background:#14151A;color:#101114;font:800 11px/1 inherit;flex:0 0 18px}
+#pick .op.on .assignee-check{background:#B5DA32;border-color:#B5DA32;color:#101114}
+.assignee-picker-actions{display:flex;gap:8px;padding-top:6px;position:sticky;bottom:0;background:#16171b}
+.assignee-picker-actions .op{flex:1;justify-content:center;text-align:center;font-weight:700}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}}

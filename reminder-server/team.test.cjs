@@ -1252,3 +1252,69 @@ test('worker hygiene: batch method check before DB, COALESCE(completed_at), upda
   assert.notEqual(m3DoneAfter, m2DoneFirst);
 });
 
+test('POST /team/delegations supports selective toUserIds subset batch without sending to self or other members', async () => {
+  const {api} = loadWorker();
+  const sender = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر'}})).data;
+  const m2 = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+  const m3 = (await api('/team/auth', {method: 'POST', body: {displayName: 'فاضلی'}})).data;
+  const m4 = (await api('/team/auth', {method: 'POST', body: {displayName: 'کریمی'}})).data;
+  const outsider = (await api('/team/auth', {method: 'POST', body: {displayName: 'غریبه'}})).data;
+
+  const team = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'هوش مصنوعی'}})).data.team;
+  for (const m of [m2, m3, m4]) {
+    await api('/team/join', {method: 'POST', token: m.token, body: {inviteCode: team.inviteCode}});
+  }
+
+  // Subset of 2 out of 4 members creates one batch containing ONLY those 2 recipients
+  const subset = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {
+      teamId: team.id,
+      toUserIds: [m2.user.id, m3.user.id, m2.user.id],
+      title: 'جلسه دونفره',
+      date: '2026-12-16',
+      time: '11:00',
+    },
+  });
+  assert.equal(subset.status, 201);
+  assert.ok(subset.data.batchId);
+  assert.equal(subset.data.delegations.length, 2);
+  assert.deepEqual(subset.data.delegations.map(d => d.toUserId).sort(), [m2.user.id, m3.user.id].sort());
+  assert.equal(subset.data.delegations.every(d => d.batchId === subset.data.batchId), true);
+
+  // Excluded 4th member receives nothing; included members receive it
+  const m4Del = await api('/team/delegations', {token: m4.token});
+  assert.equal(m4Del.data.inbox.length, 0);
+  const m2Del = await api('/team/delegations', {token: m2.token});
+  assert.equal(m2Del.data.inbox.length, 1);
+
+  // Single-element toUserIds creates non-batch single delegation
+  const singleArr = await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toUserIds: [m4.user.id], title: 'تکی'},
+  });
+  assert.equal(singleArr.status, 201);
+  assert.equal(singleArr.data.batchId, undefined);
+  assert.equal(singleArr.data.delegation.batchId, null);
+  assert.equal(singleArr.data.delegation.toUserId, m4.user.id);
+
+  // Guards: non-member, sender self, and conflicting fields reject cleanly
+  assert.equal((await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toUserIds: [m2.user.id, outsider.user.id], title: 'خطا'},
+  })).status, 403);
+  assert.equal((await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toUserIds: [m2.user.id, sender.user.id], title: 'خودم'},
+  })).status, 400);
+  assert.equal((await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toTeam: true, toUserIds: [m2.user.id], title: 'تعارض'},
+  })).status, 400);
+});
+

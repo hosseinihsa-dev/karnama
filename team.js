@@ -463,12 +463,19 @@ async function createTeamDelegation(payload) {
   if (!teamId) throw new Error('invalid_team_id');
   if (!title) throw new Error('invalid_title');
   const includeSelf = Boolean(payload?.includeSelf);
+  const hasUserIds = Array.isArray(payload?.userIds);
+  const userIds = hasUserIds
+    ? [...new Set(payload.userIds.map(id => String(id || '').trim()).filter(id => id && id !== TEAM.user?.id))]
+    : null;
+  if (hasUserIds && !userIds.length && !includeSelf) {
+    throw new Error('invalid_recipient');
+  }
   const projectId = payload?.projectId ? String(payload.projectId).trim() : null;
   const team = (TEAM.teams || []).find(t => t.id === teamId) || null;
   const project = projectId
     ? ((TEAM.teamProjects || []).find(p => p.id === projectId) || payload?.teamProject || null)
     : null;
-  const knownSolo = Boolean(
+  const knownSolo = !hasUserIds && Boolean(
     team
     && Array.isArray(team.members)
     && team.members.length > 0
@@ -481,10 +488,10 @@ async function createTeamDelegation(payload) {
   }
 
   let data = { batchId: null, delegations: [] };
-  if (!knownSolo) {
+  const skipRemote = hasUserIds ? userIds.length === 0 : knownSolo;
+  if (!skipRemote) {
     const body = {
       teamId,
-      toTeam: true,
       title,
       note: typeof payload?.note === 'string' ? payload.note : '',
       date: payload?.date || null,
@@ -492,6 +499,12 @@ async function createTeamDelegation(payload) {
       slot: Number.isInteger(payload?.slot) ? payload.slot : null,
       priority: toServerPriority(payload?.priority),
     };
+    if (hasUserIds) {
+      if (userIds.length === 1) body.toUserId = userIds[0];
+      else body.toUserIds = userIds;
+    } else {
+      body.toTeam = true;
+    }
     if (projectId) body.projectId = projectId;
     try {
       data = await teamRequest('/team/delegations', {

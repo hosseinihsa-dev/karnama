@@ -572,19 +572,43 @@ async function handleDelegationsCollection(request, db, env, user) {
     const body = parsed.data || {};
     const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
     const toTeam = body.toTeam === true;
+    const rawUserIds = Array.isArray(body.toUserIds)
+      ? [...new Set(body.toUserIds.map(id => (typeof id === 'string' ? id.trim() : '')).filter(Boolean))]
+      : [];
     const toUserId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
     const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!teamId || !title || title.length > 500 || (!toTeam && !toUserId)) {
+    if (!teamId || !title || title.length > 500 || (!toTeam && !rawUserIds.length && !toUserId)) {
+      return json({error: 'invalid_delegation'}, 400);
+    }
+    if ((toTeam && (toUserId || rawUserIds.length)) || (toUserId && rawUserIds.length) || rawUserIds.includes(user.id)) {
       return json({error: 'invalid_delegation'}, 400);
     }
 
     const senderMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
       .bind(teamId, user.id).first();
     if (!senderMember) return json({error: 'not_team_member'}, 403);
-    if (!toTeam) {
+
+    let targetUserIds = [];
+    if (toTeam) {
+      const {results: otherMembers} = await db.prepare(
+        'SELECT user_id FROM team_members WHERE team_id = ? AND user_id != ? ORDER BY joined_at ASC'
+      ).bind(teamId, user.id).all();
+      if (!otherMembers?.length) return json({error: 'no_other_members'}, 400);
+      targetUserIds = otherMembers.map(m => m.user_id);
+    } else if (rawUserIds.length) {
+      const {results: teamRows} = await db.prepare(
+        'SELECT user_id FROM team_members WHERE team_id = ?'
+      ).bind(teamId).all();
+      const memberSet = new Set((teamRows || []).map(r => r.user_id));
+      if (rawUserIds.some(uid => !memberSet.has(uid))) {
+        return json({error: 'not_team_member'}, 403);
+      }
+      targetUserIds = rawUserIds;
+    } else {
       const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
         .bind(teamId, toUserId).first();
       if (!recipientMember) return json({error: 'not_team_member'}, 403);
+      targetUserIds = [toUserId];
     }
 
     const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
@@ -607,25 +631,23 @@ async function handleDelegationsCollection(request, db, env, user) {
     const projectColor = projectRes.project?.color || null;
     const now = new Date().toISOString();
 
-    if (toTeam) {
-      const {results: otherMembers} = await db.prepare(
-        'SELECT user_id FROM team_members WHERE team_id = ? AND user_id != ? ORDER BY joined_at ASC'
-      ).bind(teamId, user.id).all();
-      if (!otherMembers?.length) return json({error: 'no_other_members'}, 400);
+    const isBatch = toTeam || targetUserIds.length > 1;
+    const batchId = isBatch ? crypto.randomUUID() : null;
+    let firstId = null;
+    for (const recipientId of targetUserIds) {
+      const id = crypto.randomUUID();
+      if (!firstId) firstId = id;
+      await db.prepare(
+        `INSERT INTO delegated_tasks
+         (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      ).bind(
+        id, teamId, batchId, user.id, recipientId, projectId, projectName, projectColor,
+        title, note, date, time, slot, priority, now, now
+      ).run();
+    }
 
-      const batchId = crypto.randomUUID();
-      for (const m of otherMembers) {
-        const id = crypto.randomUUID();
-        await db.prepare(
-          `INSERT INTO delegated_tasks
-           (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-        ).bind(
-          id, teamId, batchId, user.id, m.user_id, projectId, projectName, projectColor,
-          title, note, date, time, slot, priority, now, now
-        ).run();
-      }
-
+    if (isBatch) {
       const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
       await Promise.allSettled(delegations.map(d => pushToUserDevices(db, env, [d.toUserId], {
         type: 'delegation',
@@ -640,19 +662,9 @@ async function handleDelegationsCollection(request, db, env, user) {
       return json({batchId, delegations, delegation: delegations[0]}, 201);
     }
 
-    const id = crypto.randomUUID();
-    await db.prepare(
-      `INSERT INTO delegated_tasks
-       (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-    ).bind(
-      id, teamId, user.id, toUserId, projectId, projectName, projectColor,
-      title, note, date, time, slot, priority, now, now
-    ).run();
-
-    const row = await getDelegationById(db, id);
+    const row = await getDelegationById(db, firstId);
     const delegation = formatDelegation(row);
-    await pushToUserDevices(db, env, [toUserId], {
+    await pushToUserDevices(db, env, [targetUserIds[0]], {
       type: 'delegation',
       id: delegation.id,
       fromName: delegation.fromName,
