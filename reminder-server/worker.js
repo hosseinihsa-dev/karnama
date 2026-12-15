@@ -1721,6 +1721,7 @@ async function handleAiParseTask(request, env) {
     '- "date": اگر تاریخ مشخص یا نسبی گفت (امروز، فردا، پس‌فردا، ... نسبت به امروز ' + today + ') فرمت YYYY-MM-DD، وگرنه null.',
     '- "time": اگر ساعت مشخص گفت فرمت HH:MM بیست‌وچهارساعته، وگرنه null.',
     '- "includeSelf": اگر صراحتاً گفت خودم هم هستم/باشم true وگرنه false.',
+    'مثال: ورودی «فردا ساعت ۱۴:۳۰ جلسه با عباسی، فایل بودجه آذر و قرارداد هم آورده بشه» -> {"title":"جلسه بررسی بودجه آذر","note":"فایل بودجه آذر و قرارداد آورده شود","date":"...","time":"14:30","includeSelf":false}',
     teammates.length ? `هم‌تیمی‌ها: ${teammates.join('، ')}` : '',
     teams.length ? `تیم‌ها: ${teams.join('، ')}` : '',
     `متن ورودی: ${text}`,
@@ -1729,7 +1730,7 @@ async function handleAiParseTask(request, env) {
   let geminiRes;
   try {
     geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1750,7 +1751,7 @@ async function handleAiParseTask(request, env) {
 
   if (!geminiRes.ok) return json({ok: false, error: 'ai_upstream_error'}, 502);
   const payload = await geminiRes.json().catch(() => null);
-  const rawOut = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const rawOut = (payload?.candidates?.[0]?.content?.parts || []).find(p => !p?.thought && typeof p?.text === 'string')?.text || '';
   let out;
   try {
     out = JSON.parse(rawOut);
