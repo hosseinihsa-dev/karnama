@@ -69,9 +69,12 @@ main{flex:1;overflow-y:auto;padding:0 20px 150px;-webkit-overflow-scrolling:touc
 .box{width:26px;height:26px;border-radius:9px;border:1.5px solid #3A3D44;background:transparent;flex:none;display:flex;align-items:center;justify-content:center;font:700 13px inherit;color:#101408;transition:all .2s}
 .box.on{border-color:#B5DA32;background:#B5DA32}
 .tmid{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
-.ttl{font:600 15px/1.45 inherit;color:#EDEBE6;word-break:break-word;cursor:pointer}
+.ttl{font:600 15px/1.45 inherit;color:#EDEBE6;word-break:break-word;cursor:pointer;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ttl.done{color:#6E7179;text-decoration:line-through}
 .note{font:400 var(--text-secondary)/1.65 inherit;color:#8A8D95;margin-top:4px}
+.task-note-toggle{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;word-break:break-word}
+.task-note-toggle.expanded{-webkit-line-clamp:unset;display:block}
+.decision-note{font:400 12.5px/1.65 inherit;color:#B8BDC7;margin:6px 0 2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border-radius:99px;padding:3px 8px 4px;font:500 var(--text-caption)/1.55 inherit;display:inline-flex;align-items:center;gap:5px}
 .chip .d5{width:5px;height:5px;border-radius:99px;flex:none}
@@ -178,7 +181,7 @@ nav button.on span{color:#B5DA32}
 .grab{width:40px;height:4px;border-radius:99px;background:#31343c;align-self:center}
 .sh-t{font:700 15px inherit;color:#F2F0EB}
 
-#draft{width:100%;min-height:86px;resize:none;border-radius:16px;background:#1b1d23;border:1px solid #2a2c34;padding:13px 14px;font:400 var(--text-card)/var(--lh-body) inherit;color:#EDEBE6;direction:rtl}
+#draft{width:100%;min-height:44px;height:44px;border-radius:14px;background:#1b1d23;border:1px solid #2a2c34;padding:10px 14px;font:400 var(--text-card)/1.5 inherit;color:#EDEBE6;direction:rtl}
 #draft::placeholder{color:#5E6169}
 #draft:focus{outline:none;border-color:#3a3d46}
 .task-sheet-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;flex-shrink:0;position:sticky;bottom:0;z-index:1;background:#15161a}
@@ -333,7 +336,17 @@ body.advisor-mode main{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 .domain-work{color:#8dcaff;background:#193346}.domain-home{color:#c9adff;background:#312344}.domain-personal{color:#D7F56B;background:#242d17}.graph-note{color:#92959d;font-size:12px;line-height:1.8;margin:0}.graph-title{font-size:20px;margin:0}.graph-group h3{font-size:15px}.graph-card{background:#181a20;border:1px solid #2c303a;border-radius:16px;padding:14px;margin-bottom:10px}.graph-card p,.graph-card li{font-size:12px;line-height:1.7;color:#a4a7af}.graph-card ul{padding-right:20px}.graph-task-title{font-size:14px;text-align:right;line-height:1.8;font-weight:700;margin-bottom:8px}.graph-import,.graph-resolve{min-height:44px;padding:10px 14px;border-radius:12px;background:#B5DA32;color:#101408;font-weight:650;font-size:12px}
 body.advisor-mode main{padding-bottom:38px}
 
-#sheet #draft{min-height:72px;height:80px}
+#sheet #draft{min-height:44px;height:44px;flex:1;min-width:0}
+.sheet-fields{display:flex;flex-direction:column;gap:8px}
+.sheet-title-row{display:flex;align-items:center;gap:8px}
+#task-note{width:100%;height:42px;border-radius:14px;background:#1b1d23;border:1px solid #2a2c34;padding:10px 14px;font:400 13.5px/1.5 inherit;color:#EDEBE6;direction:rtl}
+#task-note::placeholder{color:#5E6169}
+#task-note:focus{outline:none;border-color:#3a3d46}
+.sheet-note-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px}
+.sheet-note-toggle{background:none;padding:2px 4px;font:600 11.5px/1.4 inherit;color:#9CA0AA;cursor:pointer}
+.sheet-note-toggle:hover{color:#B5DA32}
+#ai-split-btn{flex:0 0 auto;min-height:38px;padding:6px 10px;border-radius:12px;background:rgba(181,218,50,.14);border:1px solid rgba(181,218,50,.4);color:#D7F56B;font:650 11.5px inherit;white-space:nowrap;cursor:pointer}
+.ai-split-status{font:500 11px/1.4 inherit;color:#B5DA32}
 #sheet #prev{padding:0;background:none;border:0;gap:10px}
 .task-schedule{border:1px solid #34353d;border-radius:18px;padding:14px;background:#1b1b20}
 .schedule-heading{font-size:14px;font-weight:600;margin-bottom:12px}

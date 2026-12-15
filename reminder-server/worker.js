@@ -1693,6 +1693,85 @@ async function handleCalendarRequest(request, env, path) {
   return json({}, 404);
 }
 
+async function handleAiParseTask(request, env) {
+  if (request.method !== 'POST') return json({}, 405);
+  const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  if (!apiKey) return json({ok: false, error: 'ai_not_configured'}, 503);
+
+  const parsed = await readJsonBody(request, 8192);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text || text.length > 800) return json({ok: false, error: 'invalid_text'}, 400);
+
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || ''))
+    ? String(body.today)
+    : new Date().toISOString().slice(0, 10);
+  const teammates = Array.isArray(body.teammates)
+    ? body.teammates.slice(0, 40).map(m => String(m?.displayName || '').trim()).filter(Boolean)
+    : [];
+  const teams = Array.isArray(body.teams)
+    ? body.teams.slice(0, 20).map(t => String(t?.name || '').trim()).filter(Boolean)
+    : [];
+
+  const prompt = [
+    'متن زیر یک کار یا یادآوری فارسی است (ممکن است از تبدیل گفتار به متن باشد). آن را فقط به JSON معتبر با کلیدهای زیر تبدیل کن:',
+    '- "title": عنوان بسیار کوتاه، دقیق و کاربردی به فارسی (۲ تا ۶ کلمه؛ بدون تاریخ، ساعت، نام گیرنده/تیم و بدون کلمات اضافه مثل «باید» یا «یادم بنداز»).',
+    '- "note": فقط جزئیات، توضیحات یا نکات تکمیلی که در عنوان جا نشده و بدون تکرار تاریخ، ساعت، نام گیرنده یا خود عنوان. اگر نکتهٔ اضافه‌ای نیست رشتهٔ خالی "" بگذار.',
+    '- "date": اگر تاریخ مشخص یا نسبی گفت (امروز، فردا، پس‌فردا، ... نسبت به امروز ' + today + ') فرمت YYYY-MM-DD، وگرنه null.',
+    '- "time": اگر ساعت مشخص گفت فرمت HH:MM بیست‌وچهارساعته، وگرنه null.',
+    '- "includeSelf": اگر صراحتاً گفت خودم هم هستم/باشم true وگرنه false.',
+    teammates.length ? `هم‌تیمی‌ها: ${teammates.join('، ')}` : '',
+    teams.length ? `تیم‌ها: ${teams.join('، ')}` : '',
+    `متن ورودی: ${text}`,
+  ].filter(Boolean).join('\n');
+
+  let geminiRes;
+  try {
+    geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        signal: AbortSignal.timeout(4500),
+        body: JSON.stringify({
+          contents: [{role: 'user', parts: [{text: prompt}]}],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+            maxOutputTokens: 256,
+          },
+        }),
+      }
+    );
+  } catch {
+    return json({ok: false, error: 'ai_unavailable'}, 502);
+  }
+
+  if (!geminiRes.ok) return json({ok: false, error: 'ai_upstream_error'}, 502);
+  const payload = await geminiRes.json().catch(() => null);
+  const rawOut = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  let out;
+  try {
+    out = JSON.parse(rawOut);
+  } catch {
+    return json({ok: false, error: 'ai_invalid_output'}, 502);
+  }
+  const cleanTitle = typeof out?.title === 'string' ? out.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  if (!cleanTitle) return json({ok: false, error: 'ai_invalid_output'}, 502);
+  const cleanNote = typeof out?.note === 'string' ? out.note.replace(/\s+/g, ' ').trim().slice(0, 1000) : '';
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(out?.date || '')) ? String(out.date) : null;
+  const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(out?.time || '')) ? String(out.time) : null;
+  return json({
+    ok: true,
+    title: cleanTitle,
+    note: cleanNote === cleanTitle ? '' : cleanNote,
+    date: cleanDate,
+    time: cleanTime,
+    includeSelf: Boolean(out?.includeSelf),
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1712,6 +1791,8 @@ export default {
     if (request.method === 'OPTIONS') result = new Response(null, {status:204});
     else if (path === '/key' && request.method === 'GET') {
       result = env.VAPID_PUBLIC_KEY ? json({publicKey:env.VAPID_PUBLIC_KEY}) : json({}, 503);
+    } else if (path === '/ai/parse-task') {
+      result = await handleAiParseTask(request, env);
     } else if (path === '/team' || path.startsWith('/team/')) {
       result = await handleTeamRequest(request, env, path);
     } else if (path === '/calendar' || path.startsWith('/calendar/')) {

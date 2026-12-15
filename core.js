@@ -1022,6 +1022,9 @@ function stripSourceSpans(source,spanList){
   return out;
 }
 function titleFrom(text,teammates,teams){
+  return splitTaskText(text,teammates,teams).title;
+}
+function splitTaskText(text,teammates,teams){
   let source=String(text||'');
   let strippedAssignee=false;
   let assigneeMatched=false;
@@ -1056,6 +1059,13 @@ function titleFrom(text,teammates,teams){
       strippedAssignee=true;
     }
   }
+  const cleanNotePart=part=>stripTitleScheduleTokens(String(part||'').replace(/\s+/g,' ').trim(),strippedAssignee);
+  const nlRawLines=source.split(/\r?\n+/).map(l=>l.trim()).filter(Boolean);
+  if(nlRawLines.length>=2){
+    const headTitle=titleFromSingle(nlRawLines[0].replace(/\s+/g,' '),strippedAssignee,text);
+    const noteText=nlRawLines.slice(1).map(l=>cleanNotePart(l)).filter(Boolean).join(' — ');
+    if(headTitle&&noteText)return {title:headTitle,note:noteText,explicit:true};
+  }
   const raw=source.replace(/\s+/g,' ').trim();
   const sepMatch=raw.match(/(?:\s+و)?\s+(?:درباره|راجع\s*به|در\s*مورد|برای|(?:به\s+)?جهت|بابت|چون|وگرنه|در\s*غیر\s*این\s*صورت)(?=\s)/);
   const callHead=sepMatch?raw.slice(0,sepMatch.index):raw;
@@ -1066,15 +1076,44 @@ function titleFrom(text,teammates,teams){
     const about=callTail.match(/^(?:درباره|راجع\s*به|در\s*مورد)\s+(.+)/);
     if(about){
       let topic=about[1].replace(/\s+(?:صحبت|هماهنگ|سؤال|سوال|پرس‌وجو)\s*(?:کنم|بکنم|داشته باشم)?\s*$/,'').replace(/^(?:مبلغ\s+نهایی\s+|موضوع\s+)/,'').trim();
-      topic=stripTitleScheduleTokens(topic,strippedAssignee).split(' ').filter(Boolean).slice(0,6).join(' ');
-      return `تماس با ${person[1]}${topic?' درباره '+topic:''}`;
+      const cleanedTopic=stripTitleScheduleTokens(topic,strippedAssignee);
+      const topicWords=cleanedTopic.split(' ').filter(Boolean);
+      const shortTopic=topicWords.slice(0,6).join(' ');
+      const extraNote=topicWords.length>6?topicWords.slice(6).join(' '):'';
+      return {title:`تماس با ${person[1]}${shortTopic?' درباره '+shortTopic:''}`,note:extraNote,explicit:Boolean(extraNote)};
     }
     if(/^(?:برای|(?:به\s+)?جهت|بابت)(?=\s)/.test(callTail)){
       const reason=stripTitleScheduleTokens(callTail,strippedAssignee);
-      if(reason)return `تماس با ${person[1]} ${reason}`;
+      const reasonWords=reason.split(/\s+/).filter(Boolean);
+      if(reasonWords.length>7){
+        return {title:`تماس با ${person[1]} ${reasonWords.slice(0,5).join(' ')}`,note:reasonWords.slice(5).join(' '),explicit:false};
+      }
+      if(reason)return {title:`تماس با ${person[1]} ${reason}`,note:'',explicit:false};
     }
-    return `تماس با ${person[1]}`;
+    return {title:`تماس با ${person[1]}`,note:'',explicit:false};
   }
+  const cueMatch=raw.match(/^(.+?)\s+(?:نکته(?:\s*اینکه)?|توضیح(?:\s*اینکه)?|توضیحات|ضمناً|ضمنا|راستی|یادت\s*نره(?:\s*که)?|فراموش\s*نکن(?:\s*که)?|جزئیات)\s*[:：،\-–]?\s+(.+)$/);
+  if(cueMatch&&cueMatch[1].trim().length>=3&&cleanNotePart(cueMatch[2])){
+    return {title:titleFromSingle(cueMatch[1].trim(),strippedAssignee,text),note:cleanNotePart(cueMatch[2]),explicit:true};
+  }
+  const reasonParts=raw.split(/\s+(چون|وگرنه|در\s+غیر\s+این\s+صورت)\s+/);
+  if(reasonParts.length>=3&&reasonParts[0].trim().split(/\s+/).length>=2){
+    const noteBody=cleanNotePart(reasonParts[1]+' '+reasonParts.slice(2).join(' '));
+    if(noteBody)return {title:titleFromSingle(reasonParts[0].trim(),strippedAssignee,text),note:noteBody,explicit:true};
+  }
+  const single=titleFromSingle(raw,strippedAssignee,text);
+  const cleanedBody=cleanNotePart(raw);
+  const bodyWords=cleanedBody.split(/\s+/).filter(Boolean);
+  if(bodyWords.length>10){
+    const commaMatch=cleanedBody.match(/^([^،,]+)[،,]\s*(.+)$/);
+    if(commaMatch&&commaMatch[1].trim().split(/\s+/).length>=2&&commaMatch[1].trim().split(/\s+/).length<=9&&commaMatch[2].trim()){
+      return {title:commaMatch[1].trim(),note:commaMatch[2].trim(),explicit:false};
+    }
+    return {title:bodyWords.slice(0,8).join(' '),note:bodyWords.slice(8).join(' '),explicit:false};
+  }
+  return {title:single,note:'',explicit:false};
+}
+function titleFromSingle(raw,strippedAssignee,originalText=''){
   let action=raw.split(/\s+(?:چون|وگرنه|در\s+غیر\s+این\s+صورت)\s+/)[0]
     .replace(/^تا\s+(?:پس\s*فردا|فردا|امروز|(?:آخر|پایان)\s+(?:این\s+)?(?:هفته|ماه)|شنبه|یک[‌ ]?شنبه|دو[‌ ]?شنبه|سه[‌ ]?شنبه|چهار[‌ ]?شنبه|پنج[‌ ]?شنبه|جمعه)\s+/,'').trim();
   let am=action.match(/^(.+?)\s+(?:را|رو)\s+(?:تموم|تمام)\s*(?:کنم|بکنم)$/);
@@ -1087,7 +1126,7 @@ function titleFrom(text,teammates,teams){
   const w=t.split(' ').filter(Boolean);
   if(w.length>12)t=w.slice(0,12).join(' ')+'…';
   t=t.trim();
-  return t.length>=3?t:(raw||String(text||'').trim()).slice(0,60);
+  return t.length>=3?t:(raw||String(originalText||'').trim()).slice(0,60);
 }
 
 /* ================= helpers ================= */

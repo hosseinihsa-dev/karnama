@@ -40,7 +40,7 @@ function createD1Mock() {
   };
 }
 
-function loadWorker({fetchImpl} = {}) {
+function loadWorker({fetchImpl, env: extraEnv = {}} = {}) {
   const pushed = [];
   const source = fs.readFileSync(path.join(__dirname, 'worker.js'), 'utf8')
     .replace(/^import .*;$/gm, '')
@@ -90,6 +90,7 @@ function loadWorker({fetchImpl} = {}) {
     VAPID_PUBLIC_KEY: 'B' + 'A'.repeat(86),
     VAPID_PRIVATE_KEY: 'C'.repeat(43),
     DB: db,
+    ...extraEnv,
   };
 
   async function api(route, {method = 'GET', token, body, origin = env.APP_ORIGIN} = {}) {
@@ -1316,5 +1317,46 @@ test('POST /team/delegations supports selective toUserIds subset batch without s
     token: sender.token,
     body: {teamId: team.id, toTeam: true, toUserIds: [m2.user.id], title: 'تعارض'},
   })).status, 400);
+});
+
+test('POST /ai/parse-task validates input, returns 503 without GEMINI_API_KEY, and parses valid Gemini JSON cleanly', async () => {
+  const noKey = loadWorker();
+  const r503 = await noKey.api('/ai/parse-task', {method: 'POST', body: {text: 'فردا جلسه'}});
+  assert.equal(r503.status, 503);
+
+  const withKey = loadWorker({
+    env: {GEMINI_API_KEY: 'gm-test-key'},
+    fetchImpl: async url => {
+      assert.match(String(url), /generativelanguage\.googleapis\.com/);
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                title: 'جلسه با تیم فنی',
+                note: 'بررسی سرور و جدول زمان‌بندی',
+                date: '2026-12-16',
+                time: '14:30',
+                includeSelf: false,
+              }),
+            }],
+          },
+        }],
+      }), {status: 200, headers: {'Content-Type': 'application/json'}});
+    },
+  });
+  const r400 = await withKey.api('/ai/parse-task', {method: 'POST', body: {text: '   '}});
+  assert.equal(r400.status, 400);
+
+  const ok = await withKey.api('/ai/parse-task', {
+    method: 'POST',
+    body: {text: 'فردا ساعت ۱۴:۳۰ جلسه با تیم فنی درباره بررسی سرور و جدول زمان‌بندی'},
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.ok, true);
+  assert.equal(ok.data.title, 'جلسه با تیم فنی');
+  assert.equal(ok.data.note, 'بررسی سرور و جدول زمان‌بندی');
+  assert.equal(ok.data.date, '2026-12-16');
+  assert.equal(ok.data.time, '14:30');
 });
 

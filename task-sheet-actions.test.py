@@ -60,7 +60,8 @@ with sync_playwright() as pw:
         page.evaluate("""text=>testRecognition.onresult({
           resultIndex:0,results:[Object.assign([{transcript:text}],{isFinal:true})]
         })""",NOTE)
-        expect(page.locator('#draft')).to_have_value(NOTE)
+        expect(page.locator('#draft')).to_have_value('گزارش را ارسال کنم')
+        expect(page.locator('#note-box-wrap')).to_be_hidden()
         active_save,recording=compare(page,width>=300)
         assert 'gradient' in active_save['image']
         voice.click()
@@ -71,7 +72,7 @@ with sync_playwright() as pw:
         submit.click()
         expect(page.locator('#ov')).to_be_hidden()
         [task]=json.loads(page.evaluate("localStorage.getItem('karnama.v1')"))['tasks']
-        assert task['note']==NOTE and task['time']=='16:30'
+        assert task['title']=='گزارش را ارسال کنم' and task['note']=='' and task['time']=='16:30'
         page.reload()
         page.locator('#menu-btn').click()
         page.locator('#menu-tasks').click()

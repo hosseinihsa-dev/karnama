@@ -639,13 +639,13 @@ test('capture sheet detects teammate, handles disambiguation, submits delegation
   assert.match(assigneeChip().textContent, /برای خودم/);
   assert.ok(h.doc.querySelector('[data-f="project"]'));
 
-  // 2. Auto-detect single teammate and strip title
+  // 2. Auto-detect single teammate and strip title on submit
   const draft = h.doc.getElementById('draft');
   draft.value = 'گزارش هفتگی رو برای کریمی فردا ساعت ۱۰ ثبت کن';
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.sheetAssignee?.userId'), 'u1');
   assert.match(assigneeChip().textContent, /کریمی/);
-  assert.match(h.doc.getElementById('pv-title').textContent, /گزارش هفتگی/);
+  assert.match(h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)'), /گزارش هفتگی/);
 
   // 3. Offline failure preserves draft and keeps #ov open
   shouldFail = true;
@@ -1760,14 +1760,14 @@ test('capture sheet prioritizes explicit teamMention over bare teammate match, s
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.sheetAssignee'), null);
   assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't1');
-  assert.match(h.doc.getElementById('pv-title').textContent, /بررسی گزارش علی/);
+  assert.match(h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)'), /بررسی گزارش علی/);
 
   draft.value = 'جلسه با تیم هوش مصنوعی با علی';
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.sheetAssignee'), null);
   assert.equal(h.eval('S.sheetAssigneeTeam?.id'), 't2');
   assert.equal(h.eval('S.sheetIncludeSelf'), true);
-  assert.match(h.doc.getElementById('pv-title').textContent, /جلسه با علی/);
+  assert.match(h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)'), /جلسه با علی/);
 
   // 2. Manual includeSelf toggle resets when draft is cleared so retyping 'با تیم هوش مصنوعی' auto-applies includeSelfHint
   h.doc.querySelector('[data-f="includeSelf"]').click();
@@ -1784,8 +1784,9 @@ test('capture sheet prioritizes explicit teamMention over bare teammate match, s
   draft.value = 'آقای ابوالفضل گزارش را ارسال کند';
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.sheetAssignee?.userId'), 'u2');
-  assert.match(h.doc.getElementById('pv-title').textContent, /گزارش را ارسال کند/);
-  assert.doesNotMatch(h.doc.getElementById('pv-title').textContent, /آقای/);
+  const resolvedBareTitle = h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)');
+  assert.match(resolvedBareTitle, /گزارش را ارسال کند/);
+  assert.doesNotMatch(resolvedBareTitle, /آقای/);
 
   // 4. Selecting a team or teammate clears personal S.sheetProject/S.sheetProjectManual; switching back to self clears S.sheetTeamProject
   h.eval(`openSheet(); S.sheetProject = 'p-own'; S.sheetProjectManual = true; updatePv();`);
@@ -1886,7 +1887,7 @@ test('teamTitleName deduplicates leading تیم prefix across capture, outbox, a
   assert.equal(h.doc.querySelector('[data-f="assignee"]').textContent, 'کل تیم AI');
   assert.doesNotMatch(h.doc.querySelector('[data-f="assignee"]').textContent, /تیم تیم/);
   assert.equal(h.eval('S.sheetIncludeSelf'), true);
-  assert.equal(h.doc.querySelector('#pv-title b').textContent, 'جلسه');
+  assert.equal(h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)'), 'جلسه');
 
   h.eval('S.tab = 10; render();');
   const meta = h.doc.querySelector('.outbox-batch-card .outbox-meta').textContent;
@@ -2152,6 +2153,75 @@ test('multi-assignee picker marks subset of teammates without self and submits b
   draft.value = 'بررسی مدل برای عباسی و کریمی فردا 15';
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.sheetAssignees.map(a=>a.userId).join(",")'), 'u2,u4');
-  assert.match(h.doc.getElementById('pv-title').textContent, /بررسی مدل/);
-  assert.doesNotMatch(h.doc.getElementById('pv-title').textContent, /عباسی|کریمی/);
+  const coordTitle = h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)');
+  assert.match(coordTitle, /بررسی مدل/);
+  assert.doesNotMatch(coordTitle, /عباسی|کریمی/);
+});
+
+test('two-box title & hidden note sheet splits explicit cues and AI responses while clamping/toggling card notes', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const h = createUiHarness({
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/ai/parse-task') && opts?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              ok: true,
+              title: 'جلسه بودجه آذر',
+              note: 'جدول هزینه‌ها و فایل ارائه آماده شود',
+              date: today,
+              time: '14:30',
+              includeSelf: false,
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+  await new Promise(r => setTimeout(r, 10));
+
+  // 1. Note box starts hidden with + یادداشت toggle; explicit cue opens & populates note
+  h.eval('openSheet();');
+  const noteWrap = h.doc.getElementById('note-box-wrap');
+  const noteInput = h.doc.getElementById('task-note');
+  const noteToggle = h.doc.getElementById('note-toggle');
+  const draft = h.doc.getElementById('draft');
+  assert.equal(noteWrap.hidden, true);
+  assert.equal(noteToggle.textContent, '+ یادداشت');
+
+  noteToggle.click();
+  assert.equal(noteWrap.hidden, false);
+  noteToggle.click();
+  assert.equal(noteWrap.hidden, true);
+
+  draft.value = 'فردا ساعت ۱۰ بررسی قرارداد نکته: بند جریمه چک شود';
+  draft.dispatchEvent('input');
+  assert.equal(draft.value, 'بررسی قرارداد');
+  assert.equal(noteWrap.hidden, false);
+  assert.equal(noteInput.value, 'بند جریمه چک شود');
+  h.doc.getElementById('submit').click();
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'بررسی قرارداد');
+  assert.equal(h.eval('S.tasks[0].note'), 'بند جریمه چک شود');
+  assert.equal(h.eval('S.tasks[0].time'), '10:00');
+
+  // 2. Applying voice/AI split populates short title, clean note, schedule, and respects card + advisor rendering
+  h.eval('openSheet();');
+  h.eval(`applyTranscriptSplit('یه جلسه بذار درباره بودجه ماه آذر که جدول هزینه ها و فایل ارائه هم آماده بشه ساعت ۱۴:۳۰', { useAi: true, lockMetadata: true });`);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(draft.value, 'جلسه بودجه آذر');
+  assert.equal(noteInput.value, 'جدول هزینه‌ها و فایل ارائه آماده شود');
+  assert.equal(noteWrap.hidden, false);
+  assert.equal(h.eval('S.pv.time'), '14:30');
+  h.doc.getElementById('submit').click();
+
+  h.eval('S.tab = 0; render();');
+  const noteEl = h.doc.querySelector('.decision-note[data-act="toggleNote"], .task-note-toggle[data-act="toggleNote"]');
+  assert.ok(noteEl, 'note should appear on task/advisor card');
+  assert.equal(noteEl.classList.contains('expanded'), false);
+  noteEl.click();
+  assert.equal(noteEl.classList.contains('expanded'), true);
 });

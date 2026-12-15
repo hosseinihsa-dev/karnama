@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v112 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v113 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v112 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v112');
+  assert.equal(vm.runInContext('C', context), 'karnama-v113');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=112'));
-  assert.equal(files.some(f => f.includes('v=111')), false);
+  assert.ok(files.some(f => f === './team.js?v=113'));
+  assert.equal(files.some(f => f.includes('v=112')), false);
 
   let completion;
   handlers.push({
@@ -1401,4 +1401,33 @@ test('createTeamDelegation supports selective userIds subset with optional inclu
   });
   assert.equal(h.eval('S.tasks.length'), 1);
   assert.equal(h.eval('S.tasks[0].title'), 'جلسه سه‌نفره');
+});
+
+test('parseTaskWithAi parses worker AI response and returns null cleanly when offline or server errors', async () => {
+  const okHarness = createHarness({
+    fetchImpl: async url => {
+      assert.ok(url.endsWith('/ai/parse-task'));
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            title: 'جلسه بررسی گزارش',
+            note: 'فایل بودجه آذر آورده شود',
+            date: '2026-12-16',
+            time: '14:30',
+            includeSelf: false,
+          };
+        },
+      };
+    },
+  });
+  const parsed = await okHarness.context.parseTaskWithAi('فردا ساعت ۱۴:۳۰ جلسه بررسی گزارش و فایل بودجه آذر رو هم بیاره');
+  assert.equal(parsed.title, 'جلسه بررسی گزارش');
+  assert.equal(parsed.note, 'فایل بودجه آذر آورده شود');
+  assert.equal(parsed.time, '14:30');
+
+  const offlineHarness = createHarness();
+  assert.equal(await offlineHarness.context.parseTaskWithAi('متن تستی'), null);
 });

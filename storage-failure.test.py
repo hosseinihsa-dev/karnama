@@ -69,7 +69,8 @@ with sync_playwright() as playwright:
         assert not draft.is_visible()
         page.reload()
         tasks = json.loads(snapshot(page)['tasks'])
-        assert len(tasks) == 1 and tasks[0]['note'] == note
+        expected_title = 'فردا گزارش نهایی را بنویسم' if editing else 'گزارش را بنویسم'
+        assert len(tasks) == 1 and tasks[0]['title'] == expected_title and tasks[0]['note'] == ''
         if editing:
             assert tasks[0]['id'] == task_id
         task_id = tasks[0]['id']

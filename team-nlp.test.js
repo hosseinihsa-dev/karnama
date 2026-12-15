@@ -443,10 +443,9 @@ test('titleFrom keeps primary contact target when purpose or topic mentions anot
     ctx.titleFrom('فردا با آقای حسینی تماس بگیرم برای هماهنگی با آقای گلکار'),
     'تماس با آقای حسینی برای هماهنگی با آقای گلکار'
   );
-  assert.equal(
-    ctx.titleFrom('با مدیر تماس بگیرم چون آقای گلکار منتظره'),
-    'با مدیر تماس بگیرم چون آقای گلکار منتظره'
-  );
+  const callWithReason = ctx.splitTaskText('با مدیر تماس بگیرم چون آقای گلکار منتظره');
+  assert.equal(callWithReason.title, 'با مدیر تماس بگیرم');
+  assert.equal(callWithReason.note, 'چون آقای گلکار منتظره');
 });
 
 test('analyzeAssigneeMention detects coordinated multi-teammates and titleFrom strips all matched names', () => {
@@ -471,4 +470,22 @@ test('analyzeAssigneeMention detects coordinated multi-teammates and titleFrom s
     ctx.titleFrom('هماهنگی برای عباسی، فاضلی و کریمی خودم هم هستم ساعت 14', teamPool, [{ id: 't-ai', name: 'AI' }]),
     'هماهنگی'
   );
+});
+
+test('splitTaskText separates explicit note cues, newlines, and long details cleanly without keeping schedule/assignee noise', () => {
+  const abbasi = { userId: 'u-ab', displayName: 'عباسی', teamId: 't-ai', teamName: 'AI' };
+  const cueRes = ctx.splitTaskText('فردا ساعت ۱۴:۳۰ جلسه با عباسی نکته فایل بودجه آذر هم آورده شود', [abbasi]);
+  assert.equal(cueRes.explicit, true);
+  assert.match(cueRes.title, /^جلسه/);
+  assert.equal(cueRes.note, 'فایل بودجه آذر هم آورده شود');
+
+  const shortRes = ctx.splitTaskText('گزارش هفتگی فردا ساعت ۱۰');
+  assert.equal(shortRes.title, 'گزارش هفتگی');
+  assert.equal(shortRes.note, '');
+  assert.equal(shortRes.explicit, false);
+
+  const nlRes = ctx.splitTaskText('تماس با مدیر\nدرباره تمدید قرارداد فصل جدید');
+  assert.equal(nlRes.explicit, true);
+  assert.equal(nlRes.title, 'تماس با مدیر');
+  assert.equal(nlRes.note, 'درباره تمدید قرارداد فصل جدید');
 });

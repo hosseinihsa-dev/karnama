@@ -18,7 +18,7 @@ function taskCard(t,i,options={}){
   const edit=review?'':` data-act="edit" data-id="${t.id}"`;
   return `<div class="task${review?' project-task':''}">
       ${status}
-      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${t.note&&t.note!==t.title?`<div class="note">${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
+      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${t.note&&t.note!==t.title?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
       <span class="rank">${fa(String(i+1).padStart(2,'0'))}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
@@ -72,6 +72,7 @@ function render(){
       if(a==='toggle')toggle(id,el.dataset.date||TODAY());
       else if(a==='edit'){if(el.dataset.studyId)editStudySheet(el.dataset.studyId);else openSheet(id)}
       else if(a==='delegatedReschedule'){const t=byId(id);if(t?.meta?.delegated)delegatedReschedulePicker(t)}
+      else if(a==='toggleNote'){el.classList.toggle('expanded');return}
       else if(a==='today'){const t=byId(id),from=t&&t.date;if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,from,TODAY(),'rescheduled');patch(id,{date:TODAY()})}}
       else if(a==='tomorrow'){const t=byId(id),to=addDays(TODAY(),1);if(t&&!t.meta?.delegated){recordTaskPostponedBehavior(t,t.date,to);patch(id,{date:to,moved:(byId(id).moved||0)+1})}}
       else if(a==='done'){const t=byId(id);if(t?.meta?.delegated){toggle(id,TODAY());return}if(t){const prevDate=t.date;recordTaskCompletedBehavior(t,TODAY());t.date=TODAY();t.done=true;save();askFollowupTask(t,{key:TODAY(),prevDate})}}
@@ -427,9 +428,11 @@ function decisionPanel(today,x=chooseNextTask(tasksInSpace(),today),advisor=fals
   if(!x)return `<section class="decision-card empty-decision ${advisor?'advisor-decision':''}"><div class="decision-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span>الان چیکار کنم؟</span></div><p>فعلاً کار مشخصی ندارم که با اطمینان پیشنهاد بدهم.</p></section>`;
   const t=x.task,key=decisionKey(t),when=t.time?` · ${fa(t.time)}`:'';
   recordSuggestedBehavior(t,x);
+  const noteHtml=t.note&&t.note!==t.title?`<p class="decision-note task-note-toggle" data-act="toggleNote">${esc(t.note)}</p>`:'';
   return `<section class="decision-card ${advisor?'advisor-decision':''}"><div class="decision-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span>${advisor?'پیشنهاد من برای الآن':'الان چیکار کنم؟'}</span></div>
     <div class="decision-label">${advisor?'به نظرم الآن بهتره روی این تمرکز کنی':'پیشنهاد chika'}</div><h2>${esc(t.title)}</h2>
     <div class="decision-meta"><span>${taskDomainLabel(t)}${when}</span>${x.duration?`<span>${fa(x.duration)} دقیقه</span>`:''}</div>
+    ${noteHtml}
     <p class="decision-reason">${esc(x.reason)}</p>
     <div class="decision-actions">${advisorProposalEditBtn(t).replace('<button ','<button class="decision-later" ')}<button class="decision-start" data-act="decisionStart" data-id="${t.id}" data-key="${esc(key)}">شروع می‌کنم</button></div>
     ${advisor?`<button class="decision-done" data-act="decisionDone" data-id="${t.id}" data-key="${esc(key)}">این کار را انجام دادم</button>`:''}
@@ -817,8 +820,27 @@ document.getElementById('graph-imp').onchange=async e=>{const f=e.target.files?.
 
 /* ================= capture sheet ================= */
 const ov=document.getElementById('ov'),dr=document.getElementById('draft'),
+      noteEl=document.getElementById('task-note'),noteWrap=document.getElementById('note-box-wrap'),
+      noteToggle=document.getElementById('note-toggle'),aiSplitBtn=document.getElementById('ai-split-btn'),
+      aiSplitStatus=document.getElementById('ai-split-status'),
       pv=document.getElementById('prev'),pc=document.getElementById('pvchips'),sb=document.getElementById('submit');
 
+function setNoteBoxValue(val='',forceShow=false){
+  const text=String(val||'');
+  if(noteEl)noteEl.value=text;
+  const hasVal=Boolean(text.trim());
+  const visible=hasVal||Boolean(forceShow);
+  if(noteWrap)noteWrap.hidden=!visible;
+  if(noteToggle){
+    noteToggle.hidden=hasVal;
+    noteToggle.textContent=visible?'بستن یادداشت':'+ یادداشت';
+  }
+}
+function setAiSplitStatus(msg=''){
+  if(!aiSplitStatus)return;
+  aiSplitStatus.textContent=msg;
+  aiSplitStatus.hidden=!msg;
+}
 function openSheet(id){
   if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   const t=id?byId(id):null;
@@ -830,18 +852,32 @@ function openSheet(id){
   S.sheetTeamProject=(existingTp&&existingTp.id&&(!hasSyncedTp||TEAM.teamProjects.some(p=>p.id===existingTp.id)))?existingTp:null;
   S.sheetProjectManual=Boolean(t);
   resetSheetAssigneeState(Boolean(t));
+  S.sheetRawInput='';
+  S.sheetNoteManual=false;
+  S.sheetTitleEdited=false;
+  S.sheetVoiceSplitDone=false;
+  S.sheetAiSeq=(S.sheetAiSeq||0)+1;
+  setAiSplitStatus('');
   sb.disabled=false;
   document.getElementById('sh-title').textContent=t?'ویرایش کار':'افزودن کار';
   sb.textContent=t?'ذخیره‌ی تغییرات':'ثبت کار';
   document.getElementById('sh-del').style.display=t?'block':'none';
-  if(t){dr.value=t.note||t.title;
-    const auto=titleFrom(t.note||t.title);
+  if(t){
+    dr.value=t.title||'';
+    const existingNote=(t.note&&t.note!==t.title)?t.note:'';
+    setNoteBoxValue(existingNote,false);
+    S.sheetNoteManual=Boolean(existingNote);
+    S.sheetVoiceSplitDone=true;
     S.pv={c:t.c,s:t.s,p:t.p,rep:t.rep||null,every:t.every||null,until:t.until||null,date:t.date,time:t.time||null,
-          title:t.title,titleManual:t.title!==auto,touched:true};}
-  else {dr.value='';S.pv=null}
+          title:t.title,titleManual:true,touched:true};
+  }else{
+    dr.value='';
+    setNoteBoxValue('',false);
+    S.pv=null;
+  }
   updatePv();document.getElementById('task-time').value=S.pv?.time||'';ov.classList.add('show');
 }
-function closeSheet(){cancelTaskVoice();ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
+function closeSheet(){cancelTaskVoice();S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
 document.getElementById('fab').onclick=()=>openSheet();
 document.getElementById('scrim').onclick=closeSheet;
 
@@ -1007,16 +1043,95 @@ function updatePv(){
   pc.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>picker(b.dataset.f));
   const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||selectedAssignees.length||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
   const mentionTeams=(!S.edit&&!selectedAssignees.length&&!S.sheetAssigneeAmbiguous?.length&&(!S.sheetAssigneeManual||S.sheetAssigneeTeam||S.sheetAssigneeTeamAmbiguous?.length))?teams:undefined;
-  const tl=document.getElementById('pv-title');
-  tl.style.display=txt?'flex':'none';
-  tl.innerHTML=`<span>عنوان: </span><b>${esc(S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(txt,mentionTeammates,mentionTeams))}</b><i>ویرایش</i>`;
-  tl.onclick=()=>{
-    const cur=S.pv.titleManual&&S.pv.title?S.pv.title:titleFrom(dr.value.trim(),mentionTeammates,mentionTeams);
-    const v=prompt('عنوان کار:',cur);
-    if(v&&v.trim()){S.pv.title=v.trim();S.pv.titleManual=true;S.pv.touched=true;updatePv()}
-  };
+  if(aiSplitBtn){
+    const words=txt.split(/\s+/).filter(Boolean).length;
+    aiSplitBtn.hidden=Boolean(S.edit||S.sheetVoiceSplitDone||(words<6&&!/\s(?:نکته|توضیح|توضیحات|ضمناً|ضمنا|راستی|یادت\s*نره|فراموش\s*نکن|جزئیات)[:：\s]/.test(txt)));
+  }
 }
-dr.addEventListener('input',()=>updatePv());
+function applyTranscriptSplit(rawText,{useAi=false,lockMetadata=true}={}){
+  const txt=String(rawText||'').trim();
+  if(!txt)return;
+  const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
+  const teams=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams:[];
+  const classified=classify(txt);
+  S.pv=Object.assign({},S.pv||{},{
+    c:classified.c,s:classified.s,p:classified.p,rep:classified.rep||null,every:classified.every||null,until:classified.until||null,
+    date:classified.date,time:classified.time||null,meta:classified.meta,touched:false,titleManual:false,
+  });
+  S.sheetAssigneeManual=false;
+  S.sheetProjectManual=false;
+  dr.value=txt;
+  updatePv();
+  const selectedAssignees=selectedSheetAssignees();
+  const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||selectedAssignees.length||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
+  const mentionTeams=(!S.edit&&!selectedAssignees.length&&!S.sheetAssigneeAmbiguous?.length&&(!S.sheetAssigneeManual||S.sheetAssigneeTeam||S.sheetAssigneeTeamAmbiguous?.length))?teams:undefined;
+  const split=typeof splitTaskText==='function'?splitTaskText(txt,mentionTeammates,mentionTeams):{title:titleFrom(txt,mentionTeammates,mentionTeams),note:''};
+  dr.value=split.title||txt;
+  if(!S.sheetNoteManual)setNoteBoxValue(split.note||'',Boolean(split.note));
+  S.sheetRawInput=txt;
+  S.sheetVoiceSplitDone=true;
+  S.sheetTitleEdited=false;
+  S.sheetNoteManual=false;
+  S.pv.title=dr.value;
+  S.pv.titleManual=true;
+  if(lockMetadata){
+    S.pv.touched=true;
+    S.sheetAssigneeManual=Boolean(selectedAssignees.length||S.sheetAssigneeTeam||S.sheetAssigneeAmbiguous?.length||S.sheetAssigneeTeamAmbiguous?.length);
+    S.sheetProjectManual=Boolean(S.sheetProject||S.sheetTeamProject);
+  }
+  updatePv();
+  if(useAi&&typeof parseTaskWithAi==='function'){
+    const seq=++S.sheetAiSeq;
+    setAiSplitStatus('✨ در حال مرتب‌سازی...');
+    Promise.resolve(parseTaskWithAi(txt)).then(ai=>{
+      if(!ai||!ov.classList.contains('show')||seq!==S.sheetAiSeq||S.sheetTitleEdited||S.sheetNoteManual)return;
+      if(ai.title)dr.value=ai.title;
+      setNoteBoxValue(ai.note||'',Boolean(ai.note));
+      if(!S.pv)S.pv=Object.assign({touched:true},classified);
+      S.pv.title=dr.value;
+      S.pv.titleManual=true;
+      if(ai.date&&/^\d{4}-\d{2}-\d{2}$/.test(ai.date)&&!classified.meta?.explicitDate){
+        S.pv.date=ai.date;
+      }
+      if(ai.time&&!classified.time){
+        S.pv.time=ai.time;
+        S.pv.s=slotOfTime(ai.time);
+      }
+      if(ai.includeSelf&&!S.sheetIncludeSelfManual&&(S.sheetAssigneeTeam||selectedSheetAssignees().length>1)){
+        S.sheetIncludeSelf=true;
+      }
+      S.pv.touched=true;
+      updatePv();
+    }).catch(()=>{}).finally(()=>{
+      if(seq===S.sheetAiSeq)setAiSplitStatus('');
+    });
+  }
+}
+if(noteToggle)noteToggle.onclick=()=>{
+  const opening=Boolean(noteWrap&&noteWrap.hidden);
+  if(opening){setNoteBoxValue(noteEl?.value||'',true);if(noteEl&&typeof noteEl.focus==='function')noteEl.focus()}
+  else if(!(noteEl?.value||'').trim())setNoteBoxValue('',false);
+};
+if(noteEl)noteEl.addEventListener('input',()=>{
+  S.sheetNoteManual=true;
+  const hasVal=Boolean((noteEl.value||'').trim());
+  if(noteToggle){noteToggle.hidden=hasVal;noteToggle.textContent=hasVal?'':'بستن یادداشت'}
+});
+if(aiSplitBtn)aiSplitBtn.onclick=()=>{
+  const raw=[S.sheetRawInput||dr.value.trim(),noteEl?.value?.trim()].filter(Boolean).join(' ').trim();
+  if(raw)applyTranscriptSplit(raw,{useAi:true,lockMetadata:true});
+};
+dr.addEventListener('input',()=>{
+  S.sheetTitleEdited=true;
+  if(!S.edit&&!S.sheetVoiceSplitDone&&!S.sheetNoteManual){
+    const val=dr.value||'';
+    if(/\r?\n/.test(val)||/\s(?:نکته(?:\s*اینکه)?|توضیح(?:\s*اینکه)?|توضیحات|ضمناً|ضمنا|راستی|یادت\s*نره(?:\s*که)?|فراموش\s*نکن(?:\s*که)?|جزئیات)\s*[:：]\s*\S/.test(val)){
+      applyTranscriptSplit(val,{useAi:false,lockMetadata:true});
+      return;
+    }
+  }
+  updatePv();
+});
 document.getElementById('task-time').onchange=e=>{
   if(!S.pv)S.pv=Object.assign({touched:false,titleManual:false},classify(dr.value.trim()));
   S.pv.time=e.target.value||null;if(S.pv.time)S.pv.s=slotOfTime(S.pv.time);
@@ -1043,7 +1158,11 @@ if(mic){
   const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SpeechRecognition){mic.disabled=true;mic.title='تشخیص گفتار در این مرورگر پشتیبانی نمی‌شود'}
   else{
-    let recognition=null, retryTimer=null, listening=false, silentEnds=0;
+    let recognition=null, retryTimer=null, listening=false, silentEnds=0, voiceTranscript='';
+    const runAiOnVoice=()=>{
+      const full=voiceTranscript.trim();
+      if(full&&typeof applyTranscriptSplit==='function')applyTranscriptSplit(full,{useAi:true,lockMetadata:true});
+    };
     const finish=()=>{
       listening=false;
       clearTimeout(retryTimer);
@@ -1068,8 +1187,14 @@ if(mic){
         const text=phrases.filter(Boolean).join(' ');
         if(!text)return;
         silentEnds=0;
-        dr.value=[dr.value.trim(),text].filter(Boolean).join(' ');
-        updatePv();
+        voiceTranscript=[voiceTranscript.trim(),text].filter(Boolean).join(' ');
+        if(typeof S!=='undefined')S.sheetRawInput=voiceTranscript;
+        if(typeof applyTranscriptSplit==='function'){
+          applyTranscriptSplit(voiceTranscript,{useAi:false,lockMetadata:false});
+        }else{
+          dr.value=[dr.value.trim(),text].filter(Boolean).join(' ');
+          updatePv();
+        }
       };
       session.onerror=event=>{
         if(recognition!==session||event.error==='no-speech')return;
@@ -1086,6 +1211,7 @@ if(mic){
         }else{
           const timedOut=listening;
           finish();
+          runAiOnVoice();
           if(timedOut)toast('ورود صوتی پس از مکث طولانی پایان یافت. برای ادامه دوباره روی میکروفون بزن.',3500);
         }
       };
@@ -1097,16 +1223,19 @@ if(mic){
     cancelTaskVoice=()=>{
       const session=recognition;
       finish();
+      voiceTranscript='';
       if(session)try{session.abort()}catch{}
     };
     mic.onclick=()=>{
       if(listening){
         listening=false;
-        if(recognition){try{recognition.stop()}catch{finish()}}
-        else finish();
+        if(recognition){try{recognition.stop()}catch{finish();runAiOnVoice()}}
+        else{finish();runAiOnVoice()}
         return;
       }
       if(recognition)return;
+      const seedRaw=(typeof S!=='undefined'&&S.sheetRawInput)||[dr?.value?.trim(),(typeof noteEl!=='undefined'&&noteEl?.value?.trim())||''].filter(Boolean).join(' ');
+      voiceTranscript=seedRaw;
       listening=true;
       silentEnds=0;
       mic.classList.add('listening');
@@ -1826,8 +1955,10 @@ function delegatedReschedulePicker(t){
 
 sb.onclick=saveTaskFromSheet;
 function saveTaskFromSheet(){
-  const txt=dr.value.trim();if(!txt)return;
-  const g=S.pv||Object.assign({titleManual:false},classify(txt));
+  const rawTitle=dr.value.trim();if(!rawTitle)return;
+  const rawNote=(noteEl?noteEl.value:'').trim();
+  const txt=[rawTitle,rawNote].filter(Boolean).join(' ').trim();
+  const g=S.pv||Object.assign({titleManual:false},classify(rawTitle));
   const project=S.sheetProject;
   const teamProject=S.sheetTeamProject;
   const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teammates))?TEAM.teammates:[];
@@ -1835,15 +1966,25 @@ function saveTaskFromSheet(){
   const selectedAssignees=selectedSheetAssignees();
   const mentionTeammates=(!S.edit&&(!S.sheetAssigneeManual||selectedAssignees.length||S.sheetAssigneeAmbiguous?.length))?teammates:undefined;
   const mentionTeams=(!S.edit&&!selectedAssignees.length&&!S.sheetAssigneeAmbiguous?.length&&(!S.sheetAssigneeManual||S.sheetAssigneeTeam||S.sheetAssigneeTeamAmbiguous?.length))?teams:undefined;
-  const ttl=(g.titleManual&&g.title)?g.title:titleFrom(txt,mentionTeammates,mentionTeams);
+  let ttl=rawTitle;
+  let finalNote=rawNote===ttl?'':rawNote;
+  if(!S.edit&&!S.sheetVoiceSplitDone){
+    const parsedSplit=typeof splitTaskText==='function'
+      ? splitTaskText(rawTitle,mentionTeammates,mentionTeams)
+      : {title:titleFrom(rawTitle,mentionTeammates,mentionTeams),note:'',explicit:false};
+    ttl=parsedSplit.title||rawTitle;
+    if(!finalNote&&parsedSplit.explicit&&parsedSplit.note)finalNote=parsedSplit.note;
+    if(finalNote===ttl)finalNote='';
+  }
   const today=TODAY();
   const dl=g.date===today?'امروز':g.date===addDays(today,1)?'فردا':fa(`${WD[wdIndex(g.date)]} ${jdate(g.date)}`);
   const analyzed=classify(txt);
+  const clearSheetDraft=()=>{dr.value='';setNoteBoxValue('',false);S.sheetRawInput='';S.sheetNoteManual=false;S.sheetTitleEdited=false;S.sheetVoiceSplitDone=false;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('')};
   if(S.edit){
     const original=byId(S.edit);
     if(!original){toast(storageError,4500);return}
     const t=JSON.parse(JSON.stringify(original));
-    const changes={title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
+    const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
     changes.meta.domain=S.space;
     if(project){changes.meta.project=project;delete changes.meta.teamProject}
     else if(teamProject){changes.meta.teamProject=teamProject;delete changes.meta.project}
@@ -1857,7 +1998,7 @@ function saveTaskFromSheet(){
     if(!persistTask(t,true))return;
     if(oldDate!==t.date)recordTaskPostponedBehavior(t,oldDate,t.date,t.date>oldDate?'postponed':'rescheduled');
     if(g.c!==analyzed.c)learnCat(txt,g.c);
-    closeSheet();S.day=g.date;S.pv=null;S.edit=null;S.sheetTeamProject=null;dr.value='';render();
+    closeSheet();S.day=g.date;S.pv=null;S.edit=null;S.sheetTeamProject=null;clearSheetDraft();render();
     if(entry)setTimeout(()=>clarificationPicker(t,question,entry),80);else toast('تغییرات ذخیره شد.',2600);
     return;
   }
@@ -1883,7 +2024,7 @@ function saveTaskFromSheet(){
       teamProject:scopedTp,
       includeSelf,
       title:ttl,
-      note:txt,
+      note:finalNote,
       date:g.date,
       time:g.time||null,
       slot:g.s,
@@ -1892,7 +2033,7 @@ function saveTaskFromSheet(){
     })).then(()=>{
       sb.disabled=false;
       S.onboardingGuide=null;
-      closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;dr.value='';render();
+      closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
       if(userIds){
         toast(includeSelf?`کار برای ${fa(userIds.length)} نفر و خودت ثبت شد.`:`کار برای ${fa(userIds.length)} نفر ارجاع داده شد.`,3500);
       }else{
@@ -1918,7 +2059,7 @@ function saveTaskFromSheet(){
       toUserId:assignee.userId,
       projectId:scopedTp?.id||null,
       title:ttl,
-      note:txt,
+      note:finalNote,
       date:g.date,
       time:g.time||null,
       slot:g.s,
@@ -1926,7 +2067,7 @@ function saveTaskFromSheet(){
     })).then(()=>{
       sb.disabled=false;
       S.onboardingGuide=null;
-      closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;dr.value='';render();
+      closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
       toast(`کار به ${assignee.displayName} ارجاع داده شد.`,3500);
     }).catch(err=>{
       sb.disabled=false;
@@ -1936,7 +2077,7 @@ function saveTaskFromSheet(){
       toast(msg,4500);
     });
   }
-  const newTask={id:Date.now(),title:ttl,note:txt,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
+  const newTask={id:Date.now(),title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
   newTask.meta.domain=S.space;
   if(project)newTask.meta.project=project;
   else if(teamProject)newTask.meta.teamProject=teamProject;
@@ -1947,7 +2088,7 @@ function saveTaskFromSheet(){
   if(!persistTask(newTask))return;
   if(g.c!==analyzed.c)learnCat(txt,g.c);
   S.onboardingGuide=null;
-  closeSheet();S.tab=0;S.day=g.date;S.pv=null;S.sheetTeamProject=null;dr.value='';render();
+  closeSheet();S.tab=0;S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
   if(entry)setTimeout(()=>clarificationPicker(newTask,question,entry),80);
   else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl} ${g.time?fa(g.time):SLOTS[g.s]}`);
 };
@@ -2741,7 +2882,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v112');
+    const cache = await caches.open('karnama-v113');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

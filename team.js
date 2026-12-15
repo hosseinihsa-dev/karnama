@@ -882,6 +882,40 @@ async function disconnectGoogleCalendar() {
   return data;
 }
 
+async function parseTaskWithAi(text, options = {}) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 800 || isFileProtocol() || typeof fetch !== 'function') return null;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && typeof setTimeout === 'function'
+    ? setTimeout(() => controller.abort(), options.timeoutMs || 2800)
+    : null;
+  try {
+    const data = await teamRequest('/ai/parse-task', {
+      method: 'POST',
+      auth: Boolean(TEAM.token),
+      signal: controller ? controller.signal : undefined,
+      body: JSON.stringify({
+        text: raw,
+        today: typeof TODAY === 'function' ? TODAY() : new Date().toISOString().slice(0, 10),
+        teammates: Array.isArray(TEAM.teammates) ? TEAM.teammates.slice(0, 40).map(m => ({displayName: m.displayName})) : [],
+        teams: Array.isArray(TEAM.teams) ? TEAM.teams.slice(0, 20).map(t => ({name: t.name})) : [],
+      }),
+    });
+    if (!data?.ok || !data.title) return null;
+    return {
+      title: String(data.title || '').trim(),
+      note: String(data.note || '').trim(),
+      date: data.date || null,
+      time: data.time || null,
+      includeSelf: Boolean(data.includeSelf),
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+  }
+}
+
 if (!isFileProtocol()) {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
