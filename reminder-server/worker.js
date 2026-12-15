@@ -1693,6 +1693,97 @@ async function handleCalendarRequest(request, env, path) {
   return json({}, 404);
 }
 
+const AI_AUDIO_MAX_JSON_BYTES = 2_600_000;
+const AI_AUDIO_MAX_B64_CHARS = 2_400_000;
+const AI_SUPPORTED_AUDIO_MIMES = new Set([
+  'audio/mp4', 'audio/m4a', 'audio/aac', 'audio/webm',
+  'audio/ogg', 'audio/mpeg', 'audio/mp3', 'audio/wav',
+]);
+
+function normalizeTaskAiContext(body) {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.today || ''))
+    ? String(body.today)
+    : new Date().toISOString().slice(0, 10);
+  const teammates = Array.isArray(body?.teammates)
+    ? body.teammates.slice(0, 40).map(m => String(m?.displayName || '').trim()).filter(Boolean)
+    : [];
+  const teams = Array.isArray(body?.teams)
+    ? body.teams.slice(0, 20).map(t => String(t?.name || '').trim()).filter(Boolean)
+    : [];
+  return {today, teammates, teams};
+}
+
+function buildTaskAiPrompt({text = '', today, teammates, teams, fromAudio = false}) {
+  return [
+    fromAudio
+      ? 'فایل صوتی زیر یک فرمان یا یادآوری فارسی است. آن را دقیقاً به فارسی پیاده‌سازی کن و فقط به JSON معتبر با کلیدهای زیر تبدیل کن:'
+      : 'متن زیر یک کار یا یادآوری فارسی است (ممکن است از تبدیل گفتار به متن باشد). آن را فقط به JSON معتبر با کلیدهای زیر تبدیل کن:',
+    fromAudio ? '- "transcript": متن دقیق فارسی گفتار شنیده‌شده. اگر صدای گفتاری واضحی نیست رشتهٔ خالی "" بگذار.' : '',
+    '- "title": عنوان بسیار کوتاه، دقیق و کاربردی به فارسی (۲ تا ۶ کلمه؛ بدون تاریخ، ساعت، نام گیرنده/تیم و بدون کلمات اضافه مثل «باید» یا «یادم بنداز»).' + (fromAudio ? ' اگر گفتاری نبود "" بگذار.' : ''),
+    '- "note": فقط جزئیات، توضیحات یا نکات تکمیلی که در عنوان جا نشده و بدون تکرار تاریخ، ساعت، نام گیرنده یا خود عنوان. اگر نکتهٔ اضافه‌ای نیست رشتهٔ خالی "" بگذار.',
+    '- "date": اگر تاریخ مشخص یا نسبی گفت (امروز، فردا، پس‌فردا، ... نسبت به امروز ' + today + ') فرمت YYYY-MM-DD، وگرنه null.',
+    '- "time": اگر ساعت مشخص گفت فرمت HH:MM بیست‌وچهارساعته، وگرنه null.',
+    '- "includeSelf": اگر صراحتاً گفت خودم هم هستم/باشم true وگرنه false.',
+    'مثال: ورودی «فردا ساعت ۱۴:۳۰ جلسه با عباسی، فایل بودجه آذر و قرارداد هم آورده بشه» -> {"title":"جلسه بررسی بودجه آذر","note":"فایل بودجه آذر و قرارداد آورده شود","date":"...","time":"14:30","includeSelf":false}',
+    teammates.length ? `هم‌تیمی‌ها: ${teammates.join('، ')}` : '',
+    teams.length ? `تیم‌ها: ${teams.join('، ')}` : '',
+    text ? `متن ورودی: ${text}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+function sanitizeAudioMimeType(raw) {
+  const base = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (base === 'audio/x-m4a' || base === 'audio/mp4a-latm') return 'audio/mp4';
+  if (base === 'audio/x-wav') return 'audio/wav';
+  return AI_SUPPORTED_AUDIO_MIMES.has(base) ? base : '';
+}
+
+async function callGeminiJson(apiKey, parts, {timeoutMs = 4500, maxOutputTokens = 256} = {}) {
+  let geminiRes;
+  try {
+    geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          contents: [{role: 'user', parts}],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+            maxOutputTokens,
+          },
+        }),
+      }
+    );
+  } catch {
+    return {ok: false, status: 502, error: 'ai_unavailable'};
+  }
+  if (!geminiRes.ok) return {ok: false, status: 502, error: 'ai_upstream_error'};
+  const payload = await geminiRes.json().catch(() => null);
+  const rawOut = (payload?.candidates?.[0]?.content?.parts || []).find(p => !p?.thought && typeof p?.text === 'string')?.text || '';
+  try {
+    return {ok: true, data: JSON.parse(rawOut)};
+  } catch {
+    return {ok: false, status: 502, error: 'ai_invalid_output'};
+  }
+}
+
+function normalizeTaskAiFields(out) {
+  const cleanTitle = typeof out?.title === 'string' ? out.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const cleanNote = typeof out?.note === 'string' ? out.note.replace(/\s+/g, ' ').trim().slice(0, 1000) : '';
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(out?.date || '')) ? String(out.date) : null;
+  const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(out?.time || '')) ? String(out.time) : null;
+  return {
+    title: cleanTitle,
+    note: cleanNote === cleanTitle ? '' : cleanNote,
+    date: cleanDate,
+    time: cleanTime,
+    includeSelf: Boolean(out?.includeSelf),
+  };
+}
+
 async function handleAiParseTask(request, env) {
   if (request.method !== 'POST') return json({}, 405);
   const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
@@ -1704,72 +1795,60 @@ async function handleAiParseTask(request, env) {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text || text.length > 800) return json({ok: false, error: 'invalid_text'}, 400);
 
-  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || ''))
-    ? String(body.today)
-    : new Date().toISOString().slice(0, 10);
-  const teammates = Array.isArray(body.teammates)
-    ? body.teammates.slice(0, 40).map(m => String(m?.displayName || '').trim()).filter(Boolean)
-    : [];
-  const teams = Array.isArray(body.teams)
-    ? body.teams.slice(0, 20).map(t => String(t?.name || '').trim()).filter(Boolean)
-    : [];
+  const ctx = normalizeTaskAiContext(body);
+  const prompt = buildTaskAiPrompt({text, ...ctx, fromAudio: false});
+  const aiRes = await callGeminiJson(apiKey, [{text: prompt}], {timeoutMs: 4500, maxOutputTokens: 256});
+  if (!aiRes.ok) return json({ok: false, error: aiRes.error}, aiRes.status);
 
-  const prompt = [
-    'متن زیر یک کار یا یادآوری فارسی است (ممکن است از تبدیل گفتار به متن باشد). آن را فقط به JSON معتبر با کلیدهای زیر تبدیل کن:',
-    '- "title": عنوان بسیار کوتاه، دقیق و کاربردی به فارسی (۲ تا ۶ کلمه؛ بدون تاریخ، ساعت، نام گیرنده/تیم و بدون کلمات اضافه مثل «باید» یا «یادم بنداز»).',
-    '- "note": فقط جزئیات، توضیحات یا نکات تکمیلی که در عنوان جا نشده و بدون تکرار تاریخ، ساعت، نام گیرنده یا خود عنوان. اگر نکتهٔ اضافه‌ای نیست رشتهٔ خالی "" بگذار.',
-    '- "date": اگر تاریخ مشخص یا نسبی گفت (امروز، فردا، پس‌فردا، ... نسبت به امروز ' + today + ') فرمت YYYY-MM-DD، وگرنه null.',
-    '- "time": اگر ساعت مشخص گفت فرمت HH:MM بیست‌وچهارساعته، وگرنه null.',
-    '- "includeSelf": اگر صراحتاً گفت خودم هم هستم/باشم true وگرنه false.',
-    'مثال: ورودی «فردا ساعت ۱۴:۳۰ جلسه با عباسی، فایل بودجه آذر و قرارداد هم آورده بشه» -> {"title":"جلسه بررسی بودجه آذر","note":"فایل بودجه آذر و قرارداد آورده شود","date":"...","time":"14:30","includeSelf":false}',
-    teammates.length ? `هم‌تیمی‌ها: ${teammates.join('، ')}` : '',
-    teams.length ? `تیم‌ها: ${teams.join('، ')}` : '',
-    `متن ورودی: ${text}`,
-  ].filter(Boolean).join('\n');
+  const fields = normalizeTaskAiFields(aiRes.data);
+  if (!fields.title) return json({ok: false, error: 'ai_invalid_output'}, 502);
+  return json({ok: true, ...fields});
+}
 
-  let geminiRes;
-  try {
-    geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        signal: AbortSignal.timeout(4500),
-        body: JSON.stringify({
-          contents: [{role: 'user', parts: [{text: prompt}]}],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-            maxOutputTokens: 256,
-          },
-        }),
-      }
-    );
-  } catch {
-    return json({ok: false, error: 'ai_unavailable'}, 502);
+async function handleAiTranscribeTask(request, env) {
+  if (request.method !== 'POST') return json({}, 405);
+  const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  if (!apiKey) return json({ok: false, error: 'ai_not_configured'}, 503);
+
+  const parsed = await readJsonBody(request, AI_AUDIO_MAX_JSON_BYTES);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.replace(/\s+/g, '') : '';
+  const mimeType = sanitizeAudioMimeType(body.mimeType);
+  if (!audioBase64 || audioBase64.length > AI_AUDIO_MAX_B64_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64)) {
+    return json({ok: false, error: 'invalid_audio'}, 400);
+  }
+  if (!mimeType) return json({ok: false, error: 'unsupported_audio_type'}, 400);
+
+  const mode = body.mode === 'transcript' ? 'transcript' : 'task';
+  const parts = [{inlineData: {mimeType, data: audioBase64}}];
+  if (mode === 'transcript') {
+    parts.push({
+      text: 'گفتار فارسی این فایل صوتی را دقیقاً به فارسی بنویس و فقط JSON معتبر با کلید "transcript" برگردان. اگر گفتار واضحی نیست {"transcript":""} برگردان.',
+    });
+    const aiRes = await callGeminiJson(apiKey, parts, {timeoutMs: 12000, maxOutputTokens: 256});
+    if (!aiRes.ok) return json({ok: false, error: aiRes.error}, aiRes.status);
+    const transcript = typeof aiRes.data?.transcript === 'string' ? aiRes.data.transcript.replace(/\s+/g, ' ').trim().slice(0, 800) : '';
+    if (!transcript) return json({ok: false, error: 'no_speech'}, 422);
+    return json({ok: true, transcript});
   }
 
-  if (!geminiRes.ok) return json({ok: false, error: 'ai_upstream_error'}, 502);
-  const payload = await geminiRes.json().catch(() => null);
-  const rawOut = (payload?.candidates?.[0]?.content?.parts || []).find(p => !p?.thought && typeof p?.text === 'string')?.text || '';
-  let out;
-  try {
-    out = JSON.parse(rawOut);
-  } catch {
-    return json({ok: false, error: 'ai_invalid_output'}, 502);
-  }
-  const cleanTitle = typeof out?.title === 'string' ? out.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-  if (!cleanTitle) return json({ok: false, error: 'ai_invalid_output'}, 502);
-  const cleanNote = typeof out?.note === 'string' ? out.note.replace(/\s+/g, ' ').trim().slice(0, 1000) : '';
-  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(out?.date || '')) ? String(out.date) : null;
-  const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(out?.time || '')) ? String(out.time) : null;
+  const ctx = normalizeTaskAiContext(body);
+  parts.push({text: buildTaskAiPrompt({...ctx, fromAudio: true})});
+  const aiRes = await callGeminiJson(apiKey, parts, {timeoutMs: 12000, maxOutputTokens: 512});
+  if (!aiRes.ok) return json({ok: false, error: aiRes.error}, aiRes.status);
+
+  const transcript = typeof aiRes.data?.transcript === 'string' ? aiRes.data.transcript.replace(/\s+/g, ' ').trim().slice(0, 800) : '';
+  const fields = normalizeTaskAiFields(aiRes.data);
+  if (!transcript && !fields.title) return json({ok: false, error: 'no_speech'}, 422);
   return json({
     ok: true,
-    title: cleanTitle,
-    note: cleanNote === cleanTitle ? '' : cleanNote,
-    date: cleanDate,
-    time: cleanTime,
-    includeSelf: Boolean(out?.includeSelf),
+    transcript: transcript || fields.title,
+    title: fields.title || transcript.slice(0, 120),
+    note: fields.note,
+    date: fields.date,
+    time: fields.time,
+    includeSelf: fields.includeSelf,
   });
 }
 
@@ -1794,6 +1873,8 @@ export default {
       result = env.VAPID_PUBLIC_KEY ? json({publicKey:env.VAPID_PUBLIC_KEY}) : json({}, 503);
     } else if (path === '/ai/parse-task') {
       result = await handleAiParseTask(request, env);
+    } else if (path === '/ai/transcribe-task') {
+      result = await handleAiTranscribeTask(request, env);
     } else if (path === '/team' || path.startsWith('/team/')) {
       result = await handleTeamRequest(request, env, path);
     } else if (path === '/calendar' || path.startsWith('/calendar/')) {

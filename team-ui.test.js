@@ -277,7 +277,7 @@ class MockElement {
   }
 }
 
-function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = null, clipboardWrites = [] } = {}) {
+function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = null, clipboardWrites = [], extraContext = null } = {}) {
   const storage = {};
   if (initialTeam) {
     storage['karnama.team.v1'] = JSON.stringify(initialTeam);
@@ -387,7 +387,11 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
     setTimeout: () => 0,
     clearTimeout: () => {},
     atob: s => Buffer.from(s, 'base64').toString('binary'),
+    ...(extraContext || {}),
   });
+  if (extraContext?.navigator) {
+    Object.assign(context.navigator, extraContext.navigator);
+  }
   context.window.document = doc;
 
   const scripts = ['core.js', 'memory.js', 'behavior.js', 'study.js', 'graph.js', 'decision.js', 'clarify.js', 'team.js'];
@@ -2244,4 +2248,110 @@ test('two-box title & hidden note sheet splits explicit cues and AI responses wh
   assert.doesNotMatch(proposal.textContent, /کار زمان‌دار بعدی/);
   assert.equal(proposal.querySelector('.advisor-proposal-note')?.textContent, 'جزئیات پیگیری فاکتور');
   assert.equal(h.doc.querySelector('.advisor-late-tasks .note'), null);
+});
+
+test('iPhone/iOS MediaRecorder fallback records audio, releases tracks, transcribes via Gemini, and separates permission errors', async () => {
+  let trackStopped = 0;
+  let deniedMode = false;
+  let lastRecorder = null;
+  class FakeMediaRecorder {
+    static isTypeSupported(t) { return t === 'audio/mp4'; }
+    constructor(stream, opts = {}) {
+      this.stream = stream;
+      this.mimeType = opts.mimeType || 'audio/mp4';
+      this.state = 'inactive';
+      lastRecorder = this;
+    }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: { size: 512, type: this.mimeType } });
+      this.onstop?.();
+    }
+  }
+  class FakeBlob {
+    constructor(parts, opts = {}) {
+      this.size = parts.reduce((sum, p) => sum + (p?.size || 0), 0);
+      this.type = opts.type || '';
+    }
+  }
+  class FakeFileReader {
+    readAsDataURL() {
+      this.result = 'data:audio/mp4;base64,QUJDREVGRw==';
+      this.onload?.();
+    }
+  }
+  const h = createUiHarness({
+    extraContext: {
+      Blob: FakeBlob,
+      MediaRecorder: FakeMediaRecorder,
+      FileReader: FakeFileReader,
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+        mediaDevices: {
+          getUserMedia: async () => {
+            if (deniedMode) throw Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+            return { getTracks: () => [{ stop() { trackStopped++; } }] };
+          },
+        },
+      },
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.endsWith('/ai/transcribe-task') && opts.method === 'POST') {
+        if (body?.mode === 'transcript') {
+          return { ok: true, status: 200, async json() { return { ok: true, transcript: 'این نه' }; } };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              ok: true,
+              transcript: 'فردا ساعت ۱۶ تماس با مشتری، شماره قرارداد رو هم بپرس',
+              title: 'تماس با مشتری',
+              note: 'شماره قرارداد پرسیده شود',
+              date: '2026-12-16',
+              time: '16:00',
+              includeSelf: false,
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  // 1. iPhone capture sheet uses MediaRecorder + AI transcription, releases tracks, and fills title + note + time
+  h.eval('openSheet();');
+  const mic = h.doc.getElementById('voice-input');
+  mic.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(mic.classList.contains('listening'), true);
+  assert.ok(lastRecorder);
+  mic.click();
+  await new Promise(r => setTimeout(r, 25));
+
+  assert.equal(trackStopped, 1, 'audio track must be stopped immediately to avoid iOS lock');
+  assert.equal(h.doc.getElementById('draft').value, 'تماس با مشتری');
+  assert.equal(h.doc.getElementById('task-note').value, 'شماره قرارداد پرسیده شود');
+  assert.equal(h.eval('S.pv.time'), '16:00');
+  assert.equal(mic.classList.contains('listening'), false);
+
+  // 2. Denied microphone shows explicit browser/iPhone permission hint
+  deniedMode = true;
+  mic.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.match(h.doc.getElementById('toast').textContent, /آیکون کنار آدرس سایت|Allow/);
+
+  // 3. Shared capture helper also works cleanly in transcript mode and stops tracks on completion
+  deniedMode = false;
+  let capturedTranscript = '';
+  h.context.__captureTest = transcript => { capturedTranscript = transcript; };
+  h.eval(`this.__testCap = createAudioVoiceCapture({ mode: 'transcript', onResult: r => __captureTest(r.transcript) });`);
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`this.__testCap.stop();`);
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(trackStopped, 2);
+  assert.equal(capturedTranscript, 'این نه');
+  assert.ok(h.requests.some(r => r.url.endsWith('/ai/transcribe-task') && r.body?.mode === 'transcript'));
 });

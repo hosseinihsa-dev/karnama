@@ -63,3 +63,79 @@ test('a Cloudflare alarm sends once and advances to the next reminder', async ()
   await device.fetch(new Request('https://example.com/schedule', {method:'DELETE'}));
   assert.equal(alarmAt, undefined);
 });
+
+test('AI endpoints parse text and transcribe inline audio via Gemini', async () => {
+  const calls = [];
+  const source = fs.readFileSync(require('node:path').join(__dirname, 'worker.js'), 'utf8')
+    .replace(/^import .*;$/gm, '').replace('export default', 'globalThis.router =')
+    .replace('export class ReminderDevice', 'globalThis.ReminderDevice = class');
+  const context = vm.createContext({
+    URL, Response, Request, Headers, AbortSignal, TextDecoder,
+    Date, DurableObject: class {}, webPush: {},
+    fetch: async (url, options) => {
+      calls.push({url, body: JSON.parse(options.body)});
+      const parts = JSON.parse(options.body).contents[0].parts;
+      const hasAudio = parts.some(p => p.inlineData);
+      const isTranscriptOnly = hasAudio && String(parts[1]?.text || '').includes('"transcript" برگردان');
+      const reply = isTranscriptOnly
+        ? {transcript: 'جلسه فردا رو بنداز پس‌فردا'}
+        : (hasAudio
+          ? {transcript: 'فردا ساعت ۱۰ جلسه با عباسی، گزارش هم آماده باشه', title: 'جلسه با عباسی', note: 'گزارش آماده باشد', date: '2026-12-16', time: '10:00', includeSelf: false}
+          : {title: 'تماس با مشتری', note: '', date: null, time: null, includeSelf: false});
+      return new Response(JSON.stringify({
+        candidates: [{content: {parts: [{text: JSON.stringify(reply)}]}}],
+      }), {status: 200, headers: {'Content-Type': 'application/json'}});
+    },
+  });
+  vm.runInContext(source, context);
+  const env = {APP_ORIGIN: 'https://hosseinihsa-dev.github.io', GEMINI_API_KEY: 'test-key'};
+
+  const parseRes = await context.router.fetch(new Request('https://worker.example/ai/parse-task', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({text: 'تماس با مشتری', today: '2026-12-15'}),
+  }), env);
+  assert.equal(parseRes.status, 200);
+  const parseData = await parseRes.json();
+  assert.equal(parseData.ok, true);
+  assert.equal(parseData.title, 'تماس با مشتری');
+
+  const audioRes = await context.router.fetch(new Request('https://worker.example/ai/transcribe-task', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      audioBase64: 'AAAA',
+      mimeType: 'audio/mp4;codecs=mp4a.40.2',
+      today: '2026-12-15',
+      teammates: [{displayName: 'عباسی'}],
+    }),
+  }), env);
+  assert.equal(audioRes.status, 200);
+  const audioData = await audioRes.json();
+  assert.equal(audioData.ok, true);
+  assert.equal(audioData.transcript, 'فردا ساعت ۱۰ جلسه با عباسی، گزارش هم آماده باشه');
+  assert.equal(audioData.title, 'جلسه با عباسی');
+  assert.equal(audioData.note, 'گزارش آماده باشد');
+  assert.equal(audioData.time, '10:00');
+  assert.equal(calls.at(-1).body.contents[0].parts[0].inlineData.mimeType, 'audio/mp4');
+
+  const chatAudioRes = await context.router.fetch(new Request('https://worker.example/ai/transcribe-task', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      audioBase64: 'AAAA',
+      mimeType: 'audio/x-m4a',
+      mode: 'transcript',
+    }),
+  }), env);
+  assert.equal(chatAudioRes.status, 200);
+  assert.equal((await chatAudioRes.json()).transcript, 'جلسه فردا رو بنداز پس‌فردا');
+  assert.equal(calls.at(-1).body.contents[0].parts[0].inlineData.mimeType, 'audio/mp4');
+
+  const badMimeRes = await context.router.fetch(new Request('https://worker.example/ai/transcribe-task', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({audioBase64: 'AAAA', mimeType: 'text/plain'}),
+  }), env);
+  assert.equal(badMimeRes.status, 400);
+});

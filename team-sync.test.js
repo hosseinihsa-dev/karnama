@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v114 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v115 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v114 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v114');
+  assert.equal(vm.runInContext('C', context), 'karnama-v115');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=114'));
-  assert.equal(files.some(f => f.includes('v=113')), false);
+  assert.ok(files.some(f => f === './team.js?v=115'));
+  assert.equal(files.some(f => f.includes('v=114')), false);
 
   let completion;
   handlers.push({
@@ -1430,4 +1430,36 @@ test('parseTaskWithAi parses worker AI response and returns null cleanly when of
 
   const offlineHarness = createHarness();
   assert.equal(await offlineHarness.context.parseTaskWithAi('متن تستی'), null);
+
+  const audioHarness = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      assert.ok(url.endsWith('/ai/transcribe-task'));
+      const sent = JSON.parse(opts.body);
+      assert.equal(sent.mimeType, 'audio/mp4');
+      assert.equal(sent.mode, 'task');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            transcript: 'فردا ساعت ۱۰ جلسه با فاضلی',
+            title: 'جلسه با فاضلی',
+            note: '',
+            date: '2026-12-16',
+            time: '10:00',
+            includeSelf: false,
+          };
+        },
+      };
+    },
+  });
+  const audioParsed = await audioHarness.context.transcribeAudioWithAi('AAAA', 'audio/mp4;codecs=mp4a.40.2');
+  assert.equal(audioParsed.ok, true);
+  assert.equal(audioParsed.transcript, 'فردا ساعت ۱۰ جلسه با فاضلی');
+  assert.equal(audioParsed.title, 'جلسه با فاضلی');
+  assert.equal(audioParsed.time, '10:00');
+  const offlineAudio = await offlineHarness.context.transcribeAudioWithAi('AAAA', 'audio/mp4');
+  assert.equal(offlineAudio.ok, false);
+  assert.equal(offlineAudio.error, 'ai_unavailable');
 });

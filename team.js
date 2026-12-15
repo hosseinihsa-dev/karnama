@@ -882,25 +882,37 @@ async function disconnectGoogleCalendar() {
   return data;
 }
 
-async function parseTaskWithAi(text, options = {}) {
-  const raw = String(text || '').trim();
-  if (!raw || raw.length > 800 || isFileProtocol() || typeof fetch !== 'function') return null;
+function taskAiContextPayload() {
+  return {
+    today: typeof TODAY === 'function' ? TODAY() : new Date().toISOString().slice(0, 10),
+    teammates: Array.isArray(TEAM.teammates) ? TEAM.teammates.slice(0, 40).map(m => ({displayName: m.displayName})) : [],
+    teams: Array.isArray(TEAM.teams) ? TEAM.teams.slice(0, 20).map(t => ({name: t.name})) : [],
+  };
+}
+
+async function postTaskAi(path, payload, timeoutMs = 2800) {
+  if (isFileProtocol() || typeof fetch !== 'function') throw Object.assign(new Error('offline'), {code: 'offline'});
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller && typeof setTimeout === 'function'
-    ? setTimeout(() => controller.abort(), options.timeoutMs || 2800)
+    ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
   try {
-    const data = await teamRequest('/ai/parse-task', {
+    return await teamRequest(path, {
       method: 'POST',
       auth: Boolean(TEAM.token),
       signal: controller ? controller.signal : undefined,
-      body: JSON.stringify({
-        text: raw,
-        today: typeof TODAY === 'function' ? TODAY() : new Date().toISOString().slice(0, 10),
-        teammates: Array.isArray(TEAM.teammates) ? TEAM.teammates.slice(0, 40).map(m => ({displayName: m.displayName})) : [],
-        teams: Array.isArray(TEAM.teams) ? TEAM.teams.slice(0, 20).map(t => ({name: t.name})) : [],
-      }),
+      body: JSON.stringify(payload),
     });
+  } finally {
+    if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+  }
+}
+
+async function parseTaskWithAi(text, options = {}) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 800) return null;
+  try {
+    const data = await postTaskAi('/ai/parse-task', { text: raw, ...taskAiContextPayload() }, options.timeoutMs || 2800);
     if (!data?.ok || !data.title) return null;
     return {
       title: String(data.title || '').trim(),
@@ -911,8 +923,31 @@ async function parseTaskWithAi(text, options = {}) {
     };
   } catch {
     return null;
-  } finally {
-    if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+  }
+}
+
+async function transcribeAudioWithAi(audioBase64, mimeType, options = {}) {
+  const cleanB64 = String(audioBase64 || '').replace(/\s+/g, '');
+  const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase() || 'audio/mp4';
+  if (!cleanB64) return { ok: false, error: 'invalid_audio' };
+  const mode = options.mode === 'transcript' ? 'transcript' : 'task';
+  try {
+    const payload = mode === 'transcript'
+      ? { audioBase64: cleanB64, mimeType: cleanMime, mode }
+      : { audioBase64: cleanB64, mimeType: cleanMime, mode, ...taskAiContextPayload() };
+    const data = await postTaskAi('/ai/transcribe-task', payload, options.timeoutMs || 15000);
+    if (!data?.ok) return { ok: false, error: data?.error || 'ai_unavailable' };
+    return {
+      ok: true,
+      transcript: String(data.transcript || '').trim(),
+      title: String(data.title || '').trim(),
+      note: String(data.note || '').trim(),
+      date: data.date || null,
+      time: data.time || null,
+      includeSelf: Boolean(data.includeSelf),
+    };
+  } catch (err) {
+    return { ok: false, error: err?.code || (err?.name === 'AbortError' ? 'timeout' : 'ai_unavailable') };
   }
 }
 
