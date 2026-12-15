@@ -74,7 +74,7 @@ with sync_playwright() as pw:
         expect(neutral.get_by_text('یادآور',exact=True)).to_have_css('color','rgb(181, 218, 50)')
 
         date_advance(page,10,1)
-        expect(upcoming.get_by_text('کار زمان‌دار بعدی',exact=True)).to_be_visible()
+        expect(upcoming.get_by_text('قدم بعدی',exact=True)).to_be_visible()
         expect(upcoming.get_by_role('heading',name=TITLE)).to_be_visible()
         assert_palette(upcoming,'rgb(53, 71, 43)','rgb(226, 239, 212)',labelled=True)
 

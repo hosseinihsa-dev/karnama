@@ -2224,4 +2224,24 @@ test('two-box title & hidden note sheet splits explicit cues and AI responses wh
   assert.equal(noteEl.classList.contains('expanded'), false);
   noteEl.click();
   assert.equal(noteEl.classList.contains('expanded'), true);
+
+  // 3. Timed task waiting card shows 'قدم بعدی' heading and renders note directly below title when present; hides redundant raw legacy notes
+  h.eval(`
+    const now = new Date();
+    const soon = new Date(now.getTime() + 90 * 60000);
+    const hh = String(soon.getHours()).padStart(2, '0');
+    const mm = String(soon.getMinutes()).padStart(2, '0');
+    S.tasks = [
+      { id: 501, title: 'تماس مهم', note: 'جزئیات پیگیری فاکتور', c: 4, p: 1, s: 1, date: TODAY(), time: hh + ':' + mm, done: false, meta: { domain: 'work' } },
+      { id: 502, title: 'ارسال فایل', note: 'فردا ارسال فایل ساعت ۱۰', c: 4, p: 1, s: 0, date: addDays(TODAY(), -1), done: false, meta: { domain: 'work' } },
+    ];
+    S.tab = 0;
+    render();
+  `);
+  const proposal = h.doc.querySelector('.advisor-proposal');
+  assert.ok(proposal);
+  assert.match(proposal.textContent, /قدم بعدی/);
+  assert.doesNotMatch(proposal.textContent, /کار زمان‌دار بعدی/);
+  assert.equal(proposal.querySelector('.advisor-proposal-note')?.textContent, 'جزئیات پیگیری فاکتور');
+  assert.equal(h.doc.querySelector('.advisor-late-tasks .note'), null);
 });

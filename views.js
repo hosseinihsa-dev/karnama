@@ -16,9 +16,10 @@ function taskCard(t,i,options={}){
     ?`<span class="${statusClass}" role="img" aria-label="${t.done?'انجام‌شده':t.rep?'تکرارشونده':'انجام‌نشده'}">${mark}</span>`
     :`<button class="${statusClass}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${mark}</button>`;
   const edit=review?'':` data-act="edit" data-id="${t.id}"`;
+  const noteText=taskNoteText(t);
   return `<div class="task${review?' project-task':''}">
       ${status}
-      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${t.note&&t.note!==t.title?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(t.note)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
+      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${noteText?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(noteText)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
       <span class="rank">${fa(String(i+1).padStart(2,'0'))}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
@@ -242,11 +243,24 @@ function advisorProposalEditBtn(task){
   const extra=task?.meta?.advisorStudy?` data-study-id="${esc(task.meta.studyId)}"`:'';
   return `<button data-act="edit" data-id="${task.id}"${extra}>${label}</button>`;
 }
+function taskNoteText(t){
+  const raw=typeof t?.note==='string'?t.note.trim():'';
+  if(!raw||raw===String(t?.title||'').trim())return '';
+  if(typeof splitTaskText==='function'){
+    const parsed=splitTaskText(raw);
+    if(!parsed.note&&norm(parsed.title)===norm(t.title))return '';
+  }
+  return raw;
+}
+function advisorNoteMarkup(task){
+  const note=taskNoteText(task);
+  return note?`<p class="advisor-proposal-note task-note-toggle" data-act="toggleNote">${esc(note)}</p>`:'';
+}
 function advisorWaitingCard(today,nowMin,upcoming=advisorUpcomingTask(today,nowMin)){
   const allTasks='<button class="primary" data-act="allTasks" data-id="0">دیدن کارهای ثبت‌شده</button>';
   if(upcoming){
     const target=advisorCountdownTarget({date:upcoming.date,time:upcoming.time});
-    return `<div class="advisor-proposal"><span>کار زمان‌دار بعدی</span><h2>${esc(upcoming.title)}</h2>${advisorMetadata(upcoming)}${advisorCountdownMarkup(target,true)}<div>${advisorProposalEditBtn(upcoming)}<button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
+    return `<div class="advisor-proposal"><span>قدم بعدی</span><h2>${esc(upcoming.title)}</h2>${advisorNoteMarkup(upcoming)}${advisorMetadata(upcoming)}${advisorCountdownMarkup(target,true)}<div>${advisorProposalEditBtn(upcoming)}<button class="primary" data-act="decisionDone" data-id="${upcoming.id}" data-key="${esc(decisionKey(upcoming))}">✓ انجام شد</button></div></div>`;
   }
   const hasTasks=tasksInSpace().some(task=>!task.done);
   const detail=hasTasks?'کارهای ثبت‌شده را در فهرست کارها ببین.':'با دکمهٔ زیر یک کار تازه اضافه کن.';
@@ -350,7 +364,7 @@ function advisorHome(overdue,list,doneN,today){
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
-  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
+  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorNoteMarkup(x.task)}${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   const guide=S.onboardingGuide?`<div class="team-card team-welcome-card onboarding-guide"><div class="team-welcome-kicker">خوش آمدی${S.onboardingGuide.teamName?' به تیم «'+esc(teamTitleName(S.onboardingGuide.teamName))+'»':''}</div><p class="team-note">حسابت آماده شد و عضو تیم شدی. از همین صفحه می‌توانی اولین کارت را برای خودت یا اعضای تیم ثبت کنی.</p><div class="team-invite-confirm-actions"><button type="button" class="team-primary" data-act="onboardingAddTask" data-id="0">ثبت اولین کار</button><button type="button" class="b-nu" data-act="dismissOnboarding" data-id="0">متوجه شدم</button></div></div>`:'';
   return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 117 117" aria-hidden="true"><circle cx="25.8" cy="22.8" r="15.8"/><path d="M54 0L82 0L81.5 14L79.5 24L76.5 33L72.5 41L63 54L76 46.5L87 42.5L97 40.5L117 40L117 69L108 68.5L106.5 68L93 70.5L84 74.5L81 76.5L78 79.5L76 80.5L70.5 87L66.5 94L63.5 103L63 117L34 117L34.5 104L35.5 98L38.5 87L40.5 82L41.5 81L45.5 73L53 63L50 64.5L46 67.5L40 70.5L29 74.5L18 76.5L0 77L0 48L19 47.5L26 45.5L32 42.5L38 38.5L42.5 34L43.5 32L45.5 30L50.5 21L52.5 14Z"/><circle cx="91.2" cy="94.2" r="15.8"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${guide}${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
@@ -428,7 +442,8 @@ function decisionPanel(today,x=chooseNextTask(tasksInSpace(),today),advisor=fals
   if(!x)return `<section class="decision-card empty-decision ${advisor?'advisor-decision':''}"><div class="decision-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span>الان چیکار کنم؟</span></div><p>فعلاً کار مشخصی ندارم که با اطمینان پیشنهاد بدهم.</p></section>`;
   const t=x.task,key=decisionKey(t),when=t.time?` · ${fa(t.time)}`:'';
   recordSuggestedBehavior(t,x);
-  const noteHtml=t.note&&t.note!==t.title?`<p class="decision-note task-note-toggle" data-act="toggleNote">${esc(t.note)}</p>`:'';
+  const noteText=taskNoteText(t);
+  const noteHtml=noteText?`<p class="decision-note task-note-toggle" data-act="toggleNote">${esc(noteText)}</p>`:'';
   return `<section class="decision-card ${advisor?'advisor-decision':''}"><div class="decision-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V18h8v-2.3A7 7 0 0 0 12 3m-3 18h6"/></svg><span>${advisor?'پیشنهاد من برای الآن':'الان چیکار کنم؟'}</span></div>
     <div class="decision-label">${advisor?'به نظرم الآن بهتره روی این تمرکز کنی':'پیشنهاد chika'}</div><h2>${esc(t.title)}</h2>
     <div class="decision-meta"><span>${taskDomainLabel(t)}${when}</span>${x.duration?`<span>${fa(x.duration)} دقیقه</span>`:''}</div>
@@ -2882,7 +2897,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v113');
+    const cache = await caches.open('karnama-v114');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
