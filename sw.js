@@ -1,5 +1,5 @@
-const C = 'karnama-v115';
-const FILES = ['./', './index.html', './core.js?v=115', './memory.js?v=115', './behavior.js?v=115', './study.js?v=115', './graph.js?v=115', './decision.js?v=115', './clarify.js?v=115', './team.js?v=115', './views.js?v=115', './style.css?v=115', './manifest.json?v=115', './icon-192.png?v=115', './icon-512.png?v=115', './icon-maskable.png?v=115', './logo-karnama.png?v=115'];
+const C = 'karnama-v116';
+const FILES = ['./', './index.html', './core.js?v=116', './memory.js?v=116', './behavior.js?v=116', './study.js?v=116', './graph.js?v=116', './decision.js?v=116', './clarify.js?v=116', './team.js?v=116', './views.js?v=116', './style.css?v=116', './manifest.json?v=116', './icon-192.png?v=116', './icon-512.png?v=116', './icon-maskable.png?v=116', './logo-karnama.png?v=116'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -39,6 +39,11 @@ async function showDelegationNotification(data) {
     body = data.teamName
       ? `${member} به تیم ${data.teamName} پیوست`
       : `${member} به تیم پیوست`;
+  } else if (data.type === 'team-deleted') {
+    title = 'حذف تیم';
+    body = data.teamName
+      ? `تیم ${data.teamName} حذف شد`
+      : 'یک تیم حذف شد';
   } else {
     return;
   }
@@ -50,8 +55,8 @@ async function showDelegationNotification(data) {
   await self.registration.showNotification(title, {
     body,
     icon: new URL('./icon-192.png', self.registration.scope).href,
-    tag: data.type === 'team-joined'
-      ? `karnama-team-joined-${data.teamId || 'team'}-${data.memberId || data.memberName || 'member'}`
+    tag: (data.type === 'team-joined' || data.type === 'team-deleted')
+      ? `karnama-${data.type}-${data.teamId || 'team'}-${data.memberId || data.memberName || 'item'}`
       : `karnama-${data.type}-${data.id || 'item'}`,
     data: {
       page: new URL('./index.html', self.registration.scope).href,
@@ -74,7 +79,7 @@ async function showDelegationNotification(data) {
 async function showReminder(event) {
   let data;
   try { data = event.data?.json() || {}; } catch { return; }
-  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined') {
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined' || data.type === 'team-deleted') {
     return showDelegationNotification(data);
   }
   const {due, minutes:stage} = data;

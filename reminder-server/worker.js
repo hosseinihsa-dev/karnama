@@ -372,6 +372,58 @@ async function handleTeamCreate(request, db, user) {
   return json({team: {id, name, createdBy: user.id, inviteCode, createdAt: now}}, 201);
 }
 
+async function handleTeamDelete(request, db, env, user, teamId) {
+  if (request.method !== 'DELETE') return json({}, 405);
+  const team = await db.prepare('SELECT id, name, created_by FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+  if (team.created_by !== user.id) return json({error: 'forbidden'}, 403);
+
+  const delegationsRes = await db.prepare('SELECT id, to_user_id FROM delegated_tasks WHERE team_id = ?')
+    .bind(teamId).all();
+  const delegations = delegationsRes.results || [];
+  const membersRes = await db.prepare('SELECT user_id FROM team_members WHERE team_id = ? AND user_id != ?')
+    .bind(teamId, user.id).all();
+  const otherMemberIds = (membersRes.results || []).map(r => r.user_id).filter(Boolean);
+
+  await db.prepare('DELETE FROM delegated_tasks WHERE team_id = ?').bind(teamId).run();
+  await db.prepare('DELETE FROM team_projects WHERE team_id = ?').bind(teamId).run();
+  await db.prepare('DELETE FROM team_members WHERE team_id = ?').bind(teamId).run();
+  await db.prepare('DELETE FROM teams WHERE id = ?').bind(teamId).run();
+
+  await Promise.allSettled(delegations.map(r => deleteDelegationCalendarEvent(db, env, r.to_user_id, r.id)));
+  if (otherMemberIds.length) {
+    await pushToUserDevices(db, env, otherMemberIds, {
+      type: 'team-deleted',
+      teamId,
+      teamName: team.name,
+    }).catch(() => {});
+  }
+  return json({ok: true, deletedTeamId: teamId});
+}
+
+async function handleTeamLeave(request, db, env, user, teamId) {
+  if (request.method !== 'DELETE') return json({}, 405);
+  const team = await db.prepare('SELECT id, created_by FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+  if (team.created_by === user.id) return json({error: 'creator_cannot_leave'}, 400);
+
+  const member = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, user.id).first();
+  if (!member) return json({error: 'member_not_found'}, 404);
+
+  const delegationsRes = await db.prepare('SELECT id FROM delegated_tasks WHERE team_id = ? AND to_user_id = ?')
+    .bind(teamId, user.id).all();
+  const received = delegationsRes.results || [];
+
+  await db.prepare('DELETE FROM delegated_tasks WHERE team_id = ? AND to_user_id = ?')
+    .bind(teamId, user.id).run();
+  await db.prepare('DELETE FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, user.id).run();
+  await Promise.allSettled(received.map(r => deleteDelegationCalendarEvent(db, env, user.id, r.id)));
+
+  return json({ok: true, leftTeamId: teamId});
+}
+
 async function handleTeamMemberUpdate(request, db, user, teamId, targetUserId) {
   if (request.method !== 'PATCH') return json({}, 405);
   const team = await db.prepare('SELECT id, created_by FROM teams WHERE id = ?').bind(teamId).first();
@@ -926,6 +978,20 @@ async function handleTeamRequest(request, env, path) {
 
   if (path === '/team/me') return handleTeamMe(request, db, user);
   if (path === '/team/teams') return handleTeamCreate(request, db, user);
+
+  const teamLeaveMatch = /^\/team\/teams\/([^/]+)\/members\/me$/.exec(path);
+  if (teamLeaveMatch) {
+    const teamIdRes = decodeRouteParam(teamLeaveMatch[1]);
+    if (!teamIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamLeave(request, db, env, user, teamIdRes.value);
+  }
+
+  const teamItemMatch = /^\/team\/teams\/([^/]+)$/.exec(path);
+  if (teamItemMatch) {
+    const teamIdRes = decodeRouteParam(teamItemMatch[1]);
+    if (!teamIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamDelete(request, db, env, user, teamIdRes.value);
+  }
 
   const teamMemberMatch = /^\/team\/teams\/([^/]+)\/members\/([^/]+)$/.exec(path);
   if (teamMemberMatch) {

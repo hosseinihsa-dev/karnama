@@ -298,6 +298,50 @@ async function teamDeleteProject(teamId, projectId) {
   return data;
 }
 
+function pruneLocalTeamState(teamId, { removeOutbox = false } = {}) {
+  const tid = String(teamId || '').trim();
+  if (!tid) return;
+  TEAM.teams = (TEAM.teams || []).filter(t => String(t.id) !== tid);
+  TEAM.teammates = (TEAM.teammates || []).filter(m => String(m.teamId) !== tid);
+  TEAM.teamProjects = (TEAM.teamProjects || []).filter(p => String(p.teamId) !== tid);
+  TEAM.inbox = (TEAM.inbox || []).filter(d => String(d.teamId) !== tid);
+  if (removeOutbox) {
+    TEAM.outbox = (TEAM.outbox || []).filter(d => String(d.teamId) !== tid);
+  }
+  if (typeof S !== 'undefined' && Array.isArray(S.tasks)) {
+    let changed = false;
+    for (const t of S.tasks) {
+      if (String(t?.meta?.teamProject?.teamId || '') === tid) {
+        delete t.meta.teamProject;
+        changed = true;
+      }
+    }
+    if (changed && typeof save === 'function') save();
+  }
+  saveTeam();
+  rerenderTeam();
+}
+
+async function teamDelete(teamId) {
+  const tid = String(teamId || '').trim();
+  if (!tid) throw new Error('invalid_team_id');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid), {
+    method: 'DELETE',
+  });
+  pruneLocalTeamState(tid, { removeOutbox: true });
+  return data;
+}
+
+async function teamLeave(teamId) {
+  const tid = String(teamId || '').trim();
+  if (!tid) throw new Error('invalid_team_id');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/members/me', {
+    method: 'DELETE',
+  });
+  pruneLocalTeamState(tid, { removeOutbox: false });
+  return data;
+}
+
 let syncPromise = null;
 
 function ensureTeamSync(maxAgeMs = 5000) {

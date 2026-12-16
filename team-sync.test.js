@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v115 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v116 cache and handles team-joined push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v115 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v115');
+  assert.equal(vm.runInContext('C', context), 'karnama-v116');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=115'));
-  assert.equal(files.some(f => f.includes('v=114')), false);
+  assert.ok(files.some(f => f === './team.js?v=116'));
+  assert.equal(files.some(f => f.includes('v=115')), false);
 
   let completion;
   handlers.push({
@@ -1462,4 +1462,51 @@ test('parseTaskWithAi parses worker AI response and returns null cleanly when of
   const offlineAudio = await offlineHarness.context.transcribeAudioWithAi('AAAA', 'audio/mp4');
   assert.equal(offlineAudio.ok, false);
   assert.equal(offlineAudio.error, 'ai_unavailable');
+});
+
+test('teamDelete and teamLeave call backend DELETE endpoints and prune local team state cleanly', async () => {
+  const calls = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      calls.push({ url, method: opts.method });
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    },
+  });
+  h.eval(`Object.assign(TEAM, ${JSON.stringify({
+    user: { id: 'u1', displayName: 'مدیر' },
+    token: 'tok-1',
+    teams: [
+      { id: 't1', name: 'هوش مصنوعی', createdBy: 'u1', members: [] },
+      { id: 't2', name: 'گرافیک', createdBy: 'u2', members: [] },
+    ],
+    teammates: [
+      { userId: 'u2', displayName: 'احمدی', teamId: 't1', teamName: 'هوش مصنوعی' },
+      { userId: 'u3', displayName: 'موسوی', teamId: 't2', teamName: 'گرافیک' },
+    ],
+    teamProjects: [
+      { id: 'p1', teamId: 't1', name: 'پروژه ۱' },
+      { id: 'p2', teamId: 't2', name: 'پروژه ۲' },
+    ],
+    inbox: [
+      { id: 'in1', teamId: 't1', title: 'کار ۱' },
+      { id: 'in2', teamId: 't2', title: 'کار ۲' },
+    ],
+    outbox: [
+      { id: 'out1', teamId: 't1', title: 'ارجاع ۱' },
+      { id: 'out2', teamId: 't2', title: 'ارجاع ۲' },
+    ],
+  })});`);
+
+  await h.context.teamLeave('t2');
+  assert.ok(calls.some(c => c.url.endsWith('/team/teams/t2/members/me') && c.method === 'DELETE'));
+  assert.equal(h.eval(`TEAM.teams.map(t => t.id).join(',')`), 't1');
+  assert.equal(h.eval(`TEAM.inbox.map(d => d.id).join(',')`), 'in1');
+  assert.equal(h.eval(`TEAM.teammates.map(m => m.userId).join(',')`), 'u2');
+
+  await h.context.teamDelete('t1');
+  assert.ok(calls.some(c => c.url.endsWith('/team/teams/t1') && c.method === 'DELETE'));
+  assert.equal(h.eval('TEAM.teams.length'), 0);
+  assert.equal(h.eval('TEAM.teamProjects.length'), 0);
+  assert.equal(h.eval('TEAM.inbox.length'), 0);
+  assert.equal(h.eval(`TEAM.outbox.some(d => d.teamId === 't1')`), false);
 });

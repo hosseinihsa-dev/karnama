@@ -1360,3 +1360,59 @@ test('POST /ai/parse-task validates input, returns 503 without GEMINI_API_KEY, a
   assert.equal(ok.data.time, '14:30');
 });
 
+test('DELETE /team/teams/:id allows creator to delete team + cascades, and DELETE /team/teams/:id/members/me allows member to leave', async () => {
+  const {api} = loadWorker();
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'سازنده'}})).data;
+  const member = (await api('/team/auth', {method: 'POST', body: {displayName: 'هم‌تیمی'}})).data;
+
+  const teamA = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'تیم الف'}})).data.team;
+  const teamB = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'تیم ب'}})).data.team;
+  await api('/team/join', {method: 'POST', token: member.token, body: {inviteCode: teamA.inviteCode}});
+  await api('/team/join', {method: 'POST', token: member.token, body: {inviteCode: teamB.inviteCode}});
+
+  await api(`/team/teams/${teamA.id}/members/${creator.user.id}`, {
+    method: 'PATCH',
+    token: creator.token,
+    body: {isLead: true},
+  });
+  const projA = (await api(`/team/teams/${teamA.id}/projects`, {
+    method: 'POST',
+    token: creator.token,
+    body: {name: 'پروژه آ'},
+  })).data.project;
+
+  await api('/team/delegations', {
+    method: 'POST',
+    token: creator.token,
+    body: {teamId: teamA.id, toUserId: member.user.id, projectId: projA.id, title: 'کار تیم الف'},
+  });
+  await api('/team/delegations', {
+    method: 'POST',
+    token: creator.token,
+    body: {teamId: teamB.id, toUserId: member.user.id, title: 'کار تیم ب'},
+  });
+
+  // Creator cannot leave own team; non-creator cannot delete team
+  assert.equal((await api(`/team/teams/${teamA.id}/members/me`, {method: 'DELETE', token: creator.token})).status, 400);
+  assert.equal((await api(`/team/teams/${teamA.id}`, {method: 'DELETE', token: member.token})).status, 403);
+
+  // Member leaves teamB -> membership & received delegations for teamB are removed, teamB stays for creator
+  const leaveRes = await api(`/team/teams/${teamB.id}/members/me`, {method: 'DELETE', token: member.token});
+  assert.equal(leaveRes.status, 200);
+  assert.equal(leaveRes.data.leftTeamId, teamB.id);
+  const memberMeAfterLeave = await api('/team/me', {token: member.token});
+  assert.deepEqual(memberMeAfterLeave.data.teams.map(t => t.id), [teamA.id]);
+  const creatorMeAfterLeave = await api('/team/me', {token: creator.token});
+  assert.equal(creatorMeAfterLeave.data.teams.length, 2);
+
+  // Creator deletes teamA -> teamA, projects, and delegations are deleted for everyone
+  const delRes = await api(`/team/teams/${teamA.id}`, {method: 'DELETE', token: creator.token});
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.deletedTeamId, teamA.id);
+  const creatorMeAfterDel = await api('/team/me', {token: creator.token});
+  assert.deepEqual(creatorMeAfterDel.data.teams.map(t => t.id), [teamB.id]);
+  assert.deepEqual(creatorMeAfterDel.data.teamProjects, []);
+  const memberDelAfter = await api('/team/delegations', {token: member.token});
+  assert.equal(memberDelAfter.data.inbox.length, 0);
+});
+

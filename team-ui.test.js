@@ -1194,11 +1194,18 @@ test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates 
   assert.ok(editBtn);
   editBtn.click();
 
-  const pick = h.doc.getElementById('pick');
-  assert.equal(pick.classList.contains('show'), true);
-  pick.querySelector('#outbox-edit-date').value = nextDate;
-  pick.querySelector('#outbox-edit-time').value = '18:30';
-  pick.querySelector('#outbox-edit-save').click();
+  const ov = h.doc.getElementById('ov');
+  assert.equal(ov.classList.contains('show'), true);
+  assert.equal(h.doc.getElementById('sh-title').textContent, 'ویرایش ارجاع');
+  assert.equal(h.doc.getElementById('draft').value, 'بازبینی سرور');
+  h.eval(`S.pv.date = ${JSON.stringify(nextDate)}; updatePv();`);
+  h.doc.getElementById('task-hour').value = '18';
+  h.doc.getElementById('task-hour').dispatchEvent('change');
+  h.doc.getElementById('task-minute').value = '30';
+  h.doc.getElementById('task-minute').dispatchEvent('change');
+  h.doc.getElementById('task-note').value = 'بررسی لاگ‌ها';
+  h.doc.getElementById('task-note').dispatchEvent('input');
+  h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 20));
 
   const patch = h.requests.find(r => r.url.includes('/team/delegations/out-edit-1') && r.method === 'PATCH');
@@ -1206,9 +1213,10 @@ test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates 
   assert.equal(patch.body.date, nextDate);
   assert.equal(patch.body.time, '18:30');
   assert.equal(patch.body.slot, 2);
+  assert.equal(patch.body.note, 'بررسی لاگ‌ها');
   assert.equal(h.eval('TEAM.outbox[0].date'), nextDate);
   assert.equal(h.eval('TEAM.outbox[0].time'), '18:30');
-  assert.equal(pick.classList.contains('show'), false);
+  assert.equal(ov.classList.contains('show'), false);
 });
 
 test('?invite= welcome onboarding card previews team name, handles invalid invite, and supports 1-click join when logged in', async () => {
@@ -1568,15 +1576,19 @@ test('outboxView groups batchId into one team card with per-member status, resch
   assert.match(text, /تداخل دارم/);
   assert.ok(cards[0].querySelector('[data-act="outboxApplyReschedule"][data-id="b1-2"]'));
 
-  // Batch edit
+  // Batch edit via capture sheet (#ov)
   cards[0].querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  const ov = h.doc.getElementById('ov');
   const pick = h.doc.getElementById('pick');
-  assert.equal(pick.classList.contains('show'), true);
-  pick.querySelector('#outbox-edit-title').value = 'جلسه اسکرام جدید';
-  pick.querySelector('#outbox-edit-save').click();
+  assert.equal(ov.classList.contains('show'), true);
+  assert.equal(h.doc.getElementById('sh-title').textContent, 'ویرایش ارجاع گروهی');
+  h.doc.getElementById('draft').value = 'جلسه اسکرام جدید';
+  h.doc.getElementById('draft').dispatchEvent('input');
+  h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 20));
   assert.ok(h.requests.some(r => r.url.includes('/team/delegations/batch/batch-1') && r.method === 'PATCH' && r.body.title === 'جلسه اسکرام جدید'));
   assert.equal(h.eval('TEAM.outbox[0].title'), 'جلسه اسکرام جدید');
+  assert.equal(ov.classList.contains('show'), false);
 
   // Batch delete
   h.doc.querySelector('[data-act="outboxBatchDelete"][data-id="batch-1"]').click();
@@ -1865,8 +1877,9 @@ test('outboxView batch card uses common schedule for header/batch edit and shows
   assert.equal(rows0[1].querySelector('.outbox-member-when'), null);
 
   card0.querySelector('[data-act="outboxBatchEdit"][data-id="b1"]').click();
-  assert.equal(h0.doc.getElementById('outbox-edit-date').value, baseDate);
-  assert.equal(h0.doc.getElementById('outbox-edit-time').value, '10:00');
+  assert.equal(h0.doc.getElementById('ov').classList.contains('show'), true);
+  assert.equal(h0.eval('S.pv.date'), baseDate);
+  assert.equal(h0.eval('S.pv.time'), '10:00');
 });
 
 test('teamTitleName deduplicates leading تیم prefix across capture, outbox, and invite cards', () => {
@@ -2354,4 +2367,52 @@ test('iPhone/iOS MediaRecorder fallback records audio, releases tracks, transcri
   assert.equal(trackStopped, 2);
   assert.equal(capturedTranscript, 'این نه');
   assert.ok(h.requests.some(r => r.url.endsWith('/ai/transcribe-task') && r.body?.mode === 'transcript'));
+});
+
+test('teamManageView shows حذف تیم for creator and خروج از تیم for member with confirmation modal', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      recoveryCode: 'REC1',
+      teams: [
+        { id: 't1', name: 'هوش مصنوعی', createdBy: 'u1', inviteCode: 'AI1', members: [{ userId: 'u1', displayName: 'مدیر', isLead: true }] },
+        { id: 't2', name: 'طراحی', createdBy: 'u2', inviteCode: 'DS2', members: [{ userId: 'u2', displayName: 'سارا', isLead: true }, { userId: 'u1', displayName: 'مدیر', isLead: false }] },
+      ],
+      teammates: [{ userId: 'u2', displayName: 'سارا', teamId: 't2', teamName: 'طراحی' }],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (opts.method === 'DELETE') {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval('S.tab = 11; render();');
+
+  const delBtn = h.doc.querySelector('[data-act="deleteTeam"][data-team="t1"]');
+  const leaveBtn = h.doc.querySelector('[data-act="leaveTeam"][data-team="t2"]');
+  assert.ok(delBtn, 'creator team should show حذف تیم');
+  assert.ok(leaveBtn, 'joined team should show خروج از تیم');
+  assert.equal(h.doc.querySelector('[data-act="leaveTeam"][data-team="t1"]'), null);
+  assert.equal(h.doc.querySelector('[data-act="deleteTeam"][data-team="t2"]'), null);
+
+  leaveBtn.click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.url.endsWith('/team/teams/t2/members/me') && r.method === 'DELETE'));
+  assert.deepEqual(h.eval('TEAM.teams.map(t => t.id)'), ['t1']);
+
+  h.doc.querySelector('[data-act="deleteTeam"][data-team="t1"]').click();
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.url.endsWith('/team/teams/t1') && r.method === 'DELETE'));
+  assert.equal(h.eval('TEAM.teams.length'), 0);
 });
