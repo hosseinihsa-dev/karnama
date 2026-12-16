@@ -24,17 +24,7 @@ function scheduleStatus(schedule, diagnostic) {
   return {next:next?.due ?? null, nextAt:next?.at ?? null, pending:schedule?.pending.length ?? 0, diagnostic};
 }
 
-function validSubscription(subscription) {
-  if (typeof subscription?.endpoint !== 'string' || subscription.endpoint.length > 2048) return false;
-  const endpoint = URL.parse(subscription.endpoint);
-  return endpoint?.origin === 'https://fcm.googleapis.com'
-    && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash
-    && /^\/(?:fcm\/send|wp)\/[A-Za-z0-9_:-]+$/.test(endpoint.pathname)
-    && /^[\w-]{87}$/.test(subscription.keys?.p256dh)
-    && /^[\w-]{22}$/.test(subscription.keys?.auth);
-}
-
-function validTeamSubscription(subscription) {
+function validPushSubscription(subscription) {
   if (typeof subscription?.endpoint !== 'string' || subscription.endpoint.length > 2048) return false;
   const endpoint = URL.parse(subscription.endpoint);
   return endpoint?.protocol === 'https:'
@@ -44,6 +34,8 @@ function validTeamSubscription(subscription) {
     && typeof subscription.keys?.auth === 'string'
     && /^[A-Za-z0-9+/_-]{20,32}={0,2}$/.test(subscription.keys.auth);
 }
+const validSubscription = validPushSubscription;
+const validTeamSubscription = validPushSubscription;
 
 async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   if (Number(request.headers.get('Content-Length')) > maxBytes) return {ok: false, status: 413};
@@ -1247,6 +1239,9 @@ function buildGoogleEventResource(item, timeZone = CALENDAR_DEFAULT_TZ) {
     description: descLines.join('\n').slice(0, 3000),
     start,
     end,
+    reminders: (timeVal && !done)
+      ? {useDefault: false, overrides: [{method: 'popup', minutes: 15}, {method: 'popup', minutes: 0}]}
+      : {useDefault: false, overrides: []},
     extendedProperties: {
       private: {
         chikaSourceKind: String(item.sourceKind || 'personal'),
@@ -1352,6 +1347,19 @@ async function ensureSecondaryChikaCalendar(db, env, conn) {
       `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(conn.calendar_id)}`
     );
     if (check.ok && check.data?.id) {
+      await googleCalendarFetch(
+        db, env, conn,
+        `${GOOGLE_CALENDAR_API}/users/me/calendarList/${encodeURIComponent(check.data.id)}?colorRgbFormat=true`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            backgroundColor: '#b5da32',
+            foregroundColor: '#101408',
+            selected: true,
+            defaultReminders: [{method: 'popup', minutes: 15}],
+          }),
+        }
+      ).catch(() => {});
       conn._verifiedCalendarId = check.data.id;
       return check.data.id;
     }
@@ -1379,7 +1387,12 @@ async function ensureSecondaryChikaCalendar(db, env, conn) {
     `${GOOGLE_CALENDAR_API}/users/me/calendarList/${encodeURIComponent(calId)}?colorRgbFormat=true`,
     {
       method: 'PATCH',
-      body: JSON.stringify({backgroundColor: '#b5da32', foregroundColor: '#101408', selected: true}),
+      body: JSON.stringify({
+        backgroundColor: '#b5da32',
+        foregroundColor: '#101408',
+        selected: true,
+        defaultReminders: [{method: 'popup', minutes: 15}],
+      }),
     }
   );
   conn.calendar_id = calId;

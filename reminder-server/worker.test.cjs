@@ -62,6 +62,13 @@ test('a Cloudflare alarm sends once and advances to the next reminder', async ()
   assert.equal(delivered, 2);
   await device.fetch(new Request('https://example.com/schedule', {method:'DELETE'}));
   assert.equal(alarmAt, undefined);
+
+  // Also accepts non-FCM Web Push endpoints such as Apple Web Push (iOS Home Screen PWA)
+  const appleSub = {endpoint: 'https://web.push.apple.com/QBSomeAppleEndpointToken123', keys: {p256dh: 'A'.repeat(87) + '=', auth: 'B'.repeat(22) + '=='}};
+  const appleRes = await device.fetch(new Request('https://example.com/schedule', {
+    method: 'PUT', body: JSON.stringify({subscription: appleSub, times: [now + 20 * 60_000]}),
+  }));
+  assert.equal(appleRes.status, 200);
 });
 
 test('AI endpoints parse text and transcribe inline audio via Gemini', async () => {

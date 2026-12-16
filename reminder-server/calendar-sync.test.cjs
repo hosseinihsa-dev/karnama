@@ -366,6 +366,13 @@ test('delegation mutations (create, recipient done, sender edit, batch update/de
   await h.api(`/team/delegations/batch/${batchId}`, {method: 'PATCH', token: boss.token, body: {time: '11:30'}});
   ev = [...h.eventsByCal.get('cal-1').values()][0];
   assert.equal(ev.start.dateTime, '2026-12-23T11:30:00+03:30');
+  assert.deepEqual(ev.reminders, {
+    useDefault: false,
+    overrides: [{method: 'popup', minutes: 15}, {method: 'popup', minutes: 0}],
+  });
+  const listPatch = h.googleCalls.find(c => c.url.includes('/users/me/calendarList/') && c.method === 'PATCH');
+  assert.ok(listPatch);
+  assert.deepEqual(JSON.parse(listPatch.body).defaultReminders, [{method: 'popup', minutes: 15}]);
   await h.api(`/team/delegations/batch/${batchId}`, {method: 'DELETE', token: boss.token});
   assert.equal(h.eventsByCal.get('cal-1').size, 0);
 

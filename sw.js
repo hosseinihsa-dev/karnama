@@ -1,10 +1,11 @@
-const C = 'karnama-v117';
-const FILES = ['./', './index.html', './core.js?v=117', './memory.js?v=117', './behavior.js?v=117', './study.js?v=117', './graph.js?v=117', './decision.js?v=117', './clarify.js?v=117', './team.js?v=117', './views.js?v=117', './style.css?v=117', './manifest.json?v=117', './icon-192.png?v=117', './icon-512.png?v=117', './icon-maskable.png?v=117', './logo-karnama.png?v=117'];
+const C = 'karnama-v118';
+const PUSH_CACHE = 'karnama-push-meta';
+const FILES = ['./', './index.html', './core.js?v=118', './memory.js?v=118', './behavior.js?v=118', './study.js?v=118', './graph.js?v=118', './decision.js?v=118', './clarify.js?v=118', './team.js?v=118', './views.js?v=118', './style.css?v=118', './manifest.json?v=118', './icon-192.png?v=118', './icon-512.png?v=118', './icon-maskable.png?v=118', './logo-karnama.png?v=118'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C && x !== PUSH_CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
@@ -87,10 +88,15 @@ async function showReminder(event) {
   const minutes = stage === 5 || stage === 15 ? stage : Math.ceil((due - Date.now()) / 60_000);
   const label = new Intl.NumberFormat('fa-IR').format(minutes);
   const receipt = {due, minutes:stage, at:Date.now(), displayed:false};
-  const cache = await caches.open(C);
+  const pushCache = await caches.open(PUSH_CACHE);
   let titles;
   try {
-    const cached = await cache.match(new URL('./__push-titles', self.registration.scope));
+    const titleUrl = new URL('./__push-titles', self.registration.scope);
+    let cached = await pushCache.match(titleUrl);
+    if (!cached) {
+      const legacyCache = await caches.open(C);
+      cached = await legacyCache.match(titleUrl);
+    }
     titles = cached && (await cached.json())[due];
   } catch {}
   // A rescheduled, completed or deleted task can still have a push in flight.
@@ -106,7 +112,7 @@ async function showReminder(event) {
   } catch (error) {
     receipt.error = error.name;
   }
-  await cache.put(new URL('./__push-receipt', self.registration.scope), Response.json(receipt));
+  await pushCache.put(new URL('./__push-receipt', self.registration.scope), Response.json(receipt));
 }
 self.addEventListener('notificationclick', event => {
   const data = event.notification.data || {};
@@ -117,7 +123,7 @@ self.addEventListener('notificationclick', event => {
     const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
     const existing = windows.find(client => client.url.startsWith(self.registration.scope));
     if (existing) {
-      if (typeof data.type === 'string' && (data.type.startsWith('delegation') || data.type === 'team-joined')) {
+      if (typeof data.type === 'string' && (data.type.startsWith('delegation') || data.type === 'team-joined' || data.type === 'team-deleted')) {
         try { existing.postMessage({type:'team-sync', delegationType:data.type, id:data.id}); } catch {}
       }
       await existing.focus();

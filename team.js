@@ -380,6 +380,8 @@ function syncTeamData() {
       }
       saveTeam();
       rerenderTeam();
+      if (typeof ensureTeamPushSynced === 'function') ensureTeamPushSynced().catch(() => {});
+      if (typeof scheduleBackgroundReminderSync === 'function') scheduleBackgroundReminderSync();
       return TEAM;
     } finally {
       syncPromise = null;
@@ -387,6 +389,8 @@ function syncTeamData() {
   })();
   return syncPromise;
 }
+
+let lastRegisteredTeamPushSig = '';
 
 async function syncTeamPush({ requestPermission = false } = {}) {
   if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return null;
@@ -420,7 +424,20 @@ async function syncTeamPush({ requestPermission = false } = {}) {
     method: 'POST',
     body: JSON.stringify({ subscription: subJson }),
   });
+  lastRegisteredTeamPushSig = `${TEAM.token}:${subJson?.endpoint || ''}`;
   return { ok: true, subscription: subJson };
+}
+
+async function ensureTeamPushSynced() {
+  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return null;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return null;
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  const registration = await navigator.serviceWorker.ready;
+  if (!registration?.pushManager) return null;
+  const sub = await registration.pushManager.getSubscription();
+  const sig = `${TEAM.token}:${sub?.endpoint || ''}`;
+  if (sub && lastRegisteredTeamPushSig === sig) return { ok: true, cached: true };
+  return syncTeamPush({ requestPermission: false });
 }
 
 function toClientPriority(serverPriority) {

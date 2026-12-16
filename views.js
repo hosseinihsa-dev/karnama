@@ -123,7 +123,7 @@ function render(){
       else if(a==='onboardingAddTask'){S.onboardingGuide=null;openSheet()}
       else if(a==='dismissOnboarding'){S.onboardingGuide=null;render()}
       else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.resolve(syncTeamData()).then(()=>{el.disabled=false;toast('همگام‌سازی انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
-      else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
+      else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;if(r?.ok&&typeof syncAndroidReminders==='function'&&localStorage.getItem('karnama.push-device'))syncAndroidReminders().catch(()=>{});render();toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
       else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
       else if(a==='copyInviteLink'){const code=el.dataset.copy||'';const url=(typeof location!=='undefined'&&location.origin&&location.protocol!=='file:')?`${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`:`?invite=${encodeURIComponent(code)}`;copyTeamText(url,'لینک دعوت کپی شد.')}
       else if(a==='outboxApplyReschedule'){applyOutboxReschedule(rawId,el)}
@@ -2906,10 +2906,16 @@ function teamManageView(){
       </div>
     </section>`;
   }
+  const pushCapable=typeof Notification!=='undefined'&&typeof navigator!=='undefined'&&'serviceWorker' in navigator&&(typeof PushManager!=='undefined'||(typeof window!=='undefined'&&'PushManager' in window));
+  const pushGranted=typeof Notification!=='undefined'&&Notification.permission==='granted';
+  const isIosNonPwa=typeof isIosBrowser==='function'&&isIosBrowser()&&!(typeof navigator!=='undefined'&&navigator.standalone)&&!(typeof window!=='undefined'&&window.matchMedia?.('(display-mode: standalone)').matches);
+  const pushBtnText=!pushCapable&&isIosNonPwa
+    ? 'ابتدا به صفحه اصلی (PWA) اضافه کن'
+    : (pushGranted?'به‌روزرسانی اعلان این دستگاه ✓':'فعال‌سازی اعلان کارهای تیمی');
   const accountCard=`<section class="team-card">
     <div class="team-account-row">
-      <div><b>${esc(teamState.user?.displayName||'کاربر')}</b><small>حساب تیمی فعال</small></div>
-      <button type="button" class="b-gold" data-act="teamPushEnable" data-id="0">فعال‌سازی اعلان کارهای تیمی</button>
+      <div><b>${esc(teamState.user?.displayName||'کاربر')}</b><small>حساب تیمی فعال${pushGranted?' · اعلان دستگاه فعال':(isIosNonPwa?' · برای اعلان روی آیفون Add to Home Screen بزن':'')}</small></div>
+      <button type="button" class="b-gold" data-act="teamPushEnable" data-id="0" ${!pushCapable&&isIosNonPwa?'disabled':''}>${pushBtnText}</button>
     </div>
     <div class="team-recovery-row">
       <div><span>کد بازیابی (برای اتصال دستگاه دیگر)</span><code id="team-recovery-code" dir="ltr">${esc(teamState.recoveryCode||'—')}</code></div>
@@ -3166,9 +3172,10 @@ if(typeof document!=='undefined'&&typeof setInterval==='function'){
 /* Android background reminders */
 // Set to the HTTPS URL of the deployed reminder service, without a trailing slash.
 const REMINDER_SERVICE_URL = 'https://karnama-reminders.hosseini-hsa.workers.dev';
+const PUSH_META_CACHE = 'karnama-push-meta';
 
-const androidReminders = /Android/i.test(navigator.userAgent) && 'PushManager' in window
-  && 'Notification' in window && 'serviceWorker' in navigator;
+const androidReminders = typeof window !== 'undefined' && 'PushManager' in window
+  && 'Notification' in window && typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 const reminderButton = document.getElementById('push-reminders');
 const reminderTest = document.getElementById('push-reminder-test');
 const reminderStatus = document.getElementById('push-reminder-status');
@@ -3177,15 +3184,25 @@ const reminderTestKey = 'karnama.push-test-due';
 const reminderLeadMs = 15 * 60 * 1000;
 const reminderWindowDays = 30;
 let reminderSync = Promise.resolve();
+let reminderDebounceTimer = null;
+
+function scheduleBackgroundReminderSync() {
+  if (!androidReminders || !REMINDER_SERVICE_URL || !localStorage.getItem(reminderKey)) return;
+  clearTimeout(reminderDebounceTimer);
+  reminderDebounceTimer = setTimeout(() => { syncAndroidReminders().catch(() => {}); }, 400);
+}
 
 function reminderTasks(now = Date.now()) {
   const dates = new Map();
+  const allTasks = typeof instOn === 'function'
+    ? (date => instOn(date, [...(typeof S !== 'undefined' && Array.isArray(S?.tasks) ? S.tasks : []), ...(typeof delegatedInboxTasks === 'function' ? delegatedInboxTasks() : [])]))
+    : (date => spaceInstancesOn(date));
   for (let offset = 0; offset < reminderWindowDays; offset++) {
     const date = addDays(TODAY(), offset);
-    for (const task of spaceInstancesOn(date)) {
+    for (const task of allTasks(date)) {
       const time = String(task.time || '').match(/^(\d{1,2}):([0-5]\d)$/);
       if (!time || +time[1] > 23 || task.done || graphReadiness(task, date).blocked) continue;
-      const due = fromIso(task.date);
+      const due = fromIso(date);
       due.setHours(+time[1], +time[2], 0, 0);
       if (+due <= now) continue;
       if (!dates.has(+due)) dates.set(+due, []);
@@ -3201,13 +3218,23 @@ async function reminderRequest(path, options) {
   return response.json();
 }
 
+async function ensurePushSubscription(registration) {
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    const {publicKey} = await reminderRequest('/key');
+    const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    subscription = await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes});
+  }
+  return subscription;
+}
+
 function syncAndroidReminders() {
   if (!androidReminders || !REMINDER_SERVICE_URL) return Promise.resolve();
   reminderSync = reminderSync.catch(() => {}).then(async () => {
     const token = localStorage.getItem(reminderKey);
     if (!token || Notification.permission !== 'granted') return;
     const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.getSubscription();
+    const subscription = await ensurePushSubscription(registration);
     if (!subscription) throw new Error('Push subscription unavailable');
     const testDue = Number(localStorage.getItem(reminderTestKey));
     const tasks = reminderTasks();
@@ -3218,13 +3245,14 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v117');
+    const cache = await caches.open(PUSH_META_CACHE);
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
       body: JSON.stringify({subscription: subscription.toJSON(), times}),
     });
+    if (typeof ensureTeamPushSynced === 'function') ensureTeamPushSynced().catch(() => {});
     const next = result.next && new Date(Math.max(Date.now(), result.nextAt ?? result.next - reminderLeadMs))
       .toLocaleString('fa-IR', {hour:'2-digit', minute:'2-digit', month:'short', day:'numeric'});
     const diagnostic = result.diagnostic;
@@ -3232,19 +3260,20 @@ function syncAndroidReminders() {
     if (diagnostic) {
       const status = diagnostic.status;
       const prefix = diagnostic.due === testDue ? 'آزمون' : 'آخرین ارسال';
-      const outcome = status >= 200 && status < 300 ? 'گوگل پیام را پذیرفت.'
+      const outcome = status >= 200 && status < 300 ? 'سرویس اعلان پیام را پذیرفت.'
         : status === 404 || status === 410 ? 'اشتراک منقضی شده؛ یادآور را خاموش و دوباره فعال کن.'
-        : status ? `پاسخ گوگل ${status} بود.` : 'ارتباط با گوگل برقرار نشد.';
+        : status ? `پاسخ سرویس اعلان ${status} بود.` : 'ارتباط با سرویس اعلان برقرار نشد.';
       message += ` ${prefix} ـ ${outcome}`;
       if (status >= 200 && status < 300) {
         try {
-          const cached = await caches.match(new URL('./__push-receipt', registration.scope));
+          const cached = await cache.match(new URL('./__push-receipt', registration.scope))
+            || await caches.match(new URL('./__push-receipt', registration.scope));
           const receipt = cached && await cached.json();
           if (receipt?.due === diagnostic.due && receipt?.minutes === diagnostic.minutes) {
-            message += receipt.displayed ? ' Chrome اعلان را به اندروید سپرد.'
-              : ` Chrome پیام را گرفت ولی نمایش اعلان خطا داد (${receipt.error}).`;
+            message += receipt.displayed ? ' مرورگر اعلان را به سیستم سپرد.'
+              : ` مرورگر پیام را گرفت ولی نمایش اعلان خطا داد (${receipt.error}).`;
           } else {
-            message += ' رسید دریافت پیام در Chrome ثبت نشده است.';
+            message += ' رسید دریافت پیام هنوز در این دستگاه ثبت نشده است.';
           }
         } catch {
           message += ' خواندن رسید دستگاه ممکن نشد.';
@@ -3261,10 +3290,19 @@ function syncAndroidReminders() {
   return reminderSync;
 }
 
+if (typeof ensureTeamPushSynced === 'function') {
+  setTimeout(() => { ensureTeamPushSynced().catch(() => {}); }, 500);
+}
+if (!androidReminders && reminderStatus && typeof isIosBrowser === 'function' && isIosBrowser()) {
+  reminderStatus.textContent = 'برای دریافت اعلان در آیفون، چیکا را با دکمه Share ← Add to Home Screen به صفحه اصلی اضافه کن و از آیکون صفحه اصلی باز کن.';
+}
 if (androidReminders && REMINDER_SERVICE_URL) {
   reminderStatus.textContent = '';
   reminderButton.hidden = false;
-  if (localStorage.getItem(reminderKey)) reminderButton.textContent = 'خاموش کردن یادآور';
+  if (localStorage.getItem(reminderKey)) {
+    reminderButton.textContent = 'خاموش کردن یادآور';
+    syncAndroidReminders().catch(() => {});
+  }
   reminderTest.onclick = async () => {
     reminderTest.disabled = true;
     try {
@@ -3292,14 +3330,13 @@ if (androidReminders && REMINDER_SERVICE_URL) {
         localStorage.removeItem(reminderKey);
         localStorage.removeItem(reminderTestKey);
         reminderTest.hidden = true;
-        reminderButton.textContent = 'فعال کردن یادآور اندروید';
+        reminderButton.textContent = 'فعال کردن اعلان یادآورها';
         reminderStatus.textContent = 'یادآورها خاموش شدند.';
         await reminderRequest('/schedule', {method:'DELETE', headers:{Authorization:'Bearer ' + token}});
       } else {
-        const {publicKey} = await reminderRequest('/key');
-        const bytes = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-        await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes});
+        await ensurePushSubscription(registration);
         localStorage.setItem(reminderKey, crypto.randomUUID() + crypto.randomUUID());
+        if (typeof syncTeamPush === 'function') syncTeamPush({requestPermission: false}).catch(() => {});
         await syncAndroidReminders();
       }
     } catch {

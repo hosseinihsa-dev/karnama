@@ -66,3 +66,24 @@ test('the service worker can display the reminder without an open page', async (
   await context.showReminder({data:{json:()=>({due:testDue,minutes:15})}});
   assert.equal(notification[0],titles[testDue][0]);
 });
+
+test('sw.js activate keeps PUSH_CACHE (karnama-push-meta) intact across version upgrades', async () => {
+  const handlers = {};
+  const deleted = [];
+  const context = vm.createContext({
+    URL, Intl, Date, Response,
+    caches: {
+      keys: async () => ['karnama-v117', 'karnama-push-meta', 'karnama-v118'],
+      delete: async key => { deleted.push(key); },
+    },
+    self: {
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      clients: { claim: async () => {} },
+    },
+  });
+  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
+  let waitPromise;
+  handlers.activate({ waitUntil: p => { waitPromise = p; } });
+  await waitPromise;
+  assert.deepEqual(deleted, ['karnama-v117']);
+});
