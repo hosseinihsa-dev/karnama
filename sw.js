@@ -1,5 +1,5 @@
-const C = 'karnama-v116';
-const FILES = ['./', './index.html', './core.js?v=116', './memory.js?v=116', './behavior.js?v=116', './study.js?v=116', './graph.js?v=116', './decision.js?v=116', './clarify.js?v=116', './team.js?v=116', './views.js?v=116', './style.css?v=116', './manifest.json?v=116', './icon-192.png?v=116', './icon-512.png?v=116', './icon-maskable.png?v=116', './logo-karnama.png?v=116'];
+const C = 'karnama-v117';
+const FILES = ['./', './index.html', './core.js?v=117', './memory.js?v=117', './behavior.js?v=117', './study.js?v=117', './graph.js?v=117', './decision.js?v=117', './clarify.js?v=117', './team.js?v=117', './views.js?v=117', './style.css?v=117', './manifest.json?v=117', './icon-192.png?v=117', './icon-512.png?v=117', './icon-maskable.png?v=117', './logo-karnama.png?v=117'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });

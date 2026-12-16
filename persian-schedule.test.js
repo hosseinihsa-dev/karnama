@@ -67,3 +67,31 @@ for (const [text, expectedDate, expectedTime] of [
   if (expectedDate === '2026-12-09') assert.deepEqual({ y: jp.y, m: jp.m, d: jp.d }, { y: 1405, m: 9, d: 18 });
 }
 assert.equal(ctx.titleFrom('جلسه بیست و سه ی چهار ساعت 16'), 'جلسه');
+
+// Spoken fractional & minute-suffixed Persian times + clean title stripping & duration guards
+for (const [text, expectedTime, expectedTitle] of [
+  ['جلسه 14 و ربع', '14:15', 'جلسه'],
+  ['جلسه ساعت 14 و یک ربع', '14:15', 'جلسه'],
+  ['جلسه 14 و 15 دقیقه', '14:15', 'جلسه'],
+  ['جلسه 14 و 13', '14:13', 'جلسه'],
+  ['جلسه ساعت 14 و 30', '14:30', 'جلسه'],
+  ['جلسه 14 و 30 دقیقه', '14:30', 'جلسه'],
+  ['جلسه 14 و 45', '14:45', 'جلسه'],
+  ['جلسه 14 و 45 دقیقه', '14:45', 'جلسه'],
+  ['جلسه 14 و 5 دقیقه', '14:05', 'جلسه'],
+  ['جلسه ۱۴ و سی', '14:30', 'جلسه'],
+  ['جلسه ساعت چهارده و سی دقیقه', '14:30', 'جلسه'],
+  ['جلسه ۱۴ و چهل و پنج دقیقه', '14:45', 'جلسه'],
+  ['جلسه ۲ و ربع بعدازظهر', '14:15', 'جلسه'],
+  ['جلسه یک ربع به سه عصر', '14:45', 'جلسه'],
+  ['تماس ۲۳ و ۲۴ آذر', null, 'تماس و آذر'],
+  ['مرور فصل ۴ و ۵', null, 'مرور فصل ۴ و ۵'],
+  ['جلسه ۲ و ۳ روز دیگه', null, 'جلسه ۲ و'],
+]) {
+  const res = classify(text);
+  assert.equal(res.time, expectedTime, text);
+  if (expectedTime) {
+    assert.equal(ctx.titleFrom(text), expectedTitle, 'title for ' + text);
+    assert.equal(res.meta?.durationMin, undefined, 'clock minute must not become duration for ' + text);
+  }
+}

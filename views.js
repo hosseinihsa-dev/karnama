@@ -1111,12 +1111,13 @@ function updatePv(){
   const txt=dr.value.trim();
   const isEditingOutbox=Boolean(S.editOutbox);
   const isEditingAny=Boolean(S.edit||isEditingOutbox);
+  const analysisText=(!isEditingAny&&S.sheetVoiceSplitDone&&S.sheetRawInput&&!S.sheetTitleEdited)?S.sheetRawInput:txt;
   sb.classList.toggle('on',txt.length>0);
 
-  if(!S.pv)S.pv=Object.assign({touched:false,titleManual:false},classify(txt));
+  if(!S.pv)S.pv=Object.assign({touched:false,titleManual:false},classify(analysisText));
   else if(!S.pv.touched&&!isEditingAny){
     const keep=S.pv.titleManual?S.pv.title:null;
-    S.pv=Object.assign({touched:false,titleManual:!!keep,title:keep},classify(txt));
+    S.pv=Object.assign({touched:false,titleManual:!!keep,title:keep},classify(analysisText));
   }
   pv.classList.add('show');
   const g=S.pv,today=TODAY();
@@ -1130,10 +1131,10 @@ function updatePv(){
   const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
   if(!isEditingAny&&!S.sheetAssigneeManual){
     const prepMention=typeof analyzeAssigneeMention==='function'
-      ? analyzeAssigneeMention(txt,teammates,{allowBare:false})
-      : (typeof assigneeMention==='function'?assigneeMention(txt,teammates,{allowBare:false}):{status:'none',match:null,candidates:[],matchedText:''});
+      ? analyzeAssigneeMention(analysisText,teammates,{allowBare:false})
+      : (typeof assigneeMention==='function'?assigneeMention(analysisText,teammates,{allowBare:false}):{status:'none',match:null,candidates:[],matchedText:''});
     if(!applyDetectedAssigneeMention(prepMention)){
-      const tMention=typeof teamMention==='function'?teamMention(txt,teams):{status:'none',match:null,candidates:[],includeSelfHint:false};
+      const tMention=typeof teamMention==='function'?teamMention(analysisText,teams):{status:'none',match:null,candidates:[],includeSelfHint:false};
       if(tMention.status==='matched'){
         S.sheetAssignee=null;S.sheetAssignees=[];S.sheetAssigneeAmbiguous=null;
         S.sheetAssigneeTeam=tMention.match;S.sheetAssigneeTeamAmbiguous=null;
@@ -1146,8 +1147,8 @@ function updatePv(){
         S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
         S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
         const bareMention=typeof analyzeAssigneeMention==='function'
-          ? analyzeAssigneeMention(txt,teammates,{allowBare:true})
-          : (typeof assigneeMention==='function'?assigneeMention(txt,teammates,{allowBare:true}):{status:'none',match:null,candidates:[],matchedText:''});
+          ? analyzeAssigneeMention(analysisText,teammates,{allowBare:true})
+          : (typeof assigneeMention==='function'?assigneeMention(analysisText,teammates,{allowBare:true}):{status:'none',match:null,candidates:[],matchedText:''});
         if(!applyDetectedAssigneeMention(bareMention)){
           S.sheetAssignee=null;S.sheetAssignees=[];S.sheetAssigneeAmbiguous=null;
         }
@@ -1162,17 +1163,17 @@ function updatePv(){
     if(S.sheetProjectManual){
       if(S.sheetTeamProject&&S.sheetTeamProject.teamId!==targetTeamId)S.sheetTeamProject=null;
     }else{
-      const matchedTpId=scopedTeamProjects.length?projectMention(txt,scopedTeamProjects):'';
+      const matchedTpId=scopedTeamProjects.length?projectMention(analysisText,scopedTeamProjects):'';
       S.sheetTeamProject=matchedTpId?(scopedTeamProjects.find(p=>p.id===matchedTpId)||null):null;
       S.sheetProject='';
     }
   }else if(!S.sheetProjectManual){
-    const personalId=projectMention(txt,S.projects||[]);
+    const personalId=projectMention(analysisText,S.projects||[]);
     if(personalId){
       S.sheetProject=personalId;
       S.sheetTeamProject=null;
     }else if(teamProjects.length){
-      const tpId=projectMention(txt,teamProjects);
+      const tpId=projectMention(analysisText,teamProjects);
       S.sheetTeamProject=tpId?(teamProjects.find(p=>p.id===tpId)||null):null;
       S.sheetProject='';
     }else{
@@ -1312,6 +1313,7 @@ if(aiSplitBtn)aiSplitBtn.onclick=()=>{
 };
 dr.addEventListener('input',()=>{
   S.sheetTitleEdited=true;
+  if(S.sheetVoiceSplitDone&&S.pv&&!S.pv.touched)S.pv.touched=true;
   if(!S.edit&&!S.editOutbox&&!S.sheetVoiceSplitDone&&!S.sheetNoteManual){
     const val=dr.value||'';
     if(/\r?\n/.test(val)||/\s(?:نکته(?:\s*اینکه)?|توضیح(?:\s*اینکه)?|توضیحات|ضمناً|ضمنا|راستی|یادت\s*نره(?:\s*که)?|فراموش\s*نکن(?:\s*که)?|جزئیات)\s*[:：]\s*\S/.test(val)){
@@ -3216,7 +3218,7 @@ function syncAndroidReminders() {
       times.sort((a,b) => a-b);
       times.length = Math.min(times.length, 256);
     }
-    const cache = await caches.open('karnama-v116');
+    const cache = await caches.open('karnama-v117');
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',

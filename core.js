@@ -104,9 +104,13 @@ const SLOT_WINDOWS=[[8*60,13*60],[13*60,18*60],[18*60,22*60]];
 const CAT_DURATION=[60,45,120,45,60,45,45,30,60,60,30,25,45];
 const pn=s=>+String(s).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace('٫','.');
 function taskDuration(t){
-  const x=(t.note||t.title||'').replace(/هر\s*[\d۰-۹]+\s*ساعت/g,' ').replace(/یک\s*ساعت/g,'1 ساعت').replace(/دو\s*ساعت/g,'2 ساعت').replace(/سه\s*ساعت/g,'3 ساعت');
-  if(/نیم\s*ساعت/.test(x))return 30;
-  if(/ربع\s*ساعت/.test(x))return 15;
+  const x=(t.note||t.title||'')
+    .replace(/هر\s*[\d۰-۹]+\s*ساعت/g,' ')
+    .replace(/(?<![\p{L}\p{N}])یک\s*ساعت/gu,'1 ساعت')
+    .replace(/(?<![\p{L}\p{N}])دو\s*ساعت/gu,'2 ساعت')
+    .replace(/(?<![\p{L}\p{N}])سه\s*ساعت/gu,'3 ساعت');
+  if(/(?<![\p{L}\p{N}])نیم\s*ساعت/u.test(x))return 30;
+  if(/(?<![\p{L}\p{N}])ربع\s*ساعت/u.test(x))return 15;
   let m=x.match(/([\d۰-۹]+)\s*(?:دقیقه|دقه)/);if(m)return Math.max(5,Math.min(480,pn(m[1])));
   m=x.match(/([\d۰-۹]+(?:[٫.]\d+)?)\s*ساعت/);if(m)return Math.max(15,Math.min(480,Math.round(pn(m[1])*60)));
   return CAT_DURATION[t.c]||45;
@@ -280,7 +284,16 @@ function taskSpace(task){
 const tasksInSpace=()=>[...S.tasks,...(typeof delegatedInboxTasks==='function'?delegatedInboxTasks():[])].filter(task=>taskSpace(task)===S.space);
 
 const BARE_CLOCK_BEFORE=/(?:^|[^\p{L}\p{N}])(?:فصل|صفحه|شماره|کد|پلاک|اتاق|طبقه|خط|روز|ماه|سال|هر|تا|ساعت[\s\u200c]*کاری)(?:[ِ\u200c ]*(?:ی|ٔ)?)?\s*$/u;
-const BARE_CLOCK_AFTER=/^(?:[\s\u200c])*(?:%|٪|(?:روزه?|هفته(?:‌ای|ای)?|ماهه?|ساله?|دقیقه(?:‌ای|ای)?|دقه|ثانیه|ساعته?|فصل|صفحه|درصد|تومان|تومانی|تومن|تومنی|ریال|میلیون|هزار|میلیارد|نفره?|بار|نوبت|تا|عدد|فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند)(?![\p{L}\p{N}]))/u;
+const BARE_CLOCK_AFTER_UNITS='روزه?|هفته(?:‌ای|ای)?|ماهه?|ساله?|ثانیه|ساعته?|فصل|صفحه|درصد|تومان|تومانی|تومن|تومنی|ریال|میلیون|هزار|میلیارد|نفره?|بار|نوبت|تا|عدد|فروردین|اردیبهشت|خرداد|تیر|مرداد|شهریور|مهر|آبان|آذر|دی|بهمن|اسفند';
+const BARE_CLOCK_AFTER_NON_MINUTE=new RegExp(`^(?:[\\s\\u200c])*(?:%|٪|(?:${BARE_CLOCK_AFTER_UNITS})(?![\\p{L}\\p{N}]))`,'u');
+const BARE_CLOCK_AFTER=new RegExp(`^(?:[\\s\\u200c])*(?:%|٪|(?:دقیقه(?:‌ای|ای)?|دقه|${BARE_CLOCK_AFTER_UNITS})(?![\\p{L}\\p{N}]))`,'u');
+const CLOCK_UNITS={صفر:0,یک:1,یه:1,دو:2,سه:3,چهار:4,پنج:5,شش:6,شیش:6,هفت:7,هشت:8,نه:9};
+const CLOCK_SMALL={...CLOCK_UNITS,ده:10,یازده:11,دوازده:12,سیزده:13,چهارده:14,پانزده:15,پونزده:15,شانزده:16,شونزده:16,هفده:17,هجده:18,نوزده:19};
+const CLOCK_TENS={بیست:20,سی:30,چهل:40,پنجاه:50};
+const CLOCK_UNIT_PATTERN='صفر|یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه';
+const CLOCK_SMALL_PATTERN=`${CLOCK_UNIT_PATTERN}|ده|یازده|دوازده|سیزده|چهارده|پانزده|پونزده|شانزده|شونزده|هفده|هجده|نوزده`;
+const CLOCK_HOUR_WORD_PATTERN=`بیست\\s+و\\s+(?:یک|یه|دو|سه)|${CLOCK_SMALL_PATTERN}|بیست`;
+const CLOCK_MIN_WORD_PATTERN=`(?:یک|یه|سه)\\s+ربع|نیم|ربع|(?:بیست|سی|چهل|پنجاه)(?:\\s+و\\s+(?:${CLOCK_UNIT_PATTERN}))?|${CLOCK_SMALL_PATTERN}`;
 
 // A conversational meeting time such as «جلسه ساعت ۴» defaults to the afternoon.
 // A named part of the day or a 24-hour time keeps its explicit meaning.
@@ -386,27 +399,89 @@ function scheduleDigits(text){
   return text.replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)%16));
 }
 
+function parseClockHourWord(raw){
+  const norm=String(raw||'').replace(/\s+/g,' ').trim();
+  if(/^\d+$/.test(norm))return norm.length<=2?Number(norm):-1;
+  if(norm==='بیست')return 20;
+  if(Object.prototype.hasOwnProperty.call(CLOCK_SMALL,norm))return CLOCK_SMALL[norm];
+  const m=norm.match(/^بیست\s+و\s+(یک|یه|دو|سه)$/);
+  return m?20+CLOCK_UNITS[m[1]]:-1;
+}
+
+function parseClockMinuteExpr(raw,sep){
+  const norm=String(raw||'').replace(/\s+/g,' ').trim();
+  if(!norm)return sep?null:{minute:0,kind:'none'};
+  if(sep!=='و'){
+    if(!/^\d{2}$/.test(norm))return null;
+    const val=Number(norm);
+    return val<=59?{minute:val,kind:'digits2'}:null;
+  }
+  if(norm==='نیم')return {minute:30,kind:'fraction'};
+  if(norm==='ربع'||norm==='یک ربع'||norm==='یه ربع')return {minute:15,kind:'fraction'};
+  if(norm==='سه ربع')return {minute:45,kind:'fraction'};
+  if(/^\d+$/.test(norm)){
+    if(norm.length>2)return null;
+    const val=Number(norm);
+    if(val>59)return null;
+    return {minute:val,kind:norm.length===2?'digits2':'digits1'};
+  }
+  if(Object.prototype.hasOwnProperty.call(CLOCK_TENS,norm))return {minute:CLOCK_TENS[norm],kind:'word'};
+  if(Object.prototype.hasOwnProperty.call(CLOCK_SMALL,norm))return {minute:CLOCK_SMALL[norm],kind:'word'};
+  const comp=norm.match(new RegExp(`^(بیست|سی|چهل|پنجاه)\\s+و\\s+(${CLOCK_UNIT_PATTERN})$`));
+  if(comp)return {minute:CLOCK_TENS[comp[1]]+CLOCK_UNITS[comp[2]],kind:'word'};
+  return null;
+}
+
 function scanClockMatch(text){
-  // Consume the complete numeric token before validating its components.
-  const tokens=/(?<![\p{L}\p{N}:٫/+-])(?:(ساعت)\s*)?(\d+)(?:\s*([:٫]|\.(?=\s*\d)|و(?=\s*(?:نیم|\d)))\s*(نیم|\d*))?(?![\p{L}\p{N}:٫/+-])/gu;
   const digits=scheduleDigits(String(text||''));
   const explicit=[],bare=[];
-  for(const m of digits.matchAll(tokens)){
-    const hasPrefix=Boolean(m[1]),hasSep=Boolean(m[3]);
-    const hour=Number(m[2]);
-    if(m[2].length>2||hour>23)continue;
-    if(hasPrefix||hasSep){
-      if(!hasSep&&/^\s*(?:[:٫]|و\s*(?:نیم|\d))/.test(digits.slice(m.index+m[0].length)))continue;
-      const half=m[3]==='و'&&m[4]==='نیم';
-      if(hasSep&&!half&&!/^\d{2}$/.test(m[4]))continue;
-      const minute=half?30:Number(m[4]||0);
-      if(minute<=59)explicit.push({hour,minute,bare:!hasSep,rawHour:m[2],start:m.index,end:m.index+m[0].length});
-      continue;
+  const toHourWord=/صبح|بامداد|سحر|ظهر|عصر|بعدازظهر|بعد از ظهر|شب|امشب/.test(digits);
+
+  // Idiomatic "before the hour" phrases such as «یک ربع به 3» or «۱۰ دقیقه به ۱۵»
+  const beforeHourRe=new RegExp(`(?<![\\p{L}\\p{N}:٫/+-])(?:ساعت\\s*)?(?:((?:یک|یه)?\\s*ربع)|(\\d{1,2}|پنج|ده|بیست)\\s*(?:دقیقه|دقه))\\s*(?:کم\\s*)?به\\s*(?:ساعت\\s*)?(\\d{1,2}|${CLOCK_HOUR_WORD_PATTERN})(?![\\p{L}\\p{N}:٫/+-])`,'gu');
+  for(const m of digits.matchAll(beforeHourRe)){
+    const targetHour=parseClockHourWord(m[3]);
+    if(targetHour<0||targetHour>23)continue;
+    let offset=15;
+    if(m[2]){
+      const parsedMin=parseClockMinuteExpr(m[2],'و');
+      if(!parsedMin||parsedMin.minute<1||parsedMin.minute>59)continue;
+      offset=parsedMin.minute;
     }
+    const hour=(targetHour+23)%24;
+    const minute=60-offset;
+    explicit.push({hour,minute,bare:false,rawHour:String(hour),start:m.index,end:m.index+m[0].length});
+  }
+
+  // Main clock tokens: numeric or Persian-word hours + optional (: / ٫ / . / و) minute + optional دقیقه/دقه
+  const tokens=new RegExp(`(?<![\\p{L}\\p{N}:٫/+-])(?:(ساعت)\\s*)?(\\d+|${CLOCK_HOUR_WORD_PATTERN})(?:\\s*([:٫]|\\.(?=\\s*\\d)|و(?=\\s*(?:${CLOCK_MIN_WORD_PATTERN}|\\d)))\\s*(${CLOCK_MIN_WORD_PATTERN}|\\d*)(?:\\s*(دقیقه|دقه)(?![\\p{L}\\p{N}]))?)?(?![\\p{L}\\p{N}:٫/+-])`,'gu');
+  for(const m of digits.matchAll(tokens)){
+    const hasPrefix=Boolean(m[1]),rawHour=m[2],hasSep=Boolean(m[3]),sep=m[3]==='و'?'و':(m[3]||''),rawMin=m[4]||'',hasMinuteUnit=Boolean(m[5]);
+    const isWordHour=!/^\d+$/.test(rawHour);
+    if(isWordHour&&!hasPrefix&&!hasSep)continue;
+    const hour=parseClockHourWord(rawHour);
+    if(hour<0||hour>23)continue;
     const before=digits.slice(0,m.index);
     const after=digits.slice(m.index+m[0].length);
+    if(hasPrefix||hasSep){
+      if(!hasSep&&/^\s*(?:[:٫]|و\s*(?:نیم|ربع|\d))/.test(after))continue;
+      if(hasSep){
+        const minParsed=parseClockMinuteExpr(rawMin,sep);
+        if(!minParsed)continue;
+        if(sep==='و'&&minParsed.kind==='digits1'){
+          if(!hasPrefix&&!hasMinuteUnit&&hour<13&&minParsed.minute!==0&&!toHourWord)continue;
+        }
+        if(!hasPrefix&&BARE_CLOCK_BEFORE.test(before))continue;
+        if(!hasPrefix&&BARE_CLOCK_AFTER_NON_MINUTE.test(after))continue;
+        explicit.push({hour,minute:minParsed.minute,bare:false,rawHour,start:m.index,end:m.index+m[0].length});
+      }else{
+        if(BARE_CLOCK_AFTER_NON_MINUTE.test(after))continue;
+        explicit.push({hour,minute:0,bare:true,rawHour,start:m.index,end:m.index+m[0].length});
+      }
+      continue;
+    }
     if(BARE_CLOCK_BEFORE.test(before)||BARE_CLOCK_AFTER.test(after))continue;
-    bare.push({hour,minute:0,bare:true,rawHour:m[2],start:m.index,end:m.index+m[0].length});
+    bare.push({hour,minute:0,bare:true,rawHour,start:m.index,end:m.index+m[0].length});
   }
   return explicit.length?explicit[0]:(bare.length?bare[0]:null);
 }
@@ -605,11 +680,19 @@ function classify(text){
   if(/صبح/.test(t))s=0;else if(/عصر|بعدازظهر|ظهر/.test(t))s=1;else if(/شب|امشب/.test(t))s=2;
   const today=TODAY();
   const schedule=readScheduleDateMatch(t,today);
-  const clockSource=(schedule&&typeof schedule.start==='number'&&typeof schedule.end==='number')
-    ? t.slice(0,schedule.start)+' '.repeat(schedule.end-schedule.start)+t.slice(schedule.end)
-    : t;
+  let clockSource=t;
+  if(schedule&&typeof schedule.start==='number'&&typeof schedule.end==='number'){
+    let maskStart=schedule.start;
+    const prefixDigits=scheduleDigits(t.slice(0,maskStart));
+    const joinedDay=prefixDigits.match(/(?<![\p{L}\p{N}])\d{1,2}\s+(?:و|تا)\s*$/u);
+    if(joinedDay&&!/ساعت\s*$/.test(prefixDigits.slice(0,joinedDay.index))){
+      maskStart=joinedDay.index;
+    }
+    clockSource=t.slice(0,maskStart)+' '.repeat(schedule.end-maskStart)+t.slice(schedule.end);
+  }
   let time=null;
-  const clock=readClock(clockSource);
+  const clockHit=scanClockMatch(clockSource);
+  const clock=clockHit?{hour:clockHit.hour,minute:clockHit.minute,bare:clockHit.bare}:null;
   if(clock){
     let hh=clock.hour;
     const mm=clock.minute;
@@ -637,11 +720,14 @@ function classify(text){
         if(n>0)until=addDays(today,um[2]==='روز'?n:um[2]==='هفته'?n*7:n*30);}
     }
   }
-  const durationText=t.replace(/هر\s*[\d۰-۹]+\s*ساعت/g,' ');
-  const explicitDuration=/(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعت|دقیقه|دقه)/.test(durationText);
+  const clockMasked=clockHit
+    ? clockSource.slice(0,clockHit.start)+' '.repeat(clockHit.end-clockHit.start)+clockSource.slice(clockHit.end)
+    : clockSource;
+  const durationText=clockMasked.replace(/هر\s*[\d۰-۹]+\s*ساعت/g,' ');
+  const explicitDuration=/(?<![\p{L}\p{N}])(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعت|دقیقه|دقه)(?![\p{L}\p{N}])/u.test(durationText);
   const meta={};
   meta.explicitDate=Boolean(schedule);
-  if(explicitDuration)meta.durationMin=taskDuration({title:t,note:t,c});
+  if(explicitDuration)meta.durationMin=taskDuration({title:durationText,note:durationText,c});
   if(/خیلی\s*مهم|مهمه|ضروری/.test(t)){meta.importance='high';meta.importanceReason='در توضیح کار مهم معرفی شده'}
   if(/فوری|همین\s*الان|سریع|ددلاین/.test(t)){meta.urgency='high';meta.urgencyReason='در توضیح کار فوریت دارد'}
   meta.context=extractTaskContext(t,{date,today});
@@ -983,20 +1069,21 @@ function stripTitleScheduleTokens(raw,strippedAssignee){
   let t=String(raw||'');
   T_KILL.forEach(r=>{t=t.replace(r,'')});
   t=t.replace(/(^|\s)(یادم\s*(?:بنداز|بیار)(?:\s*که)?|یادآوریم\s*کن(?:\s*که)?|یادآوری\s*کن(?:\s*که)?)(?=\s|$)/g,' ');
-  t=t.replace(/ساعت\s*[\d۰-۹٠-٩]+([:.٫][\d۰-۹٠-٩]+)?/g,' ');
-  t=t.replace(/(?<![\p{L}\p{N}])[\d۰-۹٠-٩]{1,2}[:٫][\d۰-۹٠-٩]{2}(?![\p{L}\p{N}])/gu,' ');
   const dateHit=typeof TODAY==='function'?readJalaliDateMatch(t,TODAY()):null;
   if(dateHit&&dateHit.end>dateHit.start){
     t=t.slice(0,dateHit.start)+' '+t.slice(dateHit.end);
   }
+  for(let k=0;k<2;k++){
+    const clockHit=scanClockMatch(t);
+    if(!clockHit||clockHit.end<=clockHit.start)break;
+    t=t.slice(0,clockHit.start)+' '+t.slice(clockHit.end);
+  }
+  t=t.replace(/ساعت\s*[\d۰-۹٠-٩]+([:.٫][\d۰-۹٠-٩]+)?(?:\s*(?:دقیقه|دقه))?/g,' ');
+  t=t.replace(/(?<![\p{L}\p{N}])[\d۰-۹٠-٩]{1,2}[:٫][\d۰-۹٠-٩]{2}(?:\s*(?:دقیقه|دقه))?(?![\p{L}\p{N}])/gu,' ');
   t=t.replace(/تا\s*(آخر|پایان)\s*(این\s*)?(ماه|هفته)/g,' ');
   t=t.replace(/تا\s*[\d۰-۹]{1,3}\s*(روز|هفته|ماه)\s*(دیگه|بعد|آینده)?/g,' ');
   T_WORDS.slice().sort((a,b)=>b.length-a.length).forEach(w=>{t=t.split(w).join(' ')});
-  t=t.replace(/(^|\s)(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعته|ساعت|دقیقه‌ای|دقیقه|دقه)(?=\s|$)/g,' ');
-  const clockHit=scanClockMatch(t);
-  if(clockHit&&clockHit.end>clockHit.start){
-    t=t.slice(0,clockHit.start)+' '+t.slice(clockHit.end);
-  }
+  t=t.replace(/(?<![\p{L}\p{N}])(نیم|ربع|یک|دو|سه|چهار|پنج|شش|[\d۰-۹]+)\s*(ساعته|ساعت|دقیقه‌ای|دقیقه|دقه)(?![\p{L}\p{N}])/gu,' ');
   t=t.replace(/(^|\s)هر(\s|$)/g,' ');
   t=t.replace(/\s+/g,' ').replace(/^[\s,،.\-–—]+|[\s,،.\-–—]+$/g,'');
   t=t.replace(/^(که|را|رو|در|به|از)\s+/,'');

@@ -2416,3 +2416,18 @@ test('teamManageView shows حذف تیم for creator and خروج از تیم fo
   assert.ok(h.requests.some(r => r.url.endsWith('/team/teams/t1') && r.method === 'DELETE'));
   assert.equal(h.eval('TEAM.teams.length'), 0);
 });
+
+test('live applyTranscriptSplit without lockMetadata retains extracted Persian clock like 14 و 30 دقیقه and survives title edits', () => {
+  const h = createUiHarness();
+  h.eval('openSheet();');
+  h.eval(`applyTranscriptSplit('فردا جلسه ۱۴ و ۳۰ دقیقه با مشتری', { useAi: false, lockMetadata: false });`);
+  assert.equal(h.eval('S.pv.time'), '14:30');
+  assert.equal(h.doc.getElementById('task-hour').value, '۱۴');
+  assert.equal(h.doc.getElementById('task-minute').value, '۳۰');
+  assert.equal(h.doc.getElementById('draft').value, 'جلسه با مشتری');
+
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه مهم با مشتری';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.pv.time'), '14:30');
+});
