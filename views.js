@@ -95,7 +95,13 @@ function render(){
       else if(a==='studyDelete')removeStudyWithUndo(id);
       else if(a==='decisionStart'){
         const x=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(t=>t.id===id&&decisionKey(t)===(el.dataset.key||decisionKey(t)))||byId(id);
-        if(x){recordDecisionEvent('start',x);toast(`«${x.title}» را شروع کردی؛ وقتی تمام شد تیک انجام را بزن.`,3500)}
+        if(x){
+          recordDecisionEvent('start',x);
+          if(x.meta?.delegated&&x.meta.delegated.status==='pending'&&typeof setDelegatedStatus==='function'){
+            Promise.resolve(setDelegatedStatus(x.id,'in_progress')).catch(()=>{});
+          }
+          toast(`«${x.title}» را شروع کردی؛ وقتی تمام شد تیک انجام را بزن.`,3500);
+        }
       }
       else if(a==='decisionReject')decisionRejectPicker(id,el.dataset.key);
       else if(a==='decisionDone'){const x=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(t=>t.id===id&&decisionKey(t)===(el.dataset.key||decisionKey(t)))||byId(id);if(x&&x.meta&&x.meta.advisorStudy){const p=studyById(x.meta.studyId),st=p&&studyStats(p);if(p&&st.target){S.awaitingFollowup=true;addStudyProgress(p.id,st.target);askFollowupTask(x,{key:TODAY(),studyAmount:st.target})}}else if(x)toggle(x.id,x.key||TODAY())}
@@ -237,7 +243,8 @@ function advisorMetadata(task){
   const repeat=typeof taskRepeatChip==='function'?taskRepeatChip(task):'';
   const followup=typeof taskFollowupChip==='function'?taskFollowupChip(task):'';
   const sender=task.meta?.delegated?`<span class="chip c-inf task-meta-chip">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'';
-  return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${followup}${sender}</div>`;
+  const inProgress=task.meta?.delegated?.status==='in_progress'?`<span class="chip c-prog task-meta-chip">در حال انجام</span>`:'';
+  return `<div class="chips advisor-meta">${catChip(task)}${when}${repeat}${followup}${sender}${inProgress}</div>`;
 }
 
 function advisorProposalEditBtn(task){
@@ -2140,16 +2147,31 @@ function delegatedTaskPicker(t){
   const resText=hasReschedule
     ? `<div class="delegated-reschedule-info"><b>پیشنهاد تغییر زمان ارسال‌شده:</b> ${d.rescheduleDate?dlabel(d.rescheduleDate):''}${d.rescheduleTime?' · ساعت '+fa(d.rescheduleTime):''}${d.rescheduleNote?` — ${esc(d.rescheduleNote)}`:''}</div>`
     : '';
+  const isInProgress=!t.done&&d.status==='in_progress';
+  const progressBtnHtml=t.done
+    ? ''
+    : `<button class="op ${isInProgress?'progress-on':''}" id="delegated-progress">${isInProgress?'بازگرداندن به در انتظار':'شروع کردم (در حال انجام)'}</button>`;
   pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
     <h4>${esc(t.title)}</h4>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
     ${t.note&&t.note!==t.title?`<div class="delegated-note">${esc(t.note)}</div>`:''}
     ${resText}
     <div class="delegated-actions">
+      ${progressBtnHtml}
       <button class="op ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
       <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
       <button class="op" id="delegated-close">بستن</button>
     </div>`;
+  const progressBtn=pkbx.querySelector('#delegated-progress');
+  if(progressBtn){
+    progressBtn.onclick=()=>{
+      pk.classList.remove('show');
+      const nextStatus=isInProgress?'pending':'in_progress';
+      if(typeof setDelegatedStatus==='function'){
+        Promise.resolve(setDelegatedStatus(t.id,nextStatus)).catch(()=>{});
+      }
+    };
+  }
   pkbx.querySelector('#delegated-toggle').onclick=()=>{
     pk.classList.remove('show');
     toggle(t.id,t.date||TODAY());
@@ -2583,6 +2605,13 @@ function outboxView(){
   const pending=entries.filter(e=>!isEntryDone(e));
   const done=entries.filter(isEntryDone);
   const whenText=d=>`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):(Number.isInteger(d.slot)?' · '+SLOTS[d.slot]:'')}`;
+  const startedLabel=d=>{
+    if(!d?.startedAt)return '';
+    const dt=new Date(d.startedAt);
+    if(!Number.isFinite(dt.getTime()))return '';
+    try{return dt.toLocaleString('fa-IR',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+    catch{return String(d.startedAt).slice(0,16).replace('T',' ')}
+  };
   const projectPill=d=>d.projectName?`<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(d.projectColor)}" aria-hidden="true"></i><span>${esc(d.projectName)}</span></span>`:'';
   const renderRescheduleBox=d=>{
     const hasRes=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
@@ -2594,12 +2623,17 @@ function outboxView(){
       <button class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">اعمال زمان پیشنهادی</button>
     </div>`;
   };
-  const renderSingle=d=>`<div class="outbox-card ${d.status==='done'?'done':''}">
+  const renderSingle=d=>{
+    const isProg=d.status==='in_progress';
+    const statusClass=d.status==='done'?'c-rem':(isProg?'c-prog':'c-inf');
+    const statusText=d.status==='done'?'انجام‌شده':(isProg?'در حال انجام':'در انتظار');
+    const startText=isProg&&startedLabel(d)?` · شروع: ${esc(startedLabel(d))}`:'';
+    return `<div class="outbox-card ${d.status==='done'?'done':''}">
     <div class="outbox-top">
       <b>${esc(d.title)}</b>
-      <span class="chip ${d.status==='done'?'c-rem':'c-inf'}">${d.status==='done'?'انجام‌شده':'در انتظار'}</span>
+      <span class="chip ${statusClass}">${statusText}</span>
     </div>
-    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)} ${projectPill(d)}</div>
+    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)}${startText} ${projectPill(d)}</div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
     ${renderRescheduleBox(d)}
     <div class="outbox-actions">
@@ -2607,26 +2641,35 @@ function outboxView(){
       <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
     </div>
   </div>`;
+  };
   const renderBatch=group=>{
     const items=group.items;
     const lead=items[0];
     const common=batchCommonSchedule(items)||lead;
     const commonKey=`${common.date||''}\0${common.time||''}\0${Number.isInteger(common.slot)?common.slot:''}`;
     const doneCount=items.filter(m=>m.status==='done').length;
+    const progCount=items.filter(m=>m.status==='in_progress').length;
     const allDone=doneCount===items.length;
-    const badge=allDone?'انجام‌شده':(doneCount>0?`${fa(doneCount)} از ${fa(items.length)} انجام‌شده`:'در انتظار');
+    const badgeParts=[];
+    if(progCount>0)badgeParts.push(`${fa(progCount)} در حال انجام`);
+    if(doneCount>0)badgeParts.push(`${fa(doneCount)} از ${fa(items.length)} انجام‌شده`);
+    const badge=allDone?'انجام‌شده':(badgeParts.length?badgeParts.join(' · '):'در انتظار');
+    const badgeClass=allDone?'c-rem':(progCount>0?'c-prog':'c-inf');
     const memberRows=items.map(m=>{
       const mKey=`${m.date||''}\0${m.time||''}\0${Number.isInteger(m.slot)?m.slot:''}`;
       const diffWhen=mKey!==commonKey?`<span class="chip c-nu outbox-member-when">${whenText(m)}</span>`:'';
+      const pillClass=m.status==='done'?'done':(m.status==='in_progress'?'in-progress':'pending');
+      const pillMark=m.status==='done'?'✓':(m.status==='in_progress'?'· در حال انجام':'⏳');
+      const startBadge=m.status==='in_progress'&&startedLabel(m)?`<span class="chip c-prog outbox-member-when">شروع: ${esc(startedLabel(m))}</span>`:'';
       return `<div class="outbox-member-row">
-        <div class="outbox-member-top"><span class="outbox-member-pill ${m.status==='done'?'done':'pending'}">${esc(m.toName||'هم‌تیمی')} ${m.status==='done'?'✓':'⏳'}</span>${diffWhen}</div>
+        <div class="outbox-member-top"><span class="outbox-member-pill ${pillClass}">${esc(m.toName||'هم‌تیمی')} ${pillMark}</span>${startBadge}${diffWhen}</div>
         ${renderRescheduleBox(m)}
       </div>`;
     }).join('');
     return `<div class="outbox-card outbox-batch-card ${allDone?'done':''}">
       <div class="outbox-top">
         <b>${esc(lead.title)}</b>
-        <span class="chip ${allDone?'c-rem':'c-inf'}">${badge}</span>
+        <span class="chip ${badgeClass}">${badge}</span>
       </div>
       <div class="outbox-meta">تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
       ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}

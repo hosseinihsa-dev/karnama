@@ -1,6 +1,6 @@
-const C = 'karnama-v118';
+const C = 'karnama-v119';
 const PUSH_CACHE = 'karnama-push-meta';
-const FILES = ['./', './index.html', './core.js?v=118', './memory.js?v=118', './behavior.js?v=118', './study.js?v=118', './graph.js?v=118', './decision.js?v=118', './clarify.js?v=118', './team.js?v=118', './views.js?v=118', './style.css?v=118', './manifest.json?v=118', './icon-192.png?v=118', './icon-512.png?v=118', './icon-maskable.png?v=118', './logo-karnama.png?v=118'];
+const FILES = ['./', './index.html', './core.js?v=119', './memory.js?v=119', './behavior.js?v=119', './study.js?v=119', './graph.js?v=119', './decision.js?v=119', './clarify.js?v=119', './team.js?v=119', './views.js?v=119', './style.css?v=119', './manifest.json?v=119', './icon-192.png?v=119', './icon-512.png?v=119', './icon-maskable.png?v=119', './logo-karnama.png?v=119'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -28,6 +28,8 @@ async function showDelegationNotification(data) {
     title = `کار جدید از طرف ${data.fromName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-reschedule') {
     title = `پیشنهاد تغییر زمان از طرف ${data.toName || 'هم‌تیمی'}`;
+  } else if (data.type === 'delegation-in-progress') {
+    title = `شروع کار توسط ${data.toName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-done') {
     title = `انجام کار توسط ${data.toName || 'هم‌تیمی'}`;
   } else if (data.type === 'delegation-updated') {
@@ -80,7 +82,7 @@ async function showDelegationNotification(data) {
 async function showReminder(event) {
   let data;
   try { data = event.data?.json() || {}; } catch { return; }
-  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined' || data.type === 'team-deleted') {
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-in-progress' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined' || data.type === 'team-deleted') {
     return showDelegationNotification(data);
   }
   const {due, minutes:stage} = data;

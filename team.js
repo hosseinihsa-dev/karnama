@@ -604,17 +604,29 @@ async function createTeamDelegation(payload) {
   };
 }
 
-async function toggleDelegatedDone(delegationId) {
+async function setDelegatedStatus(delegationId, nextStatus) {
+  if (!['pending', 'in_progress', 'done'].includes(nextStatus)) {
+    throw new Error('invalid_status');
+  }
   const rawId = String(delegationId || '').replace(/^del-/, '');
   const item = (TEAM.inbox || []).find(d => String(d.id) === rawId)
     || (TEAM.outbox || []).find(d => String(d.id) === rawId);
   const prevStatus = item ? item.status : 'pending';
+  const prevStartedAt = item ? item.startedAt : null;
   const prevCompletedAt = item ? item.completedAt : null;
-  const nextStatus = prevStatus === 'done' ? 'pending' : 'done';
+  const now = new Date().toISOString();
 
   if (item) {
     item.status = nextStatus;
-    item.completedAt = nextStatus === 'done' ? new Date().toISOString() : null;
+    if (nextStatus === 'in_progress') {
+      item.startedAt = item.startedAt || now;
+      item.completedAt = null;
+    } else if (nextStatus === 'done') {
+      item.completedAt = now;
+    } else {
+      item.startedAt = null;
+      item.completedAt = null;
+    }
     rerenderTeam();
   }
 
@@ -630,6 +642,7 @@ async function toggleDelegatedDone(delegationId) {
   } catch (err) {
     if (item) {
       item.status = prevStatus;
+      item.startedAt = prevStartedAt;
       item.completedAt = prevCompletedAt;
       saveTeam();
       rerenderTeam();
@@ -639,6 +652,14 @@ async function toggleDelegatedDone(delegationId) {
     } catch {}
     throw err;
   }
+}
+
+async function toggleDelegatedDone(delegationId) {
+  const rawId = String(delegationId || '').replace(/^del-/, '');
+  const item = (TEAM.inbox || []).find(d => String(d.id) === rawId)
+    || (TEAM.outbox || []).find(d => String(d.id) === rawId);
+  const nextStatus = item && item.status === 'done' ? 'pending' : 'done';
+  return setDelegatedStatus(delegationId, nextStatus);
 }
 
 async function proposeDelegatedReschedule(delegationId, { date, time, note } = {}) {

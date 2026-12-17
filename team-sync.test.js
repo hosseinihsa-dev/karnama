@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v118 cache and handles team-joined push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v119 cache and handles team-joined + delegation-in-progress push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v118 cache and handles team-joined push payloads + team
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v118');
+  assert.equal(vm.runInContext('C', context), 'karnama-v119');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=118'));
-  assert.equal(files.some(f => f.includes('v=117')), false);
+  assert.ok(files.some(f => f === './team.js?v=119'));
+  assert.equal(files.some(f => f.includes('v=118')), false);
 
   let completion;
   handlers.push({
@@ -943,6 +943,32 @@ test('sw.js uses karnama-v118 cache and handles team-joined push payloads + team
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
     { type: 'team-sync', delegationType: 'team-joined', id: 't-ai' },
   ]);
+
+  let progressCompletion;
+  handlers.push({
+    data: {
+      json: () => ({
+        type: 'delegation-in-progress',
+        id: 'del-9',
+        toName: 'فاضلی',
+        teamName: 'AI',
+        title: 'بررسی مدل',
+      }),
+    },
+    waitUntil: work => { progressCompletion = work; },
+  });
+  await progressCompletion;
+
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[1][0], 'شروع کار توسط فاضلی');
+  assert.equal(notifications[1][1].body, 'بررسی مدل · تیم AI');
+  assert.equal(notifications[1][1].data.type, 'delegation-in-progress');
+  assert.equal(posted.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), {
+    type: 'team-sync',
+    delegationType: 'delegation-in-progress',
+    id: 'del-9',
+  });
 });
 
 test('teamSetLead, teamCreateProject, teamDeleteProject, and syncTeamData pruning work cleanly', async () => {
@@ -1509,4 +1535,48 @@ test('teamDelete and teamLeave call backend DELETE endpoints and prune local tea
   assert.equal(h.eval('TEAM.teamProjects.length'), 0);
   assert.equal(h.eval('TEAM.inbox.length'), 0);
   assert.equal(h.eval(`TEAM.outbox.some(d => d.teamId === 't1')`), false);
+});
+
+test('setDelegatedStatus optimistically updates in_progress + startedAt and rolls back on failure', async () => {
+  let failNext = false;
+  const calls = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ url, method: opts.method, body });
+      if (failNext) throw new Error('network_down');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            delegation: {
+              id: 'd-10',
+              teamId: 't1',
+              title: 'گزارش',
+              status: body.status,
+              startedAt: body.status === 'pending' ? null : '2026-12-17T10:15:00.000Z',
+              completedAt: body.status === 'done' ? '2026-12-17T10:30:00.000Z' : null,
+            },
+          };
+        },
+      };
+    },
+  });
+  h.eval(`Object.assign(TEAM, ${JSON.stringify({
+    user: { id: 'u2', displayName: 'فاضلی' },
+    token: 'tok-2',
+    inbox: [{ id: 'd-10', teamId: 't1', title: 'گزارش', status: 'pending', startedAt: null, completedAt: null }],
+    outbox: [],
+  })});`);
+
+  await h.context.setDelegatedStatus('del-d-10', 'in_progress');
+  assert.equal(calls.at(-1).body.status, 'in_progress');
+  assert.equal(h.eval(`TEAM.inbox[0].status`), 'in_progress');
+  assert.equal(h.eval(`TEAM.inbox[0].startedAt`), '2026-12-17T10:15:00.000Z');
+
+  failNext = true;
+  await assert.rejects(() => h.context.setDelegatedStatus('del-d-10', 'pending'));
+  assert.equal(h.eval(`TEAM.inbox[0].status`), 'in_progress');
+  assert.equal(h.eval(`TEAM.inbox[0].startedAt`), '2026-12-17T10:15:00.000Z');
 });

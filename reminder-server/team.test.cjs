@@ -1416,3 +1416,116 @@ test('DELETE /team/teams/:id allows creator to delete team + cascades, and DELET
   assert.equal(memberDelAfter.data.inbox.length, 0);
 });
 
+test('PATCH delegation supports in_progress transitions, startedAt lifecycle, batch update, and delegation-in-progress push', async () => {
+  const {api, pushed} = loadWorker();
+  const sender = (await api('/team/auth', {method: 'POST', body: {displayName: 'علی'}})).data;
+  const recipient = (await api('/team/auth', {method: 'POST', body: {displayName: 'فاضلی'}})).data;
+  const second = (await api('/team/auth', {method: 'POST', body: {displayName: 'عباسی'}})).data;
+
+  const pushReg = await api('/team/push', {
+    method: 'POST',
+    token: sender.token,
+    body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/sender-prog', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+  });
+  assert.equal(pushReg.status, 200);
+
+  const team = (await api('/team/teams', {method: 'POST', token: sender.token, body: {name: 'AI'}})).data.team;
+  await api('/team/join', {method: 'POST', token: recipient.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: second.token, body: {inviteCode: team.inviteCode}});
+
+  const created = (await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toUserId: recipient.user.id, title: 'بررسی مدل'},
+  })).data.delegation;
+  assert.equal(created.status, 'pending');
+  assert.equal(created.startedAt, null);
+
+  // Invalid status rejected
+  assert.equal((await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: recipient.token,
+    body: {status: 'bogus'},
+  })).status, 400);
+
+  // Recipient moves pending -> in_progress -> sets startedAt & sends delegation-in-progress push
+  const startRes = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: recipient.token,
+    body: {status: 'in_progress'},
+  });
+  assert.equal(startRes.status, 200);
+  assert.equal(startRes.data.delegation.status, 'in_progress');
+  const firstStartedAt = startRes.data.delegation.startedAt;
+  assert.ok(firstStartedAt);
+  assert.equal(startRes.data.delegation.completedAt, null);
+  assert.equal(pushed.filter(p => p.payload.type === 'delegation-in-progress').length, 1);
+  assert.equal(pushed.at(-1).payload.toName, 'فاضلی');
+  assert.equal(pushed.at(-1).payload.title, 'بررسی مدل');
+
+  // Idempotent in_progress does not overwrite startedAt or double-push
+  const repeatRes = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: recipient.token,
+    body: {status: 'in_progress'},
+  });
+  assert.equal(repeatRes.data.delegation.startedAt, firstStartedAt);
+  assert.equal(pushed.filter(p => p.payload.type === 'delegation-in-progress').length, 1);
+
+  // Recipient marks in_progress -> done: preserves startedAt, sets completedAt & sends delegation-done
+  const doneRes = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: recipient.token,
+    body: {status: 'done'},
+  });
+  assert.equal(doneRes.status, 200);
+  assert.equal(doneRes.data.delegation.status, 'done');
+  assert.equal(doneRes.data.delegation.startedAt, firstStartedAt);
+  assert.ok(doneRes.data.delegation.completedAt);
+  assert.equal(pushed.filter(p => p.payload.type === 'delegation-done').length, 1);
+
+  // Reversible back to pending: clears startedAt and completedAt
+  const backRes = await api(`/team/delegations/${created.id}`, {
+    method: 'PATCH',
+    token: recipient.token,
+    body: {status: 'pending'},
+  });
+  assert.equal(backRes.status, 200);
+  assert.equal(backRes.data.delegation.status, 'pending');
+  assert.equal(backRes.data.delegation.startedAt, null);
+  assert.equal(backRes.data.delegation.completedAt, null);
+
+  // Batch sender update to in_progress sets startedAt for batch members
+  const batchRes = (await api('/team/delegations', {
+    method: 'POST',
+    token: sender.token,
+    body: {teamId: team.id, toTeam: true, title: 'آماده‌سازی گزارش'},
+  })).data;
+  const batchPatch = await api(`/team/delegations/batch/${batchRes.batchId}`, {
+    method: 'PATCH',
+    token: sender.token,
+    body: {status: 'in_progress'},
+  });
+  assert.equal(batchPatch.status, 200);
+  assert.ok(batchPatch.data.delegations.every(d => d.status === 'in_progress' && Boolean(d.startedAt)));
+});
+
+test('migration-v4.sql adds started_at without dropping existing delegations', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  const v3DelegatedSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')
+    .replace(/,\r?\n\s*started_at TEXT,/, ',');
+  sqlite.exec(v3DelegatedSql);
+  const now = '2026-12-01T10:00:00.000Z';
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u1', 'علی', 'h1', now);
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u2', 'فاضلی', 'h2', now);
+  sqlite.prepare('INSERT INTO teams (id, name, created_by, invite_code, created_at) VALUES (?, ?, ?, ?, ?)').run('t1', 'AI', 'u1', 'INV12345', now);
+  sqlite.prepare(
+    'INSERT INTO delegated_tasks (id, team_id, from_user_id, to_user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run('d1', 't1', 'u1', 'u2', 'کار قبلی', now, now);
+
+  sqlite.exec(fs.readFileSync(path.join(__dirname, 'migration-v4.sql'), 'utf8'));
+  const row = sqlite.prepare('SELECT id, title, started_at FROM delegated_tasks WHERE id = ?').get('d1');
+  assert.equal(row.title, 'کار قبلی');
+  assert.equal(row.started_at, null);
+});
+

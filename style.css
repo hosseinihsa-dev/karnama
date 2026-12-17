@@ -80,6 +80,7 @@ main{flex:1;overflow-y:auto;padding:0 20px 150px;-webkit-overflow-scrolling:touc
 .chip .d5{width:5px;height:5px;border-radius:99px;flex:none}
 .c-nu{color:#9A9DA5;background:#1e2027}
 .c-inf{color:#7FB2E8;background:rgba(127,178,232,.12)}
+.c-prog{color:#F4B860;background:rgba(244,184,96,.15)}
 .c-rem{color:#B5DA32;background:rgba(181,218,50,.12)}
 .rank{font:800 12px inherit;color:#4C4F57;flex:none;padding-top:3px}
 
@@ -445,6 +446,7 @@ body.advisor-mode main{padding-bottom:38px}
 .delegated-note,.delegated-reschedule-info{padding:10px 11px;border-radius:12px;background:#1b1d23;border:1px solid #2b2e37;font:400 12px/1.7 inherit;color:#D9D6CF}
 .delegated-reschedule-info{border-color:rgba(181,218,50,.35);background:rgba(181,218,50,.08);color:#D7F56B}
 .delegated-actions{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+#pick .op.progress-on{border-color:rgba(244,184,96,.55);background:rgba(244,184,96,.14);color:#F4B860}
 .team-input{width:100%;min-height:44px;border-radius:12px;border:1px solid #30323a;background:#1b1d23;color:#eeece7;padding:8px 11px;font:500 12.5px inherit;outline:none;color-scheme:dark}
 .team-input:focus{border-color:#B5DA32}
 
@@ -497,6 +499,7 @@ body.advisor-mode main{padding-bottom:38px}
 .outbox-member-when{font-size:10.5px}
 .outbox-member-pill{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:5px 10px;border-radius:999px;font:650 11.5px/1.4 inherit;background:#1b1d23;border:1px solid #2d2f37;color:#D9D6CF}
 .outbox-member-pill.done{border-color:rgba(129,199,132,.45);background:rgba(129,199,132,.1);color:#A5D6A7}
+.outbox-member-pill.in-progress{border-color:rgba(244,184,96,.48);background:rgba(244,184,96,.12);color:#F4B860}
 .outbox-member-pill.pending{border-color:rgba(127,178,232,.38);background:rgba(127,178,232,.08);color:#BFD8F5}
 .team-members-list,.team-projects-list{display:flex;flex-direction:column;gap:8px}
 .team-member-row,.team-project-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:12px;background:#1b1d23;border:1px solid #272932}

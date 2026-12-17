@@ -1253,6 +1253,7 @@ function taskFollowupChip(t){
 function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu task-meta-chip">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
   if(t.meta?.delegated)h+=`<span class="chip c-inf task-meta-chip">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
+  if(t.meta?.delegated?.status==='in_progress')h+=`<span class="chip c-prog task-meta-chip">در حال انجام</span>`;
   if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu task-meta-chip">${esc(graphReadiness(t).reason)}</span>`;
   h+=taskRepeatChip(t);
   h+=taskFollowupChip(t);

@@ -2431,3 +2431,147 @@ test('live applyTranscriptSplit without lockMetadata retains extracted Persian c
   draft.dispatchEvent('input');
   assert.equal(h.eval('S.pv.time'), '14:30');
 });
+
+test('delegated task in_progress flow: picker button, card/advisor badges, and outbox single/batch visibility', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'عباسی' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'AI', createdBy: 'u2', members: [{ userId: 'u1', displayName: 'عباسی' }, { userId: 'u2', displayName: 'مدیر' }] }],
+      teammates: [{ userId: 'u2', displayName: 'مدیر', teamId: 't1', teamName: 'AI' }],
+      inbox: [
+        {
+          id: 'd1',
+          teamId: 't1',
+          teamName: 'AI',
+          fromUserId: 'u2',
+          fromName: 'مدیر',
+          toUserId: 'u1',
+          toName: 'عباسی',
+          title: 'تست ماژول چیکا',
+          note: '',
+          date: '2026-12-17',
+          time: '14:00',
+          slot: 1,
+          priority: 2,
+          status: 'pending',
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      outbox: [
+        {
+          id: 'o1',
+          teamId: 't1',
+          teamName: 'AI',
+          fromUserId: 'u1',
+          fromName: 'عباسی',
+          toUserId: 'u2',
+          toName: 'مدیر',
+          title: 'مرور کد سرور',
+          note: '',
+          date: '2026-12-17',
+          time: '16:00',
+          slot: 1,
+          priority: 2,
+          status: 'in_progress',
+          startedAt: '2026-12-17T09:45:00.000Z',
+          completedAt: null,
+        },
+        {
+          id: 'ob1',
+          batchId: 'b-1',
+          teamId: 't1',
+          teamName: 'AI',
+          fromUserId: 'u1',
+          fromName: 'عباسی',
+          toUserId: 'u2',
+          toName: 'مدیر',
+          title: 'جلسه بررسی',
+          date: '2026-12-17',
+          slot: 1,
+          status: 'in_progress',
+          startedAt: '2026-12-17T08:30:00.000Z',
+        },
+        {
+          id: 'ob2',
+          batchId: 'b-1',
+          teamId: 't1',
+          teamName: 'AI',
+          fromUserId: 'u1',
+          fromName: 'عباسی',
+          toUserId: 'u3',
+          toName: 'فاضلی',
+          title: 'جلسه بررسی',
+          date: '2026-12-17',
+          slot: 1,
+          status: 'pending',
+          startedAt: null,
+        },
+      ],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations/d1') && opts.method === 'PATCH') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: 'd1',
+                teamId: 't1',
+                teamName: 'AI',
+                fromUserId: 'u2',
+                fromName: 'مدیر',
+                toUserId: 'u1',
+                toName: 'عباسی',
+                title: 'تست ماژول چیکا',
+                date: '2026-12-17',
+                time: '14:00',
+                slot: 1,
+                priority: 2,
+                status: body.status,
+                startedAt: body.status === 'in_progress' ? '2026-12-17T10:20:00.000Z' : null,
+                completedAt: null,
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 0; render();`);
+
+  // Initially pending: open delegatedTaskPicker via edit button
+  h.doc.querySelector('[data-act="edit"][data-id="del-d1"]').click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  const progressBtn = pick.querySelector('#delegated-progress');
+  assert.ok(progressBtn);
+  assert.match(progressBtn.textContent, /شروع کردم/);
+
+  progressBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.url.endsWith('/team/delegations/d1') && r.body?.status === 'in_progress'));
+  assert.equal(h.eval(`TEAM.inbox[0].status`), 'in_progress');
+
+  // Card and Advisor now show 'در حال انجام' chip
+  const chips = [...h.doc.querySelectorAll('.c-prog')].map(el => el.textContent);
+  assert.ok(chips.some(txt => txt.includes('در حال انجام')));
+
+  // Re-opening picker lets recipient revert back to pending
+  h.doc.querySelector('[data-act="edit"][data-id="del-d1"]').click();
+  assert.match(pick.querySelector('#delegated-progress').textContent, /بازگرداندن به در انتظار/);
+
+  // Outbox view shows single card & batch card in_progress indicators + started time
+  h.eval(`S.tab = 10; render();`);
+  const viewHtml = h.doc.getElementById('view').innerHTML;
+  assert.ok(viewHtml.includes('c-prog'));
+  assert.ok(viewHtml.includes('در حال انجام'));
+  assert.ok(viewHtml.includes('outbox-member-pill in-progress'));
+  assert.ok(viewHtml.includes('شروع:'));
+});

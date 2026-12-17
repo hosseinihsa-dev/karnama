@@ -121,6 +121,7 @@ function formatDelegation(row) {
     rescheduleAt: row.reschedule_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    startedAt: row.started_at || null,
     completedAt: row.completed_at || null,
   };
 }
@@ -807,12 +808,15 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
   if (!patch.ok) return json({error: patch.error}, 400);
 
   if (body.status !== undefined) {
-    if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
+    if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
     if (body.status === 'done') {
       patch.sets.push('status = ?', 'completed_at = COALESCE(completed_at, ?)');
       patch.binds.push('done', now);
+    } else if (body.status === 'in_progress') {
+      patch.sets.push('status = ?', 'started_at = COALESCE(started_at, ?)', 'completed_at = NULL');
+      patch.binds.push('in_progress', now);
     } else {
-      patch.sets.push('status = ?', 'completed_at = NULL');
+      patch.sets.push('status = ?', 'started_at = NULL', 'completed_at = NULL');
       patch.binds.push('pending');
     }
   }
@@ -872,11 +876,20 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     if (!hasStatus && !hasReschedule) return json({error: 'empty_patch'}, 400);
 
     let nextStatus = existing.status;
+    let nextStartedAt = existing.started_at || null;
     let nextCompletedAt = existing.completed_at;
     if (hasStatus) {
-      if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
+      if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
       nextStatus = body.status;
-      nextCompletedAt = nextStatus === 'done' ? now : null;
+      if (nextStatus === 'in_progress') {
+        nextStartedAt = existing.started_at || now;
+        nextCompletedAt = null;
+      } else if (nextStatus === 'done') {
+        nextCompletedAt = now;
+      } else {
+        nextStartedAt = null;
+        nextCompletedAt = null;
+      }
     }
 
     let nextReschedDate = existing.reschedule_date;
@@ -904,16 +917,26 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
 
     await db.prepare(
       `UPDATE delegated_tasks
-       SET status = ?, completed_at = ?, reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
+       SET status = ?, started_at = ?, completed_at = ?, reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
-      nextStatus, nextCompletedAt, nextReschedDate, nextReschedTime, nextReschedNote, nextReschedAt, now, delegationId
+      nextStatus, nextStartedAt, nextCompletedAt, nextReschedDate, nextReschedTime, nextReschedNote, nextReschedAt, now, delegationId
     ).run();
 
     const updated = formatDelegation(await getDelegationById(db, delegationId));
     if (rescheduleSubmitted) {
       await pushToUserDevices(db, env, [existing.from_user_id], {
         type: 'delegation-reschedule',
+        id: updated.id,
+        fromName: updated.fromName,
+        toName: updated.toName,
+        title: updated.title,
+        teamName: updated.teamName,
+      });
+    }
+    if (hasStatus && nextStatus === 'in_progress' && existing.status !== 'in_progress') {
+      await pushToUserDevices(db, env, [existing.from_user_id], {
+        type: 'delegation-in-progress',
         id: updated.id,
         fromName: updated.fromName,
         toName: updated.toName,
@@ -940,10 +963,17 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   if (!patch.ok) return json({error: patch.error}, 400);
 
   if (body.status !== undefined) {
-    if (body.status !== 'done' && body.status !== 'pending') return json({error: 'invalid_status'}, 400);
-    const nextCompletedAt = body.status === 'done' ? (existing.completed_at || now) : null;
-    patch.sets.push('status = ?', 'completed_at = ?');
-    patch.binds.push(body.status, nextCompletedAt);
+    if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
+    if (body.status === 'done') {
+      patch.sets.push('status = ?', 'completed_at = COALESCE(completed_at, ?)');
+      patch.binds.push('done', now);
+    } else if (body.status === 'in_progress') {
+      patch.sets.push('status = ?', 'started_at = COALESCE(started_at, ?)', 'completed_at = NULL');
+      patch.binds.push('in_progress', now);
+    } else {
+      patch.sets.push('status = ?', 'started_at = NULL', 'completed_at = NULL');
+      patch.binds.push('pending');
+    }
   }
 
   patch.sets.push('updated_at = ?');
@@ -1538,7 +1568,7 @@ async function syncOpenDelegationsForUser(db, env, conn) {
   if (!db || !calendarConfigured(env) || !conn) return 0;
   const today = todayInTimeZone(conn.sync_timezone);
   const {results: rows} = await db.prepare(
-    `${DELEGATION_SELECT} WHERE dt.to_user_id = ? AND dt.date IS NOT NULL AND (dt.status = 'pending' AND dt.date >= ? OR dt.status = 'done' AND dt.date >= ?)`
+    `${DELEGATION_SELECT} WHERE dt.to_user_id = ? AND dt.date IS NOT NULL AND (dt.status IN ('pending', 'in_progress') AND dt.date >= ? OR dt.status = 'done' AND dt.date >= ?)`
   ).bind(conn.user_id, today, today).all();
   let synced = 0;
   for (const row of rows || []) {
