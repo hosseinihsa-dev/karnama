@@ -61,7 +61,7 @@ function render(){
   document.getElementById('settings-view').hidden=!showSettings;
   v.hidden=showSettings;
   if(showSettings){if(typeof renderCalendarSettings==='function')renderCalendarSettings();v.replaceChildren();return}
-  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView};
+  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView,12:workspaceManageView};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
   if(upcomingDetails)upcomingDetails.addEventListener('toggle',()=>{
@@ -2820,6 +2820,11 @@ function openTeamLeavePicker(teamId){
   });
 }
 
+function workspaceManageView(){
+  return `<section class="team-page" style="padding:0;height:calc(100vh - 110px);min-height:600px;">
+    <iframe src="./workspace-prototype.html" title="مدیریت فضای کاری" style="width:100%;height:100%;border:0;border-radius:16px;background:transparent;"></iframe>
+  </section>`;
+}
 function teamManageView(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const header=`<div class="tasks-head"><div><span>همکاری تیمی</span><h2>تیم‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">همگام‌سازی</button>':''}</div>`;
