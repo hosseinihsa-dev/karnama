@@ -48,6 +48,8 @@ function render(){
     projectMenu.textContent=S.space==='work'?'پروژه‌ها':'دسته‌ها';
     document.getElementById('project-menu-description').textContent=S.space==='work'?'وضعیت کارهای هر پروژه':'دیدن کارها بر اساس موضوع';
   }
+  const logoutMenu=document.getElementById('menu-logout');
+  if(logoutMenu)logoutMenu.hidden=!(typeof TEAM!=='undefined'&&Boolean(TEAM?.token));
   const today=TODAY();
   captureMissedDeadlineBehaviors(S.tasks,today);
   const overdue=tasksInSpace().filter(t=>!t.rep&&!t.done&&t.date<today).sort(bySlot);
@@ -139,6 +141,10 @@ function render(){
       else if(a==='outboxBatchDelete'){openOutboxBatchDeletePicker(rawId)}
       else if(a==='deleteTeam'){openTeamDeletePicker(el.dataset.team)}
       else if(a==='leaveTeam'){openTeamLeavePicker(el.dataset.team)}
+      else if(a==='removeTeamMember'){openTeamRemoveMemberPicker(el.dataset.team,el.dataset.user,el.dataset.name)}
+      else if(a==='regenInviteCode'){openTeamRegenInvitePicker(el.dataset.team)}
+      else if(a==='revokeTeamDevice'){openTeamRevokeDevicePicker(el.dataset.device,el.dataset.label)}
+      else if(a==='logoutAccount'){openTeamLogoutPicker()}
       else if(a==='deleteAccount'){openDeleteAccountModal()}
       else if(a==='toggleTeamLead'){
         if(typeof teamSetLead==='function'){
@@ -2446,6 +2452,8 @@ document.getElementById('menu-settings').onclick=()=>{
   render();
   document.getElementById('settings-title').focus();
 };
+const menuLogout=document.getElementById('menu-logout');
+if(menuLogout)menuLogout.onclick=()=>{closeMenu();openTeamLogoutPicker()};
 document.getElementById('settings-backup').onclick=doBackup;
 document.getElementById('settings-restore').onclick=()=>impEl?.click();
 document.getElementById('settings-clear-tasks').onclick=clearAllTasks;
@@ -2864,6 +2872,67 @@ function openTeamLeavePicker(teamId){
   });
 }
 
+function describeTeamDevice(raw){
+  const s=String(raw||'').trim();
+  if(!s)return 'مرورگر وب';
+  if(!/mozilla\/|applewebkit|chrome\/|safari\//i.test(s))return s;
+  const os=/iphone/i.test(s)?'آیفون':/ipad/i.test(s)?'آیپد':/android/i.test(s)?'گوشی اندروید':/windows/i.test(s)?'ویندوز':/macintosh|mac os/i.test(s)?'مک':/linux/i.test(s)?'لینوکس':'دستگاه وب';
+  const br=/edg\//i.test(s)?'Edge':/firefox\//i.test(s)?'Firefox':/chrome\/|crios\//i.test(s)?'Chrome':/safari\//i.test(s)?'Safari':'';
+  return br?`${os} · ${br}`:os;
+}
+
+function openTeamLogoutPicker(){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  if(!teamState?.token||typeof teamLogout!=='function')return;
+  const userName=String(teamState.user?.displayName||'حساب تیمی').trim();
+  openOutboxDeleteModal({
+    heading:`خروج از حساب «${esc(userName)}» در این دستگاه؟`,
+    note:'حساب و تیم‌های شما در سرور پاک نمی‌شوند و کارهای شخصی این دستگاه هم دست‌نخورده می‌مانند. هر زمان بخواهید می‌توانید با کد بازیابی دوباره وارد شوید.',
+    confirmLabel:'خروج از حساب',
+    onConfirm:()=>teamLogout(),
+    successMsg:'از حساب تیمی خارج شدی.',
+    errorMsg:'خروج از حساب انجام نشد؛ اتصال را بررسی کن.',
+  });
+}
+
+function openTeamRemoveMemberPicker(teamId,userId,memberName){
+  const team=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams.find(t=>String(t.id)===String(teamId)):null;
+  if(!team||!userId||typeof teamRemoveMember!=='function')return;
+  openOutboxDeleteModal({
+    heading:`حذف «${esc(memberName||'عضو')}» از تیم «${esc(teamTitleName(team.name))}»؟`,
+    note:'عضویت این فرد در این تیم پایان می‌یابد و کارهای ارجاع‌شده به او در این تیم حذف می‌شوند.',
+    confirmLabel:'حذف عضو',
+    onConfirm:()=>teamRemoveMember(team.id,userId),
+    successMsg:'عضو از تیم حذف شد.',
+    errorMsg:'حذف عضو انجام نشد؛ دسترسی یا اتصال را بررسی کن.',
+  });
+}
+
+function openTeamRegenInvitePicker(teamId){
+  const team=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams))?TEAM.teams.find(t=>String(t.id)===String(teamId)):null;
+  if(!team||typeof teamRegenerateInvite!=='function')return;
+  openOutboxDeleteModal({
+    heading:`تغییر کد دعوت تیم «${esc(teamTitleName(team.name))}»؟`,
+    note:'کد و لینک دعوت قبلی باطل می‌شود و کد جدیدی ساخته می‌شود. اعضای فعلی تیم سر جایشان می‌مانند.',
+    confirmLabel:'ساخت کد جدید',
+    onConfirm:()=>teamRegenerateInvite(team.id),
+    successMsg:'کد دعوت تیم تغییر کرد.',
+    errorMsg:'تغییر کد دعوت انجام نشد؛ اتصال را بررسی کن.',
+  });
+}
+
+function openTeamRevokeDevicePicker(deviceId,label){
+  if(!deviceId||typeof teamRevokeDevice!=='function')return;
+  openOutboxDeleteModal({
+    heading:`قطع دسترسی «${esc(label||'دستگاه')}»؟`,
+    note:'نشست و اعلان‌های تیمی آن دستگاه بسته می‌شود و روی این دستگاه تأثیری ندارد.',
+    confirmLabel:'قطع دسترسی',
+    onConfirm:()=>teamRevokeDevice(deviceId),
+    successMsg:'دسترسی دستگاه قطع شد.',
+    errorMsg:'قطع دسترسی انجام نشد؛ اتصال را بررسی کن.',
+  });
+}
+
 function openDeleteAccountModal(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const userName=String(teamState?.user?.displayName||'').trim();
@@ -2998,6 +3067,23 @@ function teamManageView(){
   const pushBtnText=!pushCapable&&isIosNonPwa
     ? 'ابتدا به صفحه اصلی (PWA) اضافه کن'
     : (pushGranted?'به‌روزرسانی اعلان این دستگاه ✓':'فعال‌سازی اعلان کارهای تیمی');
+  const devicesList=Array.isArray(teamState.devices)?teamState.devices:[];
+  const devicesSection=devicesList.length
+    ? `<details class="team-devices-details">
+        <summary><span>دستگاه‌های متصل</span><span class="chip c-nu">${fa(devicesList.length)} دستگاه</span></summary>
+        <div class="team-devices-list">
+          ${devicesList.map(d=>{
+            const devName=describeTeamDevice(d.label);
+            return `<div class="team-member-row">
+              <span class="team-member-name">${esc(devName)}</span>
+              ${d.current
+                ? '<span class="chip c-rem">این دستگاه</span>'
+                : `<button type="button" class="b-drop team-member-remove" data-act="revokeTeamDevice" data-device="${esc(d.id)}" data-label="${esc(devName)}" data-id="0">قطع دسترسی</button>`}
+            </div>`;
+          }).join('')}
+        </div>
+      </details>`
+    : '';
   const accountCard=`<section class="team-card">
     <div class="team-account-row">
       <div><b>${esc(teamState.user?.displayName||'کاربر')}</b><small>حساب تیمی فعال${pushGranted?' · اعلان دستگاه فعال':(isIosNonPwa?' · برای اعلان روی آیفون Add to Home Screen بزن':'')}</small></div>
@@ -3007,6 +3093,7 @@ function teamManageView(){
       <div><span>کد بازیابی (برای اتصال دستگاه دیگر)</span><code id="team-recovery-code" dir="ltr">${esc(teamState.recoveryCode||'—')}</code></div>
       ${teamState.recoveryCode?`<button type="button" class="b-nu" data-act="copyText" data-copy="${esc(teamState.recoveryCode)}" data-id="0">کپی کد</button>`:''}
     </div>
+    ${devicesSection}
     <div class="team-account-danger">
       <button type="button" class="b-drop team-delete-account-btn" data-act="deleteAccount" data-id="0">حذف حساب کاربری</button>
     </div>
@@ -3036,7 +3123,10 @@ function teamManageView(){
         const memberRows=membersList.length
           ? membersList.map(m=>`<div class="team-member-row">
               <span class="team-member-name">${esc(m.displayName)}${m.isLead?' <span class="chip c-inf team-lead-badge">سرتیم</span>':''}</span>
-              ${isCreator?`<button type="button" class="b-nu team-lead-toggle" data-act="toggleTeamLead" data-team="${esc(team.id)}" data-user="${esc(m.userId)}" data-lead="${m.isLead?'0':'1'}" data-id="0">${m.isLead?'حذف سرتیم':'تعیین سرتیم'}</button>`:''}
+              ${isCreator?`<div class="team-member-actions">
+                <button type="button" class="b-nu team-lead-toggle" data-act="toggleTeamLead" data-team="${esc(team.id)}" data-user="${esc(m.userId)}" data-lead="${m.isLead?'0':'1'}" data-id="0">${m.isLead?'حذف سرتیم':'تعیین سرتیم'}</button>
+                ${m.userId!==teamState.user?.id?`<button type="button" class="b-drop team-member-remove" data-act="removeTeamMember" data-team="${esc(team.id)}" data-user="${esc(m.userId)}" data-name="${esc(m.displayName)}" data-id="0">حذف</button>`:''}
+              </div>`:''}
             </div>`).join('')
           : '<div class="team-members">هنوز عضو دیگری نیست.</div>';
         const projectRows=tProjects.length
@@ -3052,6 +3142,7 @@ function teamManageView(){
             <div class="team-invite-btns">
               <button type="button" class="b-nu" data-act="copyText" data-copy="${esc(team.inviteCode||'')}" data-id="0">کپی کد</button>
               <button type="button" class="b-gold" data-act="copyInviteLink" data-copy="${esc(team.inviteCode||'')}" data-id="0">کپی لینک دعوت</button>
+              ${isCreator?`<button type="button" class="b-nu" data-act="regenInviteCode" data-team="${esc(team.id)}" data-id="0">کد جدید</button>`:''}
             </div>
           </div>
           <div class="team-members-list">${memberRows}</div>

@@ -1,6 +1,6 @@
-const C = 'karnama-v120';
+const C = 'karnama-v121';
 const PUSH_CACHE = 'karnama-push-meta';
-const FILES = ['./', './index.html', './core.js?v=120', './memory.js?v=120', './behavior.js?v=120', './study.js?v=120', './graph.js?v=120', './decision.js?v=120', './clarify.js?v=120', './team.js?v=120', './views.js?v=120', './style.css?v=120', './manifest.json?v=120', './icon-192.png?v=120', './icon-512.png?v=120', './icon-maskable.png?v=120', './logo-karnama.png?v=120'];
+const FILES = ['./', './index.html', './core.js?v=121', './memory.js?v=121', './behavior.js?v=121', './study.js?v=121', './graph.js?v=121', './decision.js?v=121', './clarify.js?v=121', './team.js?v=121', './views.js?v=121', './style.css?v=121', './manifest.json?v=121', './icon-192.png?v=121', './icon-512.png?v=121', './icon-maskable.png?v=121', './logo-karnama.png?v=121'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -47,6 +47,11 @@ async function showDelegationNotification(data) {
     body = data.teamName
       ? `تیم ${data.teamName} حذف شد`
       : 'یک تیم حذف شد';
+  } else if (data.type === 'team-removed') {
+    title = 'پایان عضویت در تیم';
+    body = data.teamName
+      ? `عضویت شما در تیم ${data.teamName} پایان یافت`
+      : 'عضویت شما در یک تیم پایان یافت';
   } else {
     return;
   }
@@ -58,7 +63,7 @@ async function showDelegationNotification(data) {
   await self.registration.showNotification(title, {
     body,
     icon: new URL('./icon-192.png', self.registration.scope).href,
-    tag: (data.type === 'team-joined' || data.type === 'team-deleted')
+    tag: (data.type === 'team-joined' || data.type === 'team-deleted' || data.type === 'team-removed')
       ? `karnama-${data.type}-${data.teamId || 'team'}-${data.memberId || data.memberName || 'item'}`
       : `karnama-${data.type}-${data.id || 'item'}`,
     data: {
@@ -82,7 +87,7 @@ async function showDelegationNotification(data) {
 async function showReminder(event) {
   let data;
   try { data = event.data?.json() || {}; } catch { return; }
-  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-in-progress' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined' || data.type === 'team-deleted') {
+  if (data.type === 'delegation' || data.type === 'delegation-reschedule' || data.type === 'delegation-in-progress' || data.type === 'delegation-done' || data.type === 'delegation-updated' || data.type === 'delegation-deleted' || data.type === 'team-joined' || data.type === 'team-deleted' || data.type === 'team-removed') {
     return showDelegationNotification(data);
   }
   const {due, minutes:stage} = data;
@@ -125,7 +130,7 @@ self.addEventListener('notificationclick', event => {
     const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
     const existing = windows.find(client => client.url.startsWith(self.registration.scope));
     if (existing) {
-      if (typeof data.type === 'string' && (data.type.startsWith('delegation') || data.type === 'team-joined' || data.type === 'team-deleted')) {
+      if (typeof data.type === 'string' && (data.type.startsWith('delegation') || data.type === 'team-joined' || data.type === 'team-deleted' || data.type === 'team-removed')) {
         try { existing.postMessage({type:'team-sync', delegationType:data.type, id:data.id}); } catch {}
       }
       await existing.focus();

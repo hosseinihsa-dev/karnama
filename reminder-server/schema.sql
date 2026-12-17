@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS user_tokens (
 CREATE TABLE IF NOT EXISTS push_devices (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  token_hash TEXT,
   subscription_json TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

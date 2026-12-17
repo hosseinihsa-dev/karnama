@@ -317,7 +317,8 @@ body>nav{display:none!important}
 main{padding-bottom:38px}
 body.advisor-mode main{padding-bottom:104px}
 .coach-compose{bottom:calc(18px + env(safe-area-inset-bottom))}
-.side-link-accent{border-color:rgba(181,218,50,.38)!important;background:rgba(181,218,50,.09)!important}.side-link-accent b,.side-link-accent svg{color:#D7F56B!important}
+.side-link-accent{border-color:rgba(181,218,50,.38)!important;background:rgba(181,218,50,.09)!important}
+.side-link-logout{margin-top:auto;border-color:rgba(229,115,115,.32);background:rgba(229,115,115,.06)}.side-link-logout>svg{stroke:#EF9A9A}.side-link-logout b{color:#EF9A9A}.side-link-accent b,.side-link-accent svg{color:#D7F56B!important}
 #toast{bottom:calc(88px + env(safe-area-inset-bottom))}
 .home-add-task{width:100%;max-width:460px;min-height:64px;margin-top:24px;padding:16px 22px;border-radius:20px;display:flex;align-items:center;justify-content:center;gap:12px;background:#b9e633;color:#101408;font-size:17px;font-weight:750;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .home-add-task svg{width:28px;height:28px;stroke:currentColor;stroke-width:2.3;stroke-linecap:round}
@@ -425,7 +426,7 @@ body.advisor-mode main{padding-bottom:38px}
 #project-path{color:#DDF874;font-size:var(--text-secondary);margin:4px 0;overflow-wrap:anywhere}
 .project-chip{max-inline-size:100%;color:#f2f0eb;overflow-wrap:anywhere}
 
-#view[hidden],#settings-view[hidden],.settings-actions button[hidden]{display:none}
+#view[hidden],#settings-view[hidden],.settings-actions button[hidden],.side-link[hidden]{display:none}
 #settings-title{font-size:var(--text-page);line-height:var(--lh-tight);margin:0}
 .settings-card{padding:14px;border:1px solid #24262d;border-radius:18px;background:#16171b}
 .settings-card h2{font-size:var(--text-section);margin:0}
@@ -508,7 +509,13 @@ body.advisor-mode main{padding-bottom:38px}
 .team-member-row,.team-project-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:12px;background:#1b1d23;border:1px solid #272932}
 .team-member-name,.team-project-label{display:inline-flex;align-items:center;gap:8px;font:600 12.5px/1.5 inherit;color:#EDEBE6;min-width:0}
 .team-lead-badge{font-size:10.5px}
-.team-lead-toggle,.team-project-del{min-height:36px;padding:6px 10px;border-radius:10px;font:650 11px inherit;white-space:nowrap}
+.team-lead-toggle,.team-project-del,.team-member-remove{min-height:36px;padding:6px 10px;border-radius:10px;font:650 11px inherit;white-space:nowrap}
+.team-member-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.team-invite-btns{display:flex;gap:6px;flex-wrap:wrap}
+.team-devices-details{border-top:1px solid #24262d;padding-top:8px}
+.team-devices-details summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;font:650 12px/1.5 inherit;color:#D9D6CF;padding:4px 0}
+.team-devices-details summary::-webkit-details-marker{display:none}
+.team-devices-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .team-projects-section{display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid #24262d}
 .team-projects-head{font:700 12px/1.5 inherit;color:#9A9DA5}
 .assignee-check{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:6px;border:1.5px solid #4A4D57;background:#14151A;color:#101114;font:800 11px/1 inherit;flex:0 0 18px}

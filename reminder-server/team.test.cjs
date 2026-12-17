@@ -1631,3 +1631,137 @@ test('migration-v5.sql adds normalized_name index without failing on existing du
   assert.equal(count, 2);
 });
 
+test('POST /team/logout, GET/DELETE /team/devices, DELETE member by creator, POST invite-code rotation, and migration-v6 work cleanly', async () => {
+  const {api, db, pushed} = loadWorker();
+
+  // Register on phone (device 1) and connect laptop via recovery code (device 2)
+  const phone = (await api('/team/auth', {
+    method: 'POST',
+    body: {displayName: 'مدیر اصلی', label: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1'},
+  })).data;
+  const laptop = (await api('/team/auth', {
+    method: 'POST',
+    body: {recoveryCode: phone.recoveryCode, label: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0'},
+  })).data;
+  const tablet = (await api('/team/auth', {
+    method: 'POST',
+    body: {recoveryCode: phone.recoveryCode, label: 'iPad Safari'},
+  })).data;
+
+  // Register push on each device
+  for (const [tok, ep] of [
+    [phone.token, 'https://fcm.googleapis.com/wp/phone'],
+    [laptop.token, 'https://fcm.googleapis.com/wp/laptop'],
+    [tablet.token, 'https://fcm.googleapis.com/wp/tablet'],
+  ]) {
+    const pr = await api('/team/push', {
+      method: 'POST',
+      token: tok,
+      body: {subscription: {endpoint: ep, keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+    });
+    assert.equal(pr.status, 200);
+  }
+
+  // GET /team/me returns devices with current=true first
+  const mePhone = await api('/team/me', {token: phone.token});
+  assert.equal(mePhone.status, 200);
+  assert.equal(mePhone.data.devices.length, 3);
+  assert.equal(mePhone.data.devices[0].current, true);
+  assert.equal('tokenHash' in mePhone.data.user, false);
+
+  // Cannot revoke current device via DELETE /team/devices/:id
+  const currentId = mePhone.data.devices[0].id;
+  assert.equal((await api(`/team/devices/${currentId}`, {method: 'DELETE', token: phone.token})).status, 400);
+
+  // Revoke laptop device remotely -> laptop token returns 401 and laptop push_devices row is deleted
+  const laptopEntry = mePhone.data.devices.find(d => !d.current && /Windows/.test(d.label));
+  const revRes = await api(`/team/devices/${laptopEntry.id}`, {method: 'DELETE', token: phone.token});
+  assert.equal(revRes.status, 200);
+  assert.equal(revRes.data.devices.length, 2);
+  assert.equal((await api('/team/me', {token: laptop.token})).status, 401);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS cnt FROM push_devices WHERE user_id = ?').get(phone.user.id).cnt, 2);
+
+  // Tablet logs out via POST /team/logout -> tablet token & push removed, phone remains logged in
+  const logoutRes = await api('/team/logout', {
+    method: 'POST',
+    token: tablet.token,
+    body: {endpoint: 'https://fcm.googleapis.com/wp/tablet'},
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal((await api('/team/me', {token: tablet.token})).status, 401);
+  assert.equal((await api('/team/me', {token: phone.token})).status, 200);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS cnt FROM push_devices WHERE user_id = ?').get(phone.user.id).cnt, 1);
+
+  // Team invite code rotation & creator removing a member
+  const member = (await api('/team/auth', {method: 'POST', body: {displayName: 'عضو آزمایشی'}})).data;
+  await api('/team/push', {
+    method: 'POST',
+    token: member.token,
+    body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/member-rem', keys: {p256dh: 'c'.repeat(87), auth: 'd'.repeat(22)}}},
+  });
+  const team = (await api('/team/teams', {method: 'POST', token: phone.token, body: {name: 'فنی'}})).data.team;
+  const oldCode = team.inviteCode;
+  await api('/team/join', {method: 'POST', token: member.token, body: {inviteCode: oldCode}});
+
+  // Non-creator cannot rotate invite code or remove members; creator cannot remove self
+  assert.equal((await api(`/team/teams/${team.id}/invite-code`, {method: 'POST', token: member.token})).status, 403);
+  assert.equal((await api(`/team/teams/${team.id}/members/${phone.user.id}`, {method: 'DELETE', token: member.token})).status, 403);
+  assert.equal((await api(`/team/teams/${team.id}/members/${phone.user.id}`, {method: 'DELETE', token: phone.token})).status, 400);
+
+  // Rotate invite code -> old code returns 404, new code returns preview 200
+  const rotRes = await api(`/team/teams/${team.id}/invite-code`, {method: 'POST', token: phone.token});
+  assert.equal(rotRes.status, 200);
+  assert.notEqual(rotRes.data.inviteCode, oldCode);
+  assert.equal((await api(`/team/invite/${oldCode}`)).status, 404);
+  assert.equal((await api(`/team/invite/${rotRes.data.inviteCode}`)).status, 200);
+
+  // Assign task to member, then remove member -> membership & assigned task removed, push team-removed sent
+  await api('/team/delegations', {
+    method: 'POST',
+    token: phone.token,
+    body: {teamId: team.id, toUserId: member.user.id, title: 'تسک موقت'},
+  });
+  const remRes = await api(`/team/teams/${team.id}/members/${member.user.id}`, {
+    method: 'DELETE',
+    token: phone.token,
+  });
+  assert.equal(remRes.status, 200);
+  assert.ok(pushed.some(p => p.payload.type === 'team-removed' && p.payload.teamId === team.id));
+  const memberMe = await api('/team/me', {token: member.token});
+  assert.equal(memberMe.data.teams.length, 0);
+  const memberDel = await api('/team/delegations', {token: member.token});
+  assert.equal(memberDel.data.inbox.length, 0);
+
+  // migration-v6.sql upgrades v5 push_devices table cleanly
+  const sqlite = new DatabaseSync(':memory:');
+  const v5Sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')
+    .replace(/,\r?\n\s*token_hash TEXT,/, ',');
+  sqlite.exec(v5Sql);
+  sqlite.prepare('INSERT INTO push_devices (id, user_id, subscription_json, updated_at) VALUES (?, ?, ?, ?)')
+    .run('pd1', 'u1', '{}', '2026-12-01T10:00:00.000Z');
+  sqlite.exec(fs.readFileSync(path.join(__dirname, 'migration-v6.sql'), 'utf8'));
+  const pdRow = sqlite.prepare('SELECT id, token_hash FROM push_devices WHERE id = ?').get('pd1');
+  assert.equal(pdRow.token_hash, null);
+
+  // Worker self-heals unmigrated push_devices table automatically on first push/logout
+  const unmigrated = loadWorker();
+  unmigrated.db.sqlite.exec(`
+    DROP TABLE push_devices;
+    CREATE TABLE push_devices (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      subscription_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  const uAuto = (await unmigrated.api('/team/auth', {method: 'POST', body: {displayName: 'تست خودکار'}})).data;
+  const autoPush = await unmigrated.api('/team/push', {
+    method: 'POST',
+    token: uAuto.token,
+    body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/auto', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+  });
+  assert.equal(autoPush.status, 200);
+  const cols = unmigrated.db.sqlite.prepare('PRAGMA table_info(push_devices)').all().map(c => c.name);
+  assert.ok(cols.includes('token_hash'));
+});
+

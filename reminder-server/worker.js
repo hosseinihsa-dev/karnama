@@ -173,15 +173,28 @@ async function resolveTeamProject(db, teamId, rawProjectId) {
   return {ok: true, provided: true, project};
 }
 
-async function authenticateTeamUser(request, db) {
+async function extractBearerTokenHash(request) {
   const match = /^Bearer\s+([A-Za-z0-9._-]+)$/.exec(request.headers.get('Authorization') || '');
   if (!match) return null;
-  const tokenHash = await sha256Hex(match[1]);
+  return sha256Hex(match[1]);
+}
+
+async function authenticateTeamSession(request, db) {
+  const tokenHash = await extractBearerTokenHash(request);
+  if (!tokenHash) return null;
   const row = await db.prepare(
     'SELECT u.id, u.display_name, u.created_at FROM user_tokens ut JOIN users u ON u.id = ut.user_id WHERE ut.token_hash = ?'
   ).bind(tokenHash).first();
   if (!row) return null;
-  return {id: row.id, displayName: row.display_name, createdAt: row.created_at};
+  return {
+    user: {id: row.id, displayName: row.display_name, createdAt: row.created_at},
+    tokenHash,
+  };
+}
+
+async function authenticateTeamUser(request, db) {
+  const session = await authenticateTeamSession(request, db);
+  return session ? session.user : null;
 }
 
 async function pushToUserDevices(db, env, userIds, payload) {
@@ -312,7 +325,21 @@ function parseValidSlot(value) {
   return {ok: true, value};
 }
 
-async function handleTeamMe(request, db, user) {
+async function listUserDevices(db, userId, currentTokenHash) {
+  const {results} = await db.prepare(
+    'SELECT token_hash, label, created_at FROM user_tokens WHERE user_id = ? ORDER BY created_at DESC'
+  ).bind(userId).all();
+  const devices = (results || []).map(r => ({
+    id: String(r.token_hash).slice(0, 16),
+    label: r.label || null,
+    createdAt: r.created_at,
+    current: Boolean(currentTokenHash && r.token_hash === currentTokenHash),
+  }));
+  devices.sort((a, b) => Number(b.current) - Number(a.current) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  return devices;
+}
+
+async function handleTeamMe(request, db, user, tokenHash) {
   if (request.method !== 'GET') return json({}, 405);
   const {results: rows} = await db.prepare(
     `SELECT t.id AS team_id, t.name AS team_name, t.created_by, t.invite_code, t.created_at AS team_created_at,
@@ -375,7 +402,8 @@ async function handleTeamMe(request, db, user) {
     createdAt: r.created_at,
   }));
 
-  return json({user, teams: Array.from(teamsMap.values()), teammates, teamProjects});
+  const devices = await listUserDevices(db, user.id, tokenHash);
+  return json({user, teams: Array.from(teamsMap.values()), teammates, teamProjects, devices});
 }
 
 async function handleTeamCreate(request, db, user) {
@@ -522,15 +550,134 @@ async function handleTeamAccount(request, db, env, user) {
   return json({ok: true, deletedUserId: user.id});
 }
 
-async function handleTeamMemberUpdate(request, db, user, teamId, targetUserId) {
-  if (request.method !== 'PATCH') return json({}, 405);
-  const team = await db.prepare('SELECT id, created_by FROM teams WHERE id = ?').bind(teamId).first();
+let pushDevicesSchemaChecked = false;
+
+async function ensurePushDevicesTokenHash(db) {
+  if (!db || pushDevicesSchemaChecked) return;
+  try {
+    const {results} = await db.prepare('PRAGMA table_info(push_devices)').all();
+    const hasCol = (results || []).some(col => col?.name === 'token_hash');
+    if (!hasCol) {
+      await db.prepare('ALTER TABLE push_devices ADD COLUMN token_hash TEXT').run();
+    }
+    pushDevicesSchemaChecked = true;
+  } catch (err) {
+    if (/duplicate column name/i.test(String(err?.message || ''))) {
+      pushDevicesSchemaChecked = true;
+    }
+  }
+}
+
+async function handleTeamLogout(request, db, user, tokenHash) {
+  if (request.method !== 'POST') return json({}, 405);
+  await ensurePushDevicesTokenHash(db);
+  let endpoint = '';
+  if (request.body) {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return json({}, parsed.status);
+    endpoint = parsed.data?.endpoint || parsed.data?.subscription?.endpoint || '';
+  }
+  if (typeof endpoint === 'string' && endpoint) {
+    const pushId = await sha256Hex(`${user.id}:${endpoint}`);
+    await db.prepare('DELETE FROM push_devices WHERE id = ? AND user_id = ?').bind(pushId, user.id).run();
+  }
+  if (tokenHash) {
+    await db.prepare('DELETE FROM push_devices WHERE user_id = ? AND token_hash = ?').bind(user.id, tokenHash).run();
+    await db.prepare('DELETE FROM user_tokens WHERE token_hash = ? AND user_id = ?').bind(tokenHash, user.id).run();
+  }
+  return json({ok: true});
+}
+
+async function handleTeamDevices(request, db, user, tokenHash) {
+  if (request.method !== 'GET') return json({}, 405);
+  return json({devices: await listUserDevices(db, user.id, tokenHash)});
+}
+
+async function handleTeamDeviceItem(request, db, user, tokenHash, deviceId) {
+  if (request.method !== 'DELETE') return json({}, 405);
+  if (!/^[0-9a-f]{16}$/i.test(deviceId)) return json({error: 'invalid_device_id'}, 400);
+  const normalizedId = deviceId.toLowerCase();
+  if (tokenHash && tokenHash.slice(0, 16) === normalizedId) {
+    return json({error: 'cannot_revoke_current_device'}, 400);
+  }
+  const {results} = await db.prepare('SELECT token_hash FROM user_tokens WHERE user_id = ?')
+    .bind(user.id).all();
+  const target = (results || []).find(r => String(r.token_hash).slice(0, 16) === normalizedId);
+  if (!target) return json({error: 'not_found'}, 404);
+
+  await ensurePushDevicesTokenHash(db);
+  await db.prepare('DELETE FROM push_devices WHERE user_id = ? AND token_hash = ?')
+    .bind(user.id, target.token_hash).run();
+  await db.prepare('DELETE FROM user_tokens WHERE user_id = ? AND token_hash = ?')
+    .bind(user.id, target.token_hash).run();
+  return json({
+    ok: true,
+    revokedDeviceId: normalizedId,
+    devices: await listUserDevices(db, user.id, tokenHash),
+  });
+}
+
+async function handleTeamInviteRegenerate(request, db, user, teamId) {
+  if (request.method !== 'POST') return json({}, 405);
+  const team = await db.prepare('SELECT id, name, created_by, invite_code, created_at FROM teams WHERE id = ?')
+    .bind(teamId).first();
+  if (!team) return json({error: 'team_not_found'}, 404);
+  if (team.created_by !== user.id) return json({error: 'forbidden'}, 403);
+
+  let inviteCode = '';
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = randomCode(8);
+    if (candidate === team.invite_code) continue;
+    const clash = await db.prepare('SELECT 1 FROM teams WHERE invite_code = ?').bind(candidate).first();
+    if (!clash) {
+      inviteCode = candidate;
+      break;
+    }
+  }
+  if (!inviteCode) return json({error: 'invite_generation_failed'}, 500);
+
+  await db.prepare('UPDATE teams SET invite_code = ? WHERE id = ?').bind(inviteCode, teamId).run();
+  return json({
+    inviteCode,
+    team: {
+      id: team.id,
+      name: team.name,
+      createdBy: team.created_by,
+      inviteCode,
+      createdAt: team.created_at,
+    },
+  });
+}
+
+async function handleTeamMemberUpdate(request, db, env, user, teamId, targetUserId) {
+  if (!['PATCH', 'DELETE'].includes(request.method)) return json({}, 405);
+  const team = await db.prepare('SELECT id, name, created_by FROM teams WHERE id = ?').bind(teamId).first();
   if (!team) return json({error: 'team_not_found'}, 404);
   if (team.created_by !== user.id) return json({error: 'forbidden'}, 403);
 
   const member = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
     .bind(teamId, targetUserId).first();
   if (!member) return json({error: 'member_not_found'}, 404);
+
+  if (request.method === 'DELETE') {
+    if (targetUserId === user.id) return json({error: 'cannot_remove_creator'}, 400);
+    const delegationsRes = await db.prepare('SELECT id FROM delegated_tasks WHERE team_id = ? AND to_user_id = ?')
+      .bind(teamId, targetUserId).all();
+    const received = delegationsRes.results || [];
+
+    await db.prepare('DELETE FROM delegated_tasks WHERE team_id = ? AND to_user_id = ?')
+      .bind(teamId, targetUserId).run();
+    await db.prepare('DELETE FROM team_members WHERE team_id = ? AND user_id = ?')
+      .bind(teamId, targetUserId).run();
+    await Promise.allSettled(received.map(r => deleteDelegationCalendarEvent(db, env, targetUserId, r.id)));
+    await pushToUserDevices(db, env, [targetUserId], {
+      type: 'team-removed',
+      teamId,
+      teamName: team.name,
+    }).catch(() => {});
+
+    return json({ok: true, removedUserId: targetUserId, teamId});
+  }
 
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return json({}, parsed.status);
@@ -668,20 +815,21 @@ async function handleTeamJoin(request, db, env, user) {
   });
 }
 
-async function handleTeamPush(request, db, user) {
+async function handleTeamPush(request, db, user, tokenHash) {
   if (request.method === 'POST') {
     const parsed = await readJsonBody(request);
     if (!parsed.ok) return json({}, parsed.status);
     const subscription = parsed.data?.subscription;
     if (!validTeamSubscription(subscription)) return json({error: 'invalid_subscription'}, 400);
 
+    await ensurePushDevicesTokenHash(db);
     const id = await sha256Hex(`${user.id}:${subscription.endpoint}`);
     const now = new Date().toISOString();
     await db.prepare(
-      `INSERT INTO push_devices (id, user_id, subscription_json, updated_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET subscription_json = excluded.subscription_json, updated_at = excluded.updated_at`
-    ).bind(id, user.id, JSON.stringify(subscription), now).run();
+      `INSERT INTO push_devices (id, user_id, token_hash, subscription_json, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET subscription_json = excluded.subscription_json, token_hash = excluded.token_hash, updated_at = excluded.updated_at`
+    ).bind(id, user.id, tokenHash || null, JSON.stringify(subscription), now).run();
     return json({ok: true, id});
   }
 
@@ -1100,12 +1248,28 @@ async function handleTeamRequest(request, env, path) {
   const inviteMatch = /^\/team\/invite\/([^/]+)$/.exec(path);
   if (inviteMatch) return handleTeamInvitePreview(request, db, inviteMatch[1]);
 
-  const user = await authenticateTeamUser(request, db);
-  if (!user) return json({error: 'unauthorized'}, 401);
+  const session = await authenticateTeamSession(request, db);
+  if (!session) return json({error: 'unauthorized'}, 401);
+  const {user, tokenHash} = session;
 
-  if (path === '/team/me') return handleTeamMe(request, db, user);
+  if (path === '/team/me') return handleTeamMe(request, db, user, tokenHash);
+  if (path === '/team/logout') return handleTeamLogout(request, db, user, tokenHash);
+  if (path === '/team/devices') return handleTeamDevices(request, db, user, tokenHash);
+  const deviceItemMatch = /^\/team\/devices\/([^/]+)$/.exec(path);
+  if (deviceItemMatch) {
+    const devIdRes = decodeRouteParam(deviceItemMatch[1]);
+    if (!devIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamDeviceItem(request, db, user, tokenHash, devIdRes.value);
+  }
   if (path === '/team/account') return handleTeamAccount(request, db, env, user);
   if (path === '/team/teams') return handleTeamCreate(request, db, user);
+
+  const teamInviteRegenMatch = /^\/team\/teams\/([^/]+)\/invite-code$/.exec(path);
+  if (teamInviteRegenMatch) {
+    const teamIdRes = decodeRouteParam(teamInviteRegenMatch[1]);
+    if (!teamIdRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleTeamInviteRegenerate(request, db, user, teamIdRes.value);
+  }
 
   const teamLeaveMatch = /^\/team\/teams\/([^/]+)\/members\/me$/.exec(path);
   if (teamLeaveMatch) {
@@ -1126,7 +1290,7 @@ async function handleTeamRequest(request, env, path) {
     const teamIdRes = decodeRouteParam(teamMemberMatch[1]);
     const userIdRes = decodeRouteParam(teamMemberMatch[2]);
     if (!teamIdRes.ok || !userIdRes.ok) return json({error: 'invalid_id'}, 400);
-    return handleTeamMemberUpdate(request, db, user, teamIdRes.value, userIdRes.value);
+    return handleTeamMemberUpdate(request, db, env, user, teamIdRes.value, userIdRes.value);
   }
 
   const teamProjectsMatch = /^\/team\/teams\/([^/]+)\/projects$/.exec(path);
@@ -1145,7 +1309,7 @@ async function handleTeamRequest(request, env, path) {
   }
 
   if (path === '/team/join') return handleTeamJoin(request, db, env, user);
-  if (path === '/team/push') return handleTeamPush(request, db, user);
+  if (path === '/team/push') return handleTeamPush(request, db, user, tokenHash);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
 
   const batchMatch = /^\/team\/delegations\/batch\/([^/]+)$/.exec(path);

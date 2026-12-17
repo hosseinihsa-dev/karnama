@@ -2659,3 +2659,118 @@ test('auth prevents duplicate name with inline recovery guidance, and account de
   assert.equal(h.eval('S.tasks.length'), 1);
   assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی من');
 });
+
+test('hamburger #menu-logout, creator member removal, invite code rotation, and connected devices UI work end-to-end', async () => {
+  const initialTeam = {
+    user: { id: 'u1', displayName: 'مدیر' },
+    token: 'tok-1',
+    recoveryCode: 'KRN-1111-2222',
+    devices: [
+      { id: '1111111111111111', label: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1', current: true },
+      { id: '2222222222222222', label: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0', current: false },
+    ],
+    teams: [
+      {
+        id: 't1',
+        name: 'هوش مصنوعی',
+        createdBy: 'u1',
+        inviteCode: 'AIOLD123',
+        members: [
+          { userId: 'u1', displayName: 'مدیر', isLead: true },
+          { userId: 'u2', displayName: 'عباسی', isLead: false },
+        ],
+      },
+    ],
+    teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'هوش مصنوعی' }],
+    inbox: [],
+    outbox: [],
+  };
+
+  const h = createUiHarness({
+    initialTeam,
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/me')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              user: initialTeam.user,
+              teams: initialTeam.teams,
+              teammates: initialTeam.teammates,
+              teamProjects: [],
+              devices: initialTeam.devices,
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/teams/t1/invite-code') && opts.method === 'POST') {
+        return { ok: true, status: 200, async json() { return { inviteCode: 'AINEW999' }; } };
+      }
+      if (url.endsWith('/team/teams/t1/members/u2') && opts.method === 'DELETE') {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      if (url.endsWith('/team/devices/2222222222222222') && opts.method === 'DELETE') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ok: true, devices: [initialTeam.devices[0]] };
+          },
+        };
+      }
+      if (url.endsWith('/team/logout') && opts.method === 'POST') {
+        return { ok: true, status: 200, async json() { return { ok: true }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 20));
+  h.eval(`S.tasks = [{ id: 88, title: 'کار شخصی گوشی', c: 1, p: 1, s: 1, date: '2026-12-17', done: false, meta: {} }]; S.tab = 11; render();`);
+
+  // Hamburger logout button is visible when logged in
+  const logoutBtn = h.doc.getElementById('menu-logout');
+  assert.ok(logoutBtn);
+  assert.equal(logoutBtn.hidden, false);
+
+  // Connected devices lists friendly Persian labels + revoke button only on non-current device
+  const viewHtml = h.doc.getElementById('view').innerHTML;
+  assert.ok(viewHtml.includes('آیفون · Safari'));
+  assert.ok(viewHtml.includes('ویندوز · Chrome'));
+  const revokeBtn = h.doc.querySelector('[data-act="revokeTeamDevice"][data-device="2222222222222222"]');
+  assert.ok(revokeBtn);
+  revokeBtn.click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.devices.length'), 1);
+
+  // Rotate invite code via confirmation modal
+  const regenBtn = h.doc.querySelector('[data-act="regenInviteCode"][data-team="t1"]');
+  assert.ok(regenBtn);
+  regenBtn.click();
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.teams[0].inviteCode'), 'AINEW999');
+
+  // Remove member u2 (creator u1 has no remove button on self)
+  assert.equal(h.doc.querySelector('[data-act="removeTeamMember"][data-user="u1"]'), null);
+  const removeMemberBtn = h.doc.querySelector('[data-act="removeTeamMember"][data-user="u2"]');
+  assert.ok(removeMemberBtn);
+  removeMemberBtn.click();
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.teams[0].members.length'), 1);
+
+  // Click #menu-logout -> confirms logout, hides #menu-logout, and preserves personal S.tasks
+  logoutBtn.click();
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(h.eval('TEAM.token'), null);
+  assert.equal(logoutBtn.hidden, true);
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی گوشی');
+});

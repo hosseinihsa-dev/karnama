@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v120 cache and handles team-joined + delegation-in-progress push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v121 cache and handles team-joined + delegation-in-progress + team-removed push payloads', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v120 cache and handles team-joined + delegation-in-prog
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v120');
+  assert.equal(vm.runInContext('C', context), 'karnama-v121');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=120'));
-  assert.equal(files.some(f => f.includes('v=119')), false);
+  assert.ok(files.some(f => f === './team.js?v=121'));
+  assert.equal(files.some(f => f.includes('v=120')), false);
 
   let completion;
   handlers.push({
@@ -1614,4 +1614,68 @@ test('teamDeleteAccount sends DELETE /team/account, resets TEAM state, and keeps
   assert.equal(h.eval('S.tasks.length'), 1);
   assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی با پروژه تیمی');
   assert.equal(h.eval('Boolean(S.tasks[0].meta.teamProject)'), false);
+});
+
+test('teamLogout, teamRemoveMember, teamRegenerateInvite, teamRevokeDevice, and 401 session auto-clear work cleanly', async () => {
+  const calls = [];
+  let return401 = false;
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ url, method: opts.method || 'GET', body });
+      if (return401) {
+        return { ok: false, status: 401, async json() { return { error: 'unauthorized' }; } };
+      }
+      if (url.endsWith('/team/teams/t1/invite-code')) {
+        return { ok: true, status: 200, async json() { return { inviteCode: 'NEWCODE9' }; } };
+      }
+      if (url.endsWith('/team/devices/bbbbbbbbbbbbbbbb')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ok: true, devices: [{ id: 'aaaaaaaaaaaaaaaa', label: 'iPhone', current: true }] };
+          },
+        };
+      }
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    },
+  });
+
+  h.eval(`S.tasks = [{ id: 77, title: 'یادداشت شخصی', c: 1, p: 1, s: 1, date: '2026-12-17', done: false, meta: {} }];
+    Object.assign(TEAM, ${JSON.stringify({
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'AI', inviteCode: 'OLDCODE1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'عباسی' }] }],
+      teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' }],
+      outbox: [{ id: 'o1', teamId: 't1', toUserId: 'u2', title: 'تسک ۱' }],
+      devices: [
+        { id: 'aaaaaaaaaaaaaaaa', label: 'iPhone', current: true },
+        { id: 'bbbbbbbbbbbbbbbb', label: 'Windows', current: false },
+      ],
+    })});`);
+
+  const newCode = await h.context.teamRegenerateInvite('t1');
+  assert.equal(newCode, 'NEWCODE9');
+  assert.equal(h.eval('TEAM.teams[0].inviteCode'), 'NEWCODE9');
+
+  await h.context.teamRemoveMember('t1', 'u2');
+  assert.equal(h.eval('TEAM.teams[0].members.length'), 1);
+  assert.equal(h.eval('TEAM.teammates.length'), 0);
+  assert.equal(h.eval('TEAM.outbox.length'), 0);
+
+  await h.context.teamRevokeDevice('bbbbbbbbbbbbbbbb');
+  assert.equal(h.eval('TEAM.devices.length'), 1);
+
+  await h.context.teamLogout();
+  assert.ok(calls.some(c => c.url.endsWith('/team/logout') && c.method === 'POST'));
+  assert.equal(h.eval('TEAM.token'), null);
+  assert.equal(h.eval('S.tasks.length'), 1);
+
+  // Remotely revoked session (401 on syncTeamData) clears TEAM without deleting personal S.tasks
+  h.eval(`TEAM.token = 'revoked-tok'; TEAM.user = { id: 'u1', displayName: 'مدیر' };`);
+  return401 = true;
+  await assert.rejects(() => h.context.syncTeamData());
+  assert.equal(h.eval('TEAM.token'), null);
+  assert.equal(h.eval('S.tasks.length'), 1);
 });

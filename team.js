@@ -22,6 +22,7 @@ function defaultTeamState() {
     teams: [],
     teammates: [],
     teamProjects: [],
+    devices: [],
     inbox: [],
     outbox: [],
     lastSync: null,
@@ -41,6 +42,7 @@ function loadTeam() {
       teams: Array.isArray(raw.teams) ? raw.teams : [],
       teammates: Array.isArray(raw.teammates) ? raw.teammates : [],
       teamProjects: Array.isArray(raw.teamProjects) ? raw.teamProjects : [],
+      devices: Array.isArray(raw.devices) ? raw.devices : [],
       inbox: Array.isArray(raw.inbox) ? raw.inbox : [],
       outbox: Array.isArray(raw.outbox) ? raw.outbox : [],
       lastSync: typeof raw.lastSync === 'string' ? raw.lastSync : null,
@@ -153,6 +155,7 @@ async function teamAuth(displayName, recoveryCode) {
     TEAM.teams = [];
     TEAM.teammates = [];
     TEAM.teamProjects = [];
+    TEAM.devices = [];
     TEAM.inbox = [];
     TEAM.outbox = [];
     TEAM.lastSync = null;
@@ -237,6 +240,51 @@ async function teamSetLead(teamId, userId, isLead) {
   saveTeam();
   rerenderTeam();
   return data.member;
+}
+
+async function teamRemoveMember(teamId, userId) {
+  const tid = String(teamId || '').trim();
+  const uid = String(userId || '').trim();
+  if (!tid || !uid) throw new Error('invalid_member');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/members/' + encodeURIComponent(uid), {
+    method: 'DELETE',
+  });
+  const team = (TEAM.teams || []).find(t => String(t.id) === tid);
+  if (team && Array.isArray(team.members)) {
+    team.members = team.members.filter(m => String(m.userId) !== uid);
+  }
+  TEAM.teammates = (TEAM.teammates || []).filter(m => !(String(m.teamId) === tid && String(m.userId) === uid));
+  TEAM.outbox = (TEAM.outbox || []).filter(d => !(String(d.teamId) === tid && String(d.toUserId) === uid));
+  saveTeam();
+  rerenderTeam();
+  return data;
+}
+
+async function teamRegenerateInvite(teamId) {
+  const tid = String(teamId || '').trim();
+  if (!tid) throw new Error('invalid_team_id');
+  const data = await teamRequest('/team/teams/' + encodeURIComponent(tid) + '/invite-code', {
+    method: 'POST',
+  });
+  const team = (TEAM.teams || []).find(t => String(t.id) === tid);
+  if (team && data.inviteCode) team.inviteCode = data.inviteCode;
+  saveTeam();
+  rerenderTeam();
+  return data.inviteCode;
+}
+
+async function teamRevokeDevice(deviceId) {
+  const did = String(deviceId || '').trim();
+  if (!did) throw new Error('invalid_device_id');
+  const data = await teamRequest('/team/devices/' + encodeURIComponent(did), {
+    method: 'DELETE',
+  });
+  TEAM.devices = Array.isArray(data.devices)
+    ? data.devices
+    : (TEAM.devices || []).filter(d => String(d.id) !== did);
+  saveTeam();
+  rerenderTeam();
+  return data;
 }
 
 async function teamCreateProject(teamId, name, color) {
@@ -342,18 +390,12 @@ async function teamLeave(teamId) {
   return data;
 }
 
-async function teamDeleteAccount(confirmText) {
-  const confirm = String(confirmText || '').trim();
-  if (!confirm) throw new Error('confirmation_required');
-  const data = await teamRequest('/team/account', {
-    method: 'DELETE',
-    body: JSON.stringify({ confirmText: confirm }),
-  });
+function resetLocalTeamSession({ stripTeamProjects = false } = {}) {
   TEAM = defaultTeamState();
   lastRegisteredTeamPushSig = '';
   dirtyCalendarTaskIds.clear();
   if (typeof S !== 'undefined') {
-    if (Array.isArray(S.tasks)) {
+    if (stripTeamProjects && Array.isArray(S.tasks)) {
       let changed = false;
       for (const t of S.tasks) {
         if (t?.meta?.teamProject) {
@@ -369,6 +411,52 @@ async function teamDeleteAccount(confirmText) {
   }
   saveTeam();
   rerenderTeam();
+}
+
+async function currentPushEndpoint() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker) return '';
+    const regPromise = typeof navigator.serviceWorker.getRegistration === 'function'
+      ? navigator.serviceWorker.getRegistration()
+      : navigator.serviceWorker.ready;
+    const reg = await Promise.race([
+      regPromise,
+      new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(() => resolve(null), 1200) : resolve(null))),
+    ]);
+    if (!reg?.pushManager) return '';
+    const sub = await reg.pushManager.getSubscription();
+    return typeof sub?.endpoint === 'string' ? sub.endpoint : '';
+  } catch {
+    return '';
+  }
+}
+
+async function teamLogout() {
+  if (!TEAM.token) {
+    resetLocalTeamSession({ stripTeamProjects: false });
+    return { ok: true };
+  }
+  const endpoint = await currentPushEndpoint();
+  try {
+    await teamRequest('/team/logout', {
+      method: 'POST',
+      body: JSON.stringify(endpoint ? { endpoint } : {}),
+    });
+  } catch (err) {
+    if (err?.status !== 401) throw err;
+  }
+  resetLocalTeamSession({ stripTeamProjects: false });
+  return { ok: true };
+}
+
+async function teamDeleteAccount(confirmText) {
+  const confirm = String(confirmText || '').trim();
+  if (!confirm) throw new Error('confirmation_required');
+  const data = await teamRequest('/team/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ confirmText: confirm }),
+  });
+  resetLocalTeamSession({ stripTeamProjects: true });
   return data;
 }
 
@@ -394,6 +482,7 @@ function syncTeamData() {
       TEAM.teams = Array.isArray(me.teams) ? me.teams : [];
       TEAM.teammates = Array.isArray(me.teammates) ? me.teammates : [];
       TEAM.teamProjects = Array.isArray(me.teamProjects) ? me.teamProjects : [];
+      if (Array.isArray(me.devices)) TEAM.devices = me.devices;
       TEAM.inbox = Array.isArray(delegations.inbox) ? delegations.inbox : [];
       TEAM.outbox = Array.isArray(delegations.outbox) ? delegations.outbox : [];
       TEAM.lastSync = new Date().toISOString();
@@ -413,6 +502,11 @@ function syncTeamData() {
       if (typeof ensureTeamPushSynced === 'function') ensureTeamPushSynced().catch(() => {});
       if (typeof scheduleBackgroundReminderSync === 'function') scheduleBackgroundReminderSync();
       return TEAM;
+    } catch (err) {
+      if (err?.status === 401 && err?.code === 'unauthorized') {
+        resetLocalTeamSession({ stripTeamProjects: false });
+      }
+      throw err;
     } finally {
       syncPromise = null;
     }
