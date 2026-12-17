@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
+  normalized_name TEXT,
   recovery_hash TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -77,6 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_tokens_user ON user_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_team_projects_team ON team_projects(team_id);
+CREATE INDEX IF NOT EXISTS idx_users_normalized_name ON users(normalized_name);
 
 CREATE TABLE IF NOT EXISTS calendar_connections (
   user_id TEXT PRIMARY KEY,

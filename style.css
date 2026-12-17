@@ -478,6 +478,9 @@ body.advisor-mode main{padding-bottom:38px}
 .team-recovery-row>div{display:flex;flex-direction:column;gap:4px}
 .team-recovery-row span,.team-invite-row span{font:400 11.5px inherit;color:#8A8D95}
 .team-recovery-row code,.team-invite-row code{display:inline-block;padding:3px 8px;border-radius:8px;background:#1b1d23;border:1px solid #2d2f37;color:#D7F56B;font:700 12.5px ui-monospace,monospace}
+.team-account-danger{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid #24262d}
+.team-delete-account-btn{min-height:38px;padding:7px 12px;border-radius:11px;font:650 11.5px inherit}
+.team-auth-error{margin:0;padding:9px 11px;border-radius:11px;background:rgba(229,115,115,.1);border:1px solid rgba(229,115,115,.38);color:#EF9A9A;font:500 11.5px/1.65 inherit}
 .team-invite-btns{display:flex;gap:6px}
 .team-item-head span{font:500 11px inherit;color:#8A8D95}
 .team-welcome-card{border-color:rgba(181,218,50,.45);background:linear-gradient(180deg,rgba(181,218,50,.08),#16171b 55%)}

@@ -2575,3 +2575,87 @@ test('delegated task in_progress flow: picker button, card/advisor badges, and o
   assert.ok(viewHtml.includes('outbox-member-pill in-progress'));
   assert.ok(viewHtml.includes('شروع:'));
 });
+
+test('auth prevents duplicate name with inline recovery guidance, and account deletion confirms via name/recovery while keeping personal S.tasks', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: null,
+      token: null,
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/auth') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body);
+        if (body.displayName === 'ابوالفضل عباسی') {
+          return { ok: false, status: 409, async json() { return { error: 'display_name_taken' }; } };
+        }
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              user: { id: 'u-new', displayName: body.displayName },
+              token: 'tok-new',
+              recoveryCode: 'KRN-NEW1-2222',
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/me') || url.endsWith('/team/delegations')) {
+        return { ok: true, status: 200, async json() { return { teams: [], teammates: [], teamProjects: [], inbox: [], outbox: [] }; } };
+      }
+      if (url.endsWith('/team/account') && opts.method === 'DELETE') {
+        const body = JSON.parse(opts.body);
+        if (body.confirmText !== 'عباسی دوم' && body.confirmText !== 'KRN-NEW1-2222') {
+          return { ok: false, status: 403, async json() { return { error: 'confirmation_mismatch' }; } };
+        }
+        return { ok: true, status: 200, async json() { return { ok: true, deletedUserId: 'u-new' }; } };
+      }
+      return null;
+    },
+  });
+
+  h.eval(`S.tasks = ${JSON.stringify([
+    { id: 55, title: 'کار شخصی من', c: 1, p: 1, s: 1, date: '2026-12-17', done: false, meta: {} },
+  ])}; S.tab = 11; render();`);
+  const nameInput = h.doc.getElementById('team-auth-name');
+  nameInput.value = 'ابوالفضل عباسی';
+  h.doc.getElementById('team-auth-submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.doc.getElementById('team-auth-error'), 'duplicate name shows inline error');
+  assert.match(h.doc.getElementById('team-auth-error').textContent, /کد بازیابی/);
+
+  // Pick a distinct name -> registers successfully
+  h.doc.getElementById('team-auth-name').value = 'عباسی دوم';
+  h.doc.getElementById('team-auth-name').dispatchEvent('input');
+  h.doc.getElementById('team-auth-submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(h.eval('TEAM.token'), 'tok-new');
+
+  // Open account deletion modal
+  const delAcctBtn = h.doc.querySelector('[data-act="deleteAccount"]');
+  assert.ok(delAcctBtn);
+  delAcctBtn.click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  const confirmBtn = pick.querySelector('#outbox-delete-confirm');
+  const confirmInput = pick.querySelector('#delete-account-confirm-input');
+  assert.equal(confirmBtn.disabled, true);
+
+  // Wrong confirmation keeps modal open
+  confirmInput.value = 'اشتباه';
+  confirmInput.dispatchEvent('input');
+  assert.equal(confirmBtn.disabled, false);
+  confirmBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.token'), 'tok-new');
+  assert.equal(pick.classList.contains('show'), true);
+
+  // Valid confirmation deletes account and preserves personal S.tasks
+  confirmInput.value = 'عباسی دوم';
+  confirmInput.dispatchEvent('input');
+  confirmBtn.click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(h.eval('TEAM.token'), null);
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی من');
+});

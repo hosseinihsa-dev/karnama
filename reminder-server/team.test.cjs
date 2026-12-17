@@ -1529,3 +1529,105 @@ test('migration-v4.sql adds started_at without dropping existing delegations', a
   assert.equal(row.started_at, null);
 });
 
+test('POST /team/auth rejects duplicate normalized display names (409) including legacy rows and recovery backfill', async () => {
+  const {api, db} = loadWorker();
+
+  const u1 = await api('/team/auth', {method: 'POST', body: {displayName: 'ابوالفضل عباسی'}});
+  assert.equal(u1.status, 201);
+
+  // Normalized variants: Arabic ي, ZWNJ, multiple spaces -> 409 display_name_taken
+  for (const variant of ['ابوالفضل  عباسی', 'ابوالفضل\u200cعباسى', '  ابوالفضل عباسی ']) {
+    const dup = await api('/team/auth', {method: 'POST', body: {displayName: variant}});
+    assert.equal(dup.status, 409);
+    assert.equal(dup.data.error, 'display_name_taken');
+  }
+
+  // Legacy user with NULL normalized_name is still detected and backfilled
+  const now = '2026-12-01T09:00:00.000Z';
+  db.sqlite.prepare('INSERT INTO users (id, display_name, normalized_name, recovery_hash, created_at) VALUES (?, ?, NULL, ?, ?)')
+    .run('legacy-1', 'سارا رضایی', 'hash-sara', now);
+  const dupLegacy = await api('/team/auth', {method: 'POST', body: {displayName: 'سارا\u200cرضايي'}});
+  assert.equal(dupLegacy.status, 409);
+  assert.equal(dupLegacy.data.error, 'display_name_taken');
+  assert.equal(db.sqlite.prepare('SELECT normalized_name FROM users WHERE id = ?').get('legacy-1').normalized_name, 'سارا رضایی');
+
+  // Recovery code login works cleanly and restores same user
+  const rec = await api('/team/auth', {method: 'POST', body: {recoveryCode: u1.data.recoveryCode}});
+  assert.equal(rec.status, 200);
+  assert.equal(rec.data.user.id, u1.data.user.id);
+});
+
+test('DELETE /team/account verifies confirmation, transfers multi-member teams, cleans solo teams/delegations/tokens, and frees displayName', async () => {
+  const {api, db} = loadWorker();
+  const creator = (await api('/team/auth', {method: 'POST', body: {displayName: 'ابوالفضل عباسی'}})).data;
+  const teammate = (await api('/team/auth', {method: 'POST', body: {displayName: 'فاضلی'}})).data;
+
+  // Multi-member team created by creator -> should transfer ownership to teammate
+  const sharedTeam = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'تیم مشترک'}})).data.team;
+  await api('/team/join', {method: 'POST', token: teammate.token, body: {inviteCode: sharedTeam.inviteCode}});
+  // Solo team created by creator -> should be deleted completely
+  const soloTeam = (await api('/team/teams', {method: 'POST', token: creator.token, body: {name: 'تیم تکی'}})).data.team;
+
+  await api('/team/push', {
+    method: 'POST',
+    token: creator.token,
+    body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/del-acct', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}},
+  });
+  await api('/team/delegations', {
+    method: 'POST',
+    token: creator.token,
+    body: {teamId: sharedTeam.id, toUserId: teammate.user.id, title: 'تسک ارسالی'},
+  });
+  await api('/team/delegations', {
+    method: 'POST',
+    token: teammate.token,
+    body: {teamId: sharedTeam.id, toUserId: creator.user.id, title: 'تسک دریافتی'},
+  });
+
+  // Missing or mismatched confirmText fails safely
+  assert.equal((await api('/team/account', {method: 'DELETE', token: creator.token, body: {}})).status, 400);
+  assert.equal((await api('/team/account', {method: 'DELETE', token: creator.token, body: {confirmText: 'نام اشتباه'}})).status, 403);
+
+  // Confirm with normalized name (or recovery code) deletes account cleanly
+  const delRes = await api('/team/account', {
+    method: 'DELETE',
+    token: creator.token,
+    body: {confirmText: creator.recoveryCode},
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.deletedUserId, creator.user.id);
+
+  // Token invalidated, user/devices/delegations gone, soloTeam gone, sharedTeam transferred with lead granted
+  assert.equal((await api('/team/me', {token: creator.token})).status, 401);
+  assert.equal(db.sqlite.prepare('SELECT id FROM teams WHERE id = ?').get(soloTeam.id), undefined);
+  const transferred = db.sqlite.prepare('SELECT created_by FROM teams WHERE id = ?').get(sharedTeam.id);
+  assert.equal(transferred.created_by, teammate.user.id);
+  const successorMember = db.sqlite.prepare('SELECT is_lead FROM team_members WHERE team_id = ? AND user_id = ?')
+    .get(sharedTeam.id, teammate.user.id);
+  assert.equal(successorMember.is_lead, 1);
+  const remainingDelegations = await api('/team/delegations', {token: teammate.token});
+  assert.equal(remainingDelegations.data.inbox.length, 0);
+  assert.equal(remainingDelegations.data.outbox.length, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS cnt FROM push_devices WHERE user_id = ?').get(creator.user.id).cnt, 0);
+
+  // Freed displayName can now register cleanly again
+  const rereg = await api('/team/auth', {method: 'POST', body: {displayName: 'ابوالفضل عباسی'}});
+  assert.equal(rereg.status, 201);
+  assert.notEqual(rereg.data.user.id, creator.user.id);
+});
+
+test('migration-v5.sql adds normalized_name index without failing on existing duplicate display_names', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  const v4Sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')
+    .replace(/,\r?\n\s*normalized_name TEXT,/, ',')
+    .replace(/CREATE INDEX IF NOT EXISTS idx_users_normalized_name[^\n]*\r?\n?/, '');
+  sqlite.exec(v4Sql);
+  const now = '2026-12-01T10:00:00.000Z';
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u1', 'ابوالفضل عباسی', 'h1', now);
+  sqlite.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)').run('u2', 'ابوالفضل عباسی', 'h2', now);
+
+  sqlite.exec(fs.readFileSync(path.join(__dirname, 'migration-v5.sql'), 'utf8'));
+  const count = sqlite.prepare('SELECT COUNT(*) AS cnt FROM users WHERE display_name = ?').get('ابوالفضل عباسی').cnt;
+  assert.equal(count, 2);
+});
+

@@ -342,6 +342,36 @@ async function teamLeave(teamId) {
   return data;
 }
 
+async function teamDeleteAccount(confirmText) {
+  const confirm = String(confirmText || '').trim();
+  if (!confirm) throw new Error('confirmation_required');
+  const data = await teamRequest('/team/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ confirmText: confirm }),
+  });
+  TEAM = defaultTeamState();
+  lastRegisteredTeamPushSig = '';
+  dirtyCalendarTaskIds.clear();
+  if (typeof S !== 'undefined') {
+    if (Array.isArray(S.tasks)) {
+      let changed = false;
+      for (const t of S.tasks) {
+        if (t?.meta?.teamProject) {
+          delete t.meta.teamProject;
+          changed = true;
+        }
+      }
+      if (changed && typeof save === 'function') save();
+    }
+    S.pendingInvite = '';
+    S.invitePreview = null;
+    S.onboardingGuide = null;
+  }
+  saveTeam();
+  rerenderTeam();
+  return data;
+}
+
 let syncPromise = null;
 
 function ensureTeamSync(maxAgeMs = 5000) {

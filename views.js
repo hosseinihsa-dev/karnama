@@ -112,7 +112,7 @@ function render(){
       else if(a==='planClose'){S.planPreview=false;S.tab=0;render()}
       else if(a==='planApprove'){approvePlan(list);S.planPreview=false;render();toast('برنامه امروز تأیید شد.',2800)}
       else if(a==='goTeams'){S.tab=11;if(typeof ensureTeamSync==='function')ensureTeamSync(0).catch(()=>{});render()}
-      else if(a==='teamAuthMode'){S.teamAuthMode=el.dataset.v||'register';render()}
+      else if(a==='teamAuthMode'){S.teamAuthMode=el.dataset.v||'register';S.teamAuthError='';render()}
       else if(a==='joinPendingInvite'){
         if(typeof teamJoin==='function'&&S.pendingInvite){
           el.disabled=true;
@@ -139,6 +139,7 @@ function render(){
       else if(a==='outboxBatchDelete'){openOutboxBatchDeletePicker(rawId)}
       else if(a==='deleteTeam'){openTeamDeletePicker(el.dataset.team)}
       else if(a==='leaveTeam'){openTeamLeavePicker(el.dataset.team)}
+      else if(a==='deleteAccount'){openDeleteAccountModal()}
       else if(a==='toggleTeamLead'){
         if(typeof teamSetLead==='function'){
           const teamId=el.dataset.team,userId=el.dataset.user,nextLead=el.dataset.lead==='1';
@@ -2863,6 +2864,45 @@ function openTeamLeavePicker(teamId){
   });
 }
 
+function openDeleteAccountModal(){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const userName=String(teamState?.user?.displayName||'').trim();
+  if(!teamState?.token||!userName||typeof teamDeleteAccount!=='function')return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  pkbx.innerHTML=`<h4>حذف دائمی حساب «${esc(userName)}»؟</h4>
+    <p class="clarify-note">با حذف حساب، عضویت شما در تیم‌ها و کارهای ارجاع‌شده پاک می‌شوند. تیم‌هایی که هم‌تیمی دیگری دارند به نفر بعدی منتقل می‌شوند و کارهای شخصی این گوشی دست‌نخورده می‌مانند.</p>
+    <div class="decision-custom">
+      <label for="delete-account-confirm-input">برای تأیید، نام حساب (<b>${esc(userName)}</b>) یا کد بازیابی (KRN-...) را بنویس:</label>
+      <input id="delete-account-confirm-input" class="team-input" placeholder="${esc(userName)}" autocomplete="off">
+    </div>
+    <div class="clarify-actions">
+      <button type="button" id="outbox-delete-cancel">انصراف</button>
+      <button type="button" id="outbox-delete-confirm" disabled>حذف دائمی حساب</button>
+    </div>`;
+  const input=pkbx.querySelector('#delete-account-confirm-input');
+  const confirmBtn=pkbx.querySelector('#outbox-delete-confirm');
+  const syncBtn=()=>{confirmBtn.disabled=!input.value.trim()};
+  input.oninput=syncBtn;
+  pkbx.querySelector('#outbox-delete-cancel').onclick=()=>pk.classList.remove('show');
+  confirmBtn.onclick=()=>{
+    const confirmText=input.value.trim();
+    if(!confirmText)return;
+    confirmBtn.disabled=true;
+    Promise.resolve(teamDeleteAccount(confirmText)).then(()=>{
+      S.teamAuthError='';
+      pk.classList.remove('show');
+      toast('حساب کاربری با موفقیت حذف شد.',3500);
+    }).catch(err=>{
+      syncBtn();
+      const msg=(err?.code==='confirmation_mismatch'||err?.code==='confirmation_required')
+        ?'عبارت واردشده با نام حساب یا کد بازیابی مطابقت ندارد.'
+        :'حذف حساب انجام نشد؛ اتصال را بررسی کن.';
+      toast(msg,4200);
+    });
+  };
+  pk.classList.add('show');
+}
+
 function teamManageView(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const header=`<div class="tasks-head"><div><span>همکاری تیمی</span><h2>تیم‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">همگام‌سازی</button>':''}</div>`;
@@ -2896,6 +2936,7 @@ function teamManageView(){
           <p class="team-note">برای پیوستن به این تیم، فقط اسمت را بنویس و دکمه را بزن:</p>
           <div class="team-form">
             <label class="field"><span>نام نمایشی شما</span><input id="team-auth-name" placeholder="مثلاً علی کریمی"></label>
+            ${S.teamAuthError?`<p id="team-auth-error" class="team-auth-error">${esc(S.teamAuthError)}</p>`:''}
             <button type="button" id="team-auth-submit" class="team-primary">ورود و پیوستن به تیم</button>
             <button type="button" class="team-link-btn" data-act="teamAuthMode" data-v="recover" data-id="0">قبلاً حساب داشته‌ام (ورود با کد بازیابی)</button>
           </div>
@@ -2912,8 +2953,10 @@ function teamManageView(){
         <div class="team-form">
           ${mode==='register'
             ? `<label class="field"><span>نام نمایشی شما</span><input id="team-auth-name" placeholder="مثلاً علی کریمی"></label>
+               ${S.teamAuthError?`<p id="team-auth-error" class="team-auth-error">${esc(S.teamAuthError)}</p><button type="button" class="team-link-btn" data-act="teamAuthMode" data-v="recover" data-id="0">ورود با کد بازیابی</button>`:''}
                <button type="button" id="team-auth-submit" class="team-primary">ساخت حساب تیمی</button>`
             : `<label class="field"><span>کد بازیابی</span><input id="team-auth-recovery" dir="ltr" placeholder="مثلاً KRN-ABCD-1234"></label>
+               ${S.teamAuthError?`<p id="team-auth-error" class="team-auth-error">${esc(S.teamAuthError)}</p>`:''}
                <button type="button" id="team-auth-submit" class="team-primary">ورود با کد بازیابی</button>`}
         </div>
       </div>`;
@@ -2963,6 +3006,9 @@ function teamManageView(){
     <div class="team-recovery-row">
       <div><span>کد بازیابی (برای اتصال دستگاه دیگر)</span><code id="team-recovery-code" dir="ltr">${esc(teamState.recoveryCode||'—')}</code></div>
       ${teamState.recoveryCode?`<button type="button" class="b-nu" data-act="copyText" data-copy="${esc(teamState.recoveryCode)}" data-id="0">کپی کد</button>`:''}
+    </div>
+    <div class="team-account-danger">
+      <button type="button" class="b-drop team-delete-account-btn" data-act="deleteAccount" data-id="0">حذف حساب کاربری</button>
     </div>
   </section>`;
   const createCard=`<section class="team-card">
@@ -3040,6 +3086,17 @@ function bindTeamViewEvents(v){
   }
   const authBtn=v.querySelector('#team-auth-submit');
   if(authBtn){
+    const nameEl=v.querySelector('#team-auth-name');
+    const recEl=v.querySelector('#team-auth-recovery');
+    const clearErr=()=>{
+      if(S.teamAuthError){
+        S.teamAuthError='';
+        const errEl=v.querySelector('#team-auth-error');
+        if(errEl)errEl.remove();
+      }
+    };
+    if(nameEl)nameEl.oninput=clearErr;
+    if(recEl)recEl.oninput=clearErr;
     authBtn.onclick=()=>{
       if(typeof teamAuth!=='function')return;
       const nameInput=v.querySelector('#team-auth-name');
@@ -3047,6 +3104,7 @@ function bindTeamViewEvents(v){
       const displayName=nameInput?nameInput.value.trim():'';
       const recoveryCode=recInput?recInput.value.trim():'';
       if(!recoveryCode&&!displayName){toast('نام نمایشی یا کد بازیابی را وارد کن.',2800);return}
+      S.teamAuthError='';
       authBtn.disabled=true;
       Promise.resolve(teamAuth(displayName,recoveryCode)).then(async()=>{
         if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
@@ -3076,8 +3134,14 @@ function bindTeamViewEvents(v){
         authBtn.disabled=false;
         const msg=err?.message==='team_unavailable_file_protocol'
           ?'بخش تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
-          :(err?.code==='invalid_recovery_code'?'کد بازیابی معتبر نیست.':'ورود یا ساخت حساب انجام نشد؛ اتصال را بررسی کن.');
-        toast(msg,4000);
+          :(err?.code==='display_name_taken'
+            ?'این نام قبلاً ثبت شده است؛ اگر حساب خودت است با «کد بازیابی» وارد شو یا نام دیگری بنویس.'
+            :(err?.code==='invalid_recovery_code'?'کد بازیابی معتبر نیست.':'ورود یا ساخت حساب انجام نشد؛ اتصال را بررسی کن.'));
+        if(err?.code==='display_name_taken'||err?.code==='invalid_recovery_code'){
+          S.teamAuthError=msg;
+          render();
+        }
+        toast(msg,5000);
       });
     };
   }

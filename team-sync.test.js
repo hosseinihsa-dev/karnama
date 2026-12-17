@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v119 cache and handles team-joined + delegation-in-progress push payloads + team-sync broadcast', async () => {
+test('sw.js uses karnama-v120 cache and handles team-joined + delegation-in-progress push payloads + team-sync broadcast', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v119 cache and handles team-joined + delegation-in-prog
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v119');
+  assert.equal(vm.runInContext('C', context), 'karnama-v120');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=119'));
-  assert.equal(files.some(f => f.includes('v=118')), false);
+  assert.ok(files.some(f => f === './team.js?v=120'));
+  assert.equal(files.some(f => f.includes('v=119')), false);
 
   let completion;
   handlers.push({
@@ -1579,4 +1579,39 @@ test('setDelegatedStatus optimistically updates in_progress + startedAt and roll
   await assert.rejects(() => h.context.setDelegatedStatus('del-d-10', 'pending'));
   assert.equal(h.eval(`TEAM.inbox[0].status`), 'in_progress');
   assert.equal(h.eval(`TEAM.inbox[0].startedAt`), '2026-12-17T10:15:00.000Z');
+});
+
+test('teamDeleteAccount sends DELETE /team/account, resets TEAM state, and keeps personal S.tasks intact', async () => {
+  const calls = [];
+  const h = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null });
+      return { ok: true, status: 200, async json() { return { ok: true, deletedUserId: 'u1' }; } };
+    },
+  });
+  h.eval(`S.tasks = ${JSON.stringify([
+    { id: 101, title: 'کار شخصی با پروژه تیمی', c: 4, p: 1, s: 1, date: '2026-12-17', done: false, meta: { teamProject: { id: 'p1', teamId: 't1', name: 'آلفا' } } },
+  ])}; Object.assign(TEAM, ${JSON.stringify({
+    user: { id: 'u1', displayName: 'ابوالفضل عباسی' },
+    token: 'tok-1',
+    recoveryCode: 'KRN-AAAA-1111',
+    teams: [{ id: 't1', name: 'AI' }],
+    inbox: [{ id: 'd1', teamId: 't1', title: 'کار تیمی' }],
+    outbox: [{ id: 'o1', teamId: 't1', title: 'ارجاع' }],
+    teamProjects: [{ id: 'p1', teamId: 't1', name: 'آلفا' }],
+  })});`);
+
+  await assert.rejects(() => h.context.teamDeleteAccount('   '));
+  await h.context.teamDeleteAccount('ابوالفضل عباسی');
+
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith('/team/account'));
+  assert.equal(calls[0].method, 'DELETE');
+  assert.deepEqual(calls[0].body, { confirmText: 'ابوالفضل عباسی' });
+  assert.equal(h.eval('TEAM.token'), null);
+  assert.equal(h.eval('TEAM.user'), null);
+  assert.equal(h.eval('TEAM.teams.length'), 0);
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی با پروژه تیمی');
+  assert.equal(h.eval('Boolean(S.tasks[0].meta.teamProject)'), false);
 });

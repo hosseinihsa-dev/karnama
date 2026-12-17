@@ -95,6 +95,16 @@ function randomCode(length = 8) {
   return Array.from(bytes, b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
 }
 
+function normalizeDisplayName(name) {
+  return String(name || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u200c\u200f\s]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function formatDelegation(row) {
   return {
     id: row.id,
@@ -221,9 +231,16 @@ async function handleTeamAuth(request, db) {
 
   if (typeof body.recoveryCode === 'string' && body.recoveryCode.trim()) {
     const recoveryHash = await sha256Hex(body.recoveryCode.trim().toUpperCase());
-    const user = await db.prepare('SELECT id, display_name, created_at FROM users WHERE recovery_hash = ?')
+    const user = await db.prepare('SELECT id, display_name, normalized_name, created_at FROM users WHERE recovery_hash = ?')
       .bind(recoveryHash).first();
     if (!user) return json({error: 'invalid_recovery_code'}, 401);
+    if (!user.normalized_name) {
+      const normalized = normalizeDisplayName(user.display_name);
+      if (normalized) {
+        await db.prepare('UPDATE users SET normalized_name = ? WHERE id = ? AND normalized_name IS NULL')
+          .bind(normalized, user.id).run();
+      }
+    }
     const token = randomHex(32);
     const tokenHash = await sha256Hex(token);
     await db.prepare('INSERT INTO user_tokens (token_hash, user_id, label, created_at) VALUES (?, ?, ?, ?)')
@@ -232,7 +249,22 @@ async function handleTeamAuth(request, db) {
   }
 
   const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-  if (!displayName || displayName.length > 60) return json({error: 'invalid_display_name'}, 400);
+  const normalizedName = normalizeDisplayName(displayName);
+  if (!displayName || !normalizedName || displayName.length > 60) return json({error: 'invalid_display_name'}, 400);
+
+  const existingIndexed = await db.prepare('SELECT id FROM users WHERE normalized_name = ? LIMIT 1')
+    .bind(normalizedName).first();
+  if (existingIndexed) return json({error: 'display_name_taken'}, 409);
+
+  const {results: legacyUsers} = await db.prepare('SELECT id, display_name FROM users WHERE normalized_name IS NULL')
+    .all();
+  for (const legacy of legacyUsers || []) {
+    if (normalizeDisplayName(legacy.display_name) === normalizedName) {
+      await db.prepare('UPDATE users SET normalized_name = ? WHERE id = ? AND normalized_name IS NULL')
+        .bind(normalizedName, legacy.id).run();
+      return json({error: 'display_name_taken'}, 409);
+    }
+  }
 
   const userId = crypto.randomUUID();
   const rawCode = randomCode(8);
@@ -241,8 +273,8 @@ async function handleTeamAuth(request, db) {
   const token = randomHex(32);
   const tokenHash = await sha256Hex(token);
 
-  await db.prepare('INSERT INTO users (id, display_name, recovery_hash, created_at) VALUES (?, ?, ?, ?)')
-    .bind(userId, displayName, recoveryHash, now).run();
+  await db.prepare('INSERT INTO users (id, display_name, normalized_name, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(userId, displayName, normalizedName, recoveryHash, now).run();
   await db.prepare('INSERT INTO user_tokens (token_hash, user_id, label, created_at) VALUES (?, ?, ?, ?)')
     .bind(tokenHash, userId, label, now).run();
 
@@ -415,6 +447,79 @@ async function handleTeamLeave(request, db, env, user, teamId) {
   await Promise.allSettled(received.map(r => deleteDelegationCalendarEvent(db, env, user.id, r.id)));
 
   return json({ok: true, leftTeamId: teamId});
+}
+
+async function handleTeamAccount(request, db, env, user) {
+  if (request.method !== 'DELETE') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const confirmRaw = typeof parsed.data?.confirmText === 'string' ? parsed.data.confirmText.trim() : '';
+  if (!confirmRaw) return json({error: 'confirmation_required'}, 400);
+
+  const userRow = await db.prepare('SELECT id, display_name, recovery_hash FROM users WHERE id = ?')
+    .bind(user.id).first();
+  if (!userRow) return json({error: 'not_found'}, 404);
+
+  const matchesName = normalizeDisplayName(confirmRaw) === normalizeDisplayName(userRow.display_name);
+  const matchesRecovery = (await sha256Hex(confirmRaw.toUpperCase())) === userRow.recovery_hash;
+  if (!matchesName && !matchesRecovery) return json({error: 'confirmation_mismatch'}, 403);
+
+  const calendarCleanups = [];
+  const {results: ownedTeams} = await db.prepare('SELECT id FROM teams WHERE created_by = ?')
+    .bind(user.id).all();
+  for (const team of ownedTeams || []) {
+    const {results: otherMembers} = await db.prepare(
+      'SELECT user_id, is_lead FROM team_members WHERE team_id = ? AND user_id != ? ORDER BY is_lead DESC, joined_at ASC'
+    ).bind(team.id, user.id).all();
+    if (otherMembers && otherMembers.length > 0) {
+      const successor = otherMembers[0];
+      await db.prepare('UPDATE teams SET created_by = ? WHERE id = ?').bind(successor.user_id, team.id).run();
+      if (!otherMembers.some(m => Number(m.is_lead) === 1)) {
+        await db.prepare('UPDATE team_members SET is_lead = 1 WHERE team_id = ? AND user_id = ?')
+          .bind(team.id, successor.user_id).run();
+      }
+    } else {
+      const {results: teamDelegations} = await db.prepare('SELECT id, to_user_id FROM delegated_tasks WHERE team_id = ?')
+        .bind(team.id).all();
+      for (const td of teamDelegations || []) {
+        if (td.to_user_id && td.to_user_id !== user.id) {
+          calendarCleanups.push({userId: td.to_user_id, id: td.id});
+        }
+      }
+      await db.prepare('DELETE FROM delegated_tasks WHERE team_id = ?').bind(team.id).run();
+      await db.prepare('DELETE FROM team_projects WHERE team_id = ?').bind(team.id).run();
+      await db.prepare('DELETE FROM team_members WHERE team_id = ?').bind(team.id).run();
+      await db.prepare('DELETE FROM teams WHERE id = ?').bind(team.id).run();
+    }
+  }
+
+  const {results: userDelegations} = await db.prepare(
+    'SELECT id, to_user_id FROM delegated_tasks WHERE to_user_id = ? OR from_user_id = ?'
+  ).bind(user.id, user.id).all();
+  for (const d of userDelegations || []) {
+    if (d.to_user_id && d.to_user_id !== user.id) {
+      calendarCleanups.push({userId: d.to_user_id, id: d.id});
+    }
+  }
+  await db.prepare('DELETE FROM delegated_tasks WHERE to_user_id = ? OR from_user_id = ?')
+    .bind(user.id, user.id).run();
+  await db.prepare('DELETE FROM team_members WHERE user_id = ?').bind(user.id).run();
+
+  const conn = await getCalendarConnection(db, user.id);
+  if (conn?.refresh_token) {
+    try {
+      const rt = await decryptCalendarSecret(conn.refresh_token, env);
+      await fetch(`${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(rt)}`, {method: 'POST'}).catch(() => {});
+    } catch {}
+  }
+  await db.prepare('DELETE FROM calendar_event_map WHERE user_id = ?').bind(user.id).run();
+  await db.prepare('DELETE FROM calendar_connections WHERE user_id = ?').bind(user.id).run();
+  await db.prepare('DELETE FROM push_devices WHERE user_id = ?').bind(user.id).run();
+  await db.prepare('DELETE FROM user_tokens WHERE user_id = ?').bind(user.id).run();
+  await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+
+  await Promise.allSettled(calendarCleanups.map(c => deleteDelegationCalendarEvent(db, env, c.userId, c.id)));
+  return json({ok: true, deletedUserId: user.id});
 }
 
 async function handleTeamMemberUpdate(request, db, user, teamId, targetUserId) {
@@ -999,6 +1104,7 @@ async function handleTeamRequest(request, env, path) {
   if (!user) return json({error: 'unauthorized'}, 401);
 
   if (path === '/team/me') return handleTeamMe(request, db, user);
+  if (path === '/team/account') return handleTeamAccount(request, db, env, user);
   if (path === '/team/teams') return handleTeamCreate(request, db, user);
 
   const teamLeaveMatch = /^\/team\/teams\/([^/]+)\/members\/me$/.exec(path);
