@@ -392,6 +392,9 @@ function createUiHarness({ locationSearch = '', initialTeam = null, fetchImpl = 
   if (extraContext?.navigator) {
     Object.assign(context.navigator, extraContext.navigator);
   }
+  if (extraContext?.SpeechRecognition) {
+    context.window.SpeechRecognition = extraContext.SpeechRecognition;
+  }
   context.window.document = doc;
 
   const scripts = ['core.js', 'memory.js', 'behavior.js', 'study.js', 'graph.js', 'decision.js', 'clarify.js', 'team.js'];
@@ -3241,4 +3244,44 @@ test('pairwise daily priority comparison excludes timed/blocked tasks, supports 
   const ranks = html => [...html.matchAll(/class="rank[^"]*">([^<]+)<\/span>/g)].map(m => m[1]);
   assert.deepEqual(ranks(todayPart), ['۰۲', '۰۳', '۰۴', '۰۵', '۰۶'], 'today should be strictly sequential with zero duplicates');
   assert.deepEqual(ranks(tomorrowPart), ['۰۱'], 'tomorrow must restart cleanly at ۰۱');
+});
+
+test('clearing draft manually after voice recording prevents old transcript from prepending to next recording', async () => {
+  const sessions = [];
+  class FakeSpeechRecognition {
+    start() { sessions.push(this); }
+    stop() { if (this.onend) this.onend(); }
+    abort() {}
+  }
+  const h = createUiHarness({
+    extraContext: {
+      SpeechRecognition: FakeSpeechRecognition,
+    },
+  });
+  h.eval('openSheet();');
+  const mic = h.doc.getElementById('voice-input');
+  const draft = h.doc.getElementById('draft');
+
+  // 1. First recording populates draft and extracted time
+  mic.click();
+  const s1 = sessions.at(-1);
+  s1.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'تماس با علی ساعت ۱۵' }], { isFinal: true })] });
+  mic.click();
+  assert.equal(draft.value, 'تماس با علی');
+  assert.equal(h.eval('S.pv.time'), '15:00');
+  assert.ok(h.eval('S.sheetRawInput').includes('تماس با علی'));
+
+  // 2. User manually clears draft
+  draft.value = '';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetRawInput'), '');
+  assert.equal(h.eval('S.pv.time'), null);
+
+  // 3. Second recording must NOT prepend the old transcript
+  mic.click();
+  const s2 = sessions.at(-1);
+  s2.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'ارسال گزارش مالی' }], { isFinal: true })] });
+  mic.click();
+  assert.equal(draft.value, 'ارسال گزارش مالی');
+  assert.equal(h.eval('S.pv.time'), null);
 });

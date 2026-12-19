@@ -1386,17 +1386,41 @@ if(noteToggle)noteToggle.onclick=()=>{
 if(noteEl)noteEl.addEventListener('input',()=>{
   S.sheetNoteManual=true;
   const hasVal=Boolean((noteEl.value||'').trim());
+  if(!hasVal&&!dr.value.trim()){
+    S.sheetRawInput='';
+    S.sheetVoiceSplitDone=false;
+    S.sheetTitleEdited=false;
+    S.sheetAiSeq=(S.sheetAiSeq||0)+1;
+    setAiSplitStatus('');
+  }
   if(noteToggle){noteToggle.hidden=hasVal;noteToggle.textContent=hasVal?'':'بستن یادداشت'}
 });
 if(aiSplitBtn)aiSplitBtn.onclick=()=>{
-  const raw=[S.sheetRawInput||dr.value.trim(),noteEl?.value?.trim()].filter(Boolean).join(' ').trim();
+  const raw=[(!S.sheetTitleEdited&&dr.value.trim()&&S.sheetRawInput)||dr.value.trim(),noteEl?.value?.trim()].filter(Boolean).join(' ').trim();
   if(raw)applyTranscriptSplit(raw,{useAi:true,lockMetadata:true});
 };
 dr.addEventListener('input',()=>{
+  const val=dr.value||'';
+  const trimmed=val.trim();
+  const hasNote=Boolean((noteEl?.value||'').trim());
+  S.sheetRawInput='';
+  if(!trimmed){
+    S.sheetVoiceSplitDone=false;
+    S.sheetAiSeq=(S.sheetAiSeq||0)+1;
+    setAiSplitStatus('');
+    if(!hasNote){
+      S.sheetTitleEdited=false;
+      S.sheetNoteManual=false;
+      if(!S.edit&&!S.editOutbox)S.pv=null;
+    }else{
+      S.sheetTitleEdited=true;
+    }
+    updatePv();
+    return;
+  }
   S.sheetTitleEdited=true;
   if(S.sheetVoiceSplitDone&&S.pv&&!S.pv.touched)S.pv.touched=true;
   if(!S.edit&&!S.editOutbox&&!S.sheetVoiceSplitDone&&!S.sheetNoteManual){
-    const val=dr.value||'';
     if(/\r?\n/.test(val)||/\s(?:نکته(?:\s*اینکه)?|توضیح(?:\s*اینکه)?|توضیحات|ضمناً|ضمنا|راستی|یادت\s*نره(?:\s*که)?|فراموش\s*نکن(?:\s*که)?|جزئیات)\s*[:：]\s*\S/.test(val)){
       applyTranscriptSplit(val,{useAi:false,lockMetadata:true});
       return;
@@ -1573,7 +1597,12 @@ if(mic){
         return;
       }
       if(recognition)return;
-      const seedRaw=(typeof S!=='undefined'&&S.sheetRawInput)||[dr?.value?.trim(),(typeof noteEl!=='undefined'&&noteEl?.value?.trim())||''].filter(Boolean).join(' ');
+      const draftVal=dr?.value?.trim()||'';
+      const noteVal=(typeof noteEl!=='undefined'&&noteEl?.value?.trim())||'';
+      const seedRaw=(typeof S!=='undefined'&&!S.sheetTitleEdited&&draftVal&&S.sheetRawInput)
+        ? S.sheetRawInput
+        : [draftVal,noteVal].filter(Boolean).join(' ');
+      if(!seedRaw&&typeof S!=='undefined'){S.sheetRawInput='';S.sheetVoiceSplitDone=false}
       voiceTranscript=seedRaw;
       if(canMedia&&(forceMedia||!SpeechRecognition)){
         startMedia(seedRaw);
