@@ -3906,4 +3906,5 @@ if (androidReminders && REMINDER_SERVICE_URL) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
   window.addEventListener('storage', event => { if (event.key === KEY) sync(); });
 }
+{const appSplash=document.getElementById('app-splash');if(appSplash&&typeof setTimeout==='function'){setTimeout(()=>appSplash.classList?.add('hide'),550);setTimeout(()=>appSplash.remove?.(),950)}}
 render();
