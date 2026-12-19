@@ -107,7 +107,7 @@ with sync_playwright() as playwright:
         unassigned = show_project(page, 'بدون پروژه')
         check_order(unassigned, ['2026-11-29','2026-12-23'])
         check_date(unassigned.nth(1), '2026-12-23', 'چهارشنبه ۲ دی ۱۴۰۵')
-        expect(unassigned.nth(1).locator('.chips').get_by_text('صبح',exact=True)).to_be_visible()
+        expect(unassigned.nth(1).locator('.chips').get_by_text('صبح',exact=True)).to_have_count(0)
         check_review_only(page, unassigned.nth(1), 'انجام‌نشده')
         assert page.evaluate("localStorage.getItem('karnama.v1')") == storage
         assert page.evaluate('JSON.stringify(S.tasks)') == page.evaluate("JSON.stringify(JSON.parse(localStorage.getItem('karnama.v1')).tasks)")

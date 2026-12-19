@@ -880,7 +880,7 @@ function dayList(d){
   if(!dt.length)return h;
   return h+'<div class="list">'+dt.map(t=>`<div class="drow"><span class="acc" style="background:${col(CATS[t.c].h)}"></span>
     <div style="flex:1;min-width:0" data-act="edit" data-id="${t.id}"><div class="t">${esc(t.title)}</div>
-    <div class="m">${taskDomainLabel(t)} · ${t.time?fa(t.time):SLOTS[t.s]} · ${PRI[t.p]}${t.rep?' · '+repLabel(t):''}</div></div></div>`).join('')+'</div>';
+    <div class="m">${taskDomainLabel(t)}${t.time?' · '+fa(t.time):''} · ${PRI[t.p]}${t.rep?' · '+repLabel(t):''}</div></div></div>`).join('')+'</div>';
 }
 
 function weekView(){
@@ -2231,7 +2231,7 @@ function collectPrerequisiteCandidates(targetTask){
     if(linkedKeys.has(key))continue;
     if(typeof wouldCreatePrerequisiteCycle==='function'&&wouldCreatePrerequisiteCycle(targetTask.id,link))continue;
     const who=x.meta?.delegated?`از طرف ${x.meta.delegated.fromName||'هم‌تیمی'} · `:'';
-    const when=`${dlabel(x.date)} · ${x.time?fa(x.time):SLOTS[x.s]}`;
+    const when=`${dlabel(x.date)}${x.time?' · '+fa(x.time):''}`;
     candidates.push({link,title:x.title,subtitle:who+when});
   }
   if(S.space==='work'&&typeof TEAM!=='undefined'&&Array.isArray(TEAM?.outbox)){
@@ -2345,7 +2345,7 @@ function openPrerequisitePicker(targetId,options={}){
 function delegatedTaskPicker(t){
   const d=t?.meta?.delegated;if(!d)return;
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
-  const when=`${dlabel(t.date)} · ${t.time?fa(t.time):SLOTS[t.s]}`;
+  const when=`${dlabel(t.date)}${t.time?' · '+fa(t.time):''}`;
   const hasReschedule=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
   const resText=hasReschedule
     ? `<div class="delegated-reschedule-info"><b>پیشنهاد تغییر زمان ارسال‌شده:</b> ${d.rescheduleDate?dlabel(d.rescheduleDate):''}${d.rescheduleTime?' · ساعت '+fa(d.rescheduleTime):''}${d.rescheduleNote?` — ${esc(d.rescheduleNote)}`:''}</div>`
@@ -2764,7 +2764,7 @@ function saveTaskFromSheet(){
   closeSheet();S.tab=0;S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
   if(parentForPrereq)toast('پیش‌نیاز ثبت شد و کار اصلی تا انجام آن کنار گذاشته شد.',3800);
   else if(entry)setTimeout(()=>clarificationPicker(newTask,question,entry),80);
-  else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl} ${g.time?fa(g.time):SLOTS[g.s]}`);
+  else toast(`کار ثبت شد${g.rep?' · '+repLabel(g)+(g.until?' تا '+fa(jdate(g.until)):''):''} · پیشنهاد: ${dl}${g.time?' '+fa(g.time):''}`);
 };
 
 document.getElementById('sh-del').onclick=()=>{
@@ -3110,7 +3110,7 @@ function outboxView(){
   const isEntryDone=e=>e.kind==='batch'?e.items.every(m=>m.status==='done'):e.item.status==='done';
   const pending=entries.filter(e=>!isEntryDone(e));
   const done=entries.filter(isEntryDone);
-  const whenText=d=>`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):(Number.isInteger(d.slot)?' · '+SLOTS[d.slot]:'')}`;
+  const whenText=d=>`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):''}`;
   const startedLabel=d=>{
     if(!d?.startedAt)return '';
     const dt=new Date(d.startedAt);
