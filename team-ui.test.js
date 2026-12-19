@@ -2947,6 +2947,7 @@ test('editing outbox delegation allows clicking team chip or خودم هم هس�
   const pick = h.doc.getElementById('pick');
   assert.equal(pick.classList.contains('show'), true);
   pick.querySelector('#outbox-target-self').click();
+  pick.querySelector('#outbox-target-confirm').click();
   assert.equal(h.eval('S.sheetIncludeSelf'), true);
   assert.equal(h.doc.querySelector('#pvchips [data-f="includeSelf"]').getAttribute('aria-pressed'), 'true');
 
@@ -2967,4 +2968,123 @@ test('editing outbox delegation allows clicking team chip or خودم هم هس�
   await new Promise(r => setTimeout(r, 20));
   assert.equal(h.eval('S.tasks.length'), 1);
   assert.equal(h.eval('S.tasks[0].time'), '16:00');
+});
+
+test('editing single delegation allows adding another teammate from the same team', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{
+        id: 't1',
+        name: 'مدیریت',
+        createdBy: 'u1',
+        members: [
+          { userId: 'u1', displayName: 'مدیر' },
+          { userId: 'u2', displayName: 'رضا اسدی' },
+          { userId: 'u3', displayName: 'محمد' },
+        ],
+      }],
+      teammates: [
+        { userId: 'u2', displayName: 'رضا اسدی', teamId: 't1', teamName: 'مدیریت' },
+        { userId: 'u3', displayName: 'محمد', teamId: 't1', teamName: 'مدیریت' },
+      ],
+      inbox: [],
+      outbox: [{
+        id: 'out-reza-1',
+        teamId: 't1',
+        teamName: 'مدیریت',
+        fromUserId: 'u1',
+        fromName: 'مدیر',
+        toUserId: 'u2',
+        toName: 'رضا اسدی',
+        title: 'جلسه هفتگی',
+        note: '',
+        date: '2026-12-20',
+        time: '11:00',
+        slot: 0,
+        priority: 2,
+        status: 'pending',
+      }],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations/out-reza-1') && opts.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-reza-1',
+                teamId: 't1',
+                teamName: 'مدیریت',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: 'u2',
+                toName: 'رضا اسدی',
+                title: 'جلسه هفتگی',
+                note: '',
+                date: '2026-12-20',
+                time: '11:00',
+                slot: 0,
+                priority: 2,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-mohammad-2',
+                teamId: 't1',
+                teamName: 'مدیریت',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: body.toUserId,
+                toName: 'محمد',
+                title: body.title,
+                note: body.note || '',
+                date: body.date,
+                time: body.time,
+                slot: body.slot,
+                priority: body.priority,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-reza-1"]').click();
+
+  h.doc.querySelector('#pvchips [data-f="outboxTarget"]').click();
+  const pick = h.doc.getElementById('pick');
+  assert.ok(pick.querySelector('[data-outbox-add-user="u3"]'), 'should list محمد as addable teammate');
+  assert.equal(pick.querySelector('[data-outbox-add-user="u2"]'), null, 'existing recipient رضا اسدی should not be in addable list');
+
+  pick.querySelector('[data-outbox-add-user="u3"]').click();
+  pick.querySelector('#outbox-target-confirm').click();
+  assert.ok(h.doc.querySelector('#pvchips [data-f="outboxTarget"]').textContent.includes('رضا اسدی + ۱ نفر'));
+
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+
+  const postReq = h.requests.find(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
+  assert.ok(postReq, 'should POST new delegation for محمد');
+  assert.equal(postReq.body.toUserId, 'u3');
+  assert.equal(postReq.body.title, 'جلسه هفتگی');
+  assert.equal(h.eval('TEAM.outbox.length'), 2);
+  assert.ok(h.doc.getElementById('toast').textContent.includes('ارسال شد'));
 });

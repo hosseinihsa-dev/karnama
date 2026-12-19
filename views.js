@@ -1241,9 +1241,12 @@ function updatePv(){
       includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${S.sheetIncludeSelf}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
     }
   }else if(isEditingOutbox){
+    const extraCount=Array.isArray(S.editOutbox.extraRecipientIds)?S.editOutbox.extraRecipientIds.length:0;
     const targetLabel=S.editOutbox.kind==='batch'
-      ? `تیم ${esc(teamTitleName(S.editOutbox.teamName||'تیم'))} · ${fa(S.editOutbox.count||0)} نفر`
-      : `${esc(S.editOutbox.toName||'هم‌تیمی')} (${esc(teamTitleName(S.editOutbox.teamName||'تیم'))})`;
+      ? `تیم ${esc(teamTitleName(S.editOutbox.teamName||'تیم'))} · ${fa((S.editOutbox.count||0)+extraCount)} نفر`
+      : extraCount>0
+        ? `${esc(S.editOutbox.toName||'هم‌تیمی')} + ${fa(extraCount)} نفر`
+        : `${esc(S.editOutbox.toName||'هم‌تیمی')} (${esc(teamTitleName(S.editOutbox.teamName||'تیم'))})`;
     assigneeChip=`<button type="button" class="chip c-inf sheet-assignee-on" data-f="outboxTarget">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${targetLabel}</span></button>`;
     includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${Boolean(S.sheetIncludeSelf)}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
   }
@@ -2478,12 +2481,34 @@ function saveTaskFromSheet(){
       patch.projectId=scopedTp?.id||null;
     }
     const wantSelf=Boolean(S.sheetIncludeSelf);
+    const extraUserIds=Array.isArray(edit.extraRecipientIds)?edit.extraRecipientIds.filter(Boolean):[];
     const saveOp=edit.kind==='batch'
       ? (typeof updateDelegationBatch==='function'?updateDelegationBatch(edit.batchId,patch):null)
       : (typeof updateDelegation==='function'?updateDelegation(edit.id,patch):null);
     if(!saveOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
     sb.disabled=true;
-    return Promise.resolve(saveOp).then(()=>{
+    return Promise.resolve(saveOp).then(async()=>{
+      let addedCount=0;
+      if(extraUserIds.length&&typeof createTeamDelegation==='function'){
+        try{
+          await createTeamDelegation({
+            teamId:edit.teamId,
+            userIds:extraUserIds,
+            projectId:scopedTp?.id||null,
+            teamProject:scopedTp,
+            includeSelf:false,
+            title:ttl,
+            note:finalNote,
+            date:g.date,
+            time:g.time||null,
+            slot:patch.slot,
+            priority:g.p,
+          });
+          addedCount=extraUserIds.length;
+        }catch{
+          toast('ویرایش ذخیره شد، اما ارسال برای هم‌تیمی‌های جدید انجام نشد.',4500);
+        }
+      }
       let addedSelf=false;
       if(wantSelf&&Array.isArray(S.tasks)){
         const existingSelf=edit.selfTaskId!=null?S.tasks.find(t=>String(t.id)===String(edit.selfTaskId)):null;
@@ -2513,8 +2538,15 @@ function saveTaskFromSheet(){
       S.editOutbox=null;
       resetSheetAssigneeState(false);
       closeSheet();S.pv=null;S.sheetTeamProject=null;clearSheetDraft();render();
-      const baseMsg=edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد.':'ارجاع به‌روزرسانی شد.';
-      toast(addedSelf?baseMsg.replace('.',' و به کارهای خودت هم اضافه شد.'):baseMsg,3200);
+      if(addedCount&&addedSelf){
+        toast(`ارجاع به‌روزرسانی شد و برای ${fa(addedCount)} نفر جدید و خودت هم ثبت شد.`,3600);
+      }else if(addedCount){
+        toast(`ارجاع به‌روزرسانی شد و برای ${fa(addedCount)} هم‌تیمی جدید هم ارسال شد.`,3600);
+      }else if(addedSelf){
+        toast((edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد':'ارجاع به‌روزرسانی شد')+' و به کارهای خودت هم اضافه شد.',3400);
+      }else{
+        toast(edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد.':'ارجاع به‌روزرسانی شد.',3000);
+      }
     }).catch(()=>{
       sb.disabled=false;
       toast('ذخیره تغییرات انجام نشد؛ اتصال را بررسی کن.',4000);
@@ -2957,27 +2989,74 @@ function applyOutboxReschedule(rawId,btn){
 function openOutboxTargetPicker(){
   const edit=S.editOutbox;if(!edit)return;
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
-  const who=edit.kind==='batch'
-    ? `تیم ${esc(teamTitleName(edit.teamName||'تیم'))} (${fa(edit.count||0)} نفر)`
-    : `${esc(edit.toName||'هم‌تیمی')} (${esc(teamTitleName(edit.teamName||'تیم'))})`;
-  const selfOn=Boolean(S.sheetIncludeSelf);
-  pkbx.innerHTML=`<div class="clarify-kicker">مخاطب ارجاع</div>
-    <h4>${who}</h4>
-    <div class="clarify-note">برای اضافه کردن این کار به فهرست کارهای خودت، گزینه «خودم هم هستم» را فعال کن و سپس «ذخیره‌ی تغییرات» را بزن.</div>
-    <button type="button" class="op ${selfOn?'on':''}" id="outbox-target-self">${selfOn?'✓ خودم هم هستم':'+ خودم هم هستم (افزودن به کارهای من)'}</button>
-    <button type="button" class="op" id="outbox-target-close">بستن</button>`;
-  pkbx.querySelector('#outbox-target-self').onclick=()=>{
-    S.sheetIncludeSelf=!S.sheetIncludeSelf;
-    S.sheetIncludeSelfManual=true;
-    pk.classList.remove('show');
-    updatePv();
-    toast(S.sheetIncludeSelf?'پس از ذخیره، به کارهای خودت هم اضافه می‌شود.':'گزینه «خودم هم هستم» خاموش شد.',2800);
+  const existingSet=new Set((edit.existingRecipientIds||[]).map(String));
+  const draftExtra=new Set((edit.extraRecipientIds||[]).map(String));
+  let draftSelf=Boolean(S.sheetIncludeSelf);
+  const myId=String((typeof TEAM!=='undefined'&&TEAM?.user?.id)||'');
+  const teamObj=(typeof TEAM!=='undefined'&&Array.isArray(TEAM?.teams))?TEAM.teams.find(tm=>String(tm.id)===String(edit.teamId)):null;
+  const membersMap=new Map();
+  if(teamObj&&Array.isArray(teamObj.members)){
+    for(const m of teamObj.members){
+      const uid=String(m?.userId||'');
+      if(!uid||uid===myId)continue;
+      membersMap.set(uid,{userId:uid,displayName:m.displayName||'هم‌تیمی'});
+    }
+  }
+  const teammates=(typeof TEAM!=='undefined'&&Array.isArray(TEAM?.teammates))?TEAM.teammates:[];
+  for(const tm of teammates){
+    if(String(tm?.teamId||'')!==String(edit.teamId))continue;
+    const uid=String(tm?.userId||'');
+    if(!uid||uid===myId||membersMap.has(uid))continue;
+    membersMap.set(uid,{userId:uid,displayName:tm.displayName||'هم‌تیمی'});
+  }
+  const members=[...membersMap.values()];
+  const existingMembers=members.filter(m=>existingSet.has(m.userId));
+  const addableMembers=members.filter(m=>!existingSet.has(m.userId));
+  const teamLabel=teamTitleName(edit.teamName||'تیم');
+  const draw=()=>{
+    const selfBtnHtml=`<button type="button" class="op ${draftSelf?'on':''}" id="outbox-target-self" aria-pressed="${draftSelf}"><span class="assignee-check" aria-hidden="true">${draftSelf?'✓':''}</span><span>خودم هم هستم</span></button>`;
+    const existingHtml=existingMembers.length
+      ? `<div class="assignee-group-label">در این ارجاع</div>`+existingMembers.map(m=>`<div class="op on" aria-disabled="true" style="opacity:.82;cursor:default"><span class="assignee-check" aria-hidden="true">✓</span><span>${esc(m.displayName)}</span><small style="color:#858891;margin-inline-start:auto">ثبت‌شده</small></div>`).join('')
+      : '';
+    const addableHtml=addableMembers.length
+      ? `<div class="assignee-group-label">افزودن هم‌تیمی از تیم ${esc(teamLabel)}</div>`+addableMembers.map(m=>{
+          const on=draftExtra.has(m.userId);
+          return `<button type="button" class="op ${on?'on':''}" data-outbox-add-user="${esc(m.userId)}" aria-pressed="${on}"><span class="assignee-check" aria-hidden="true">${on?'✓':''}</span><span>${esc(m.displayName)}</span></button>`;
+        }).join('')
+      : '';
+    const extraCount=draftExtra.size;
+    const confirmLabel=extraCount>0?`تأیید (+${fa(extraCount)} نفر)`:'تأیید';
+    pkbx.innerHTML=`<div class="clarify-kicker">مخاطبان ارجاع · تیم ${esc(teamLabel)}</div>
+      <h4>چه کسانی در این کار باشند؟</h4>
+      <div class="clarify-note">می‌توانی هم‌تیمی‌های دیگر همین تیم یا خودت را به این ارجاع اضافه کنی و سپس «ذخیره‌ی تغییرات» را بزنی.</div>
+      ${selfBtnHtml}
+      ${existingHtml}
+      ${addableHtml}
+      <div class="assignee-picker-actions"><button type="button" class="op on" id="outbox-target-confirm">${confirmLabel}</button></div>`;
+    pkbx.querySelector('#outbox-target-self').onclick=()=>{
+      draftSelf=!draftSelf;
+      draw();
+    };
+    pkbx.querySelectorAll('[data-outbox-add-user]').forEach(btn=>btn.onclick=()=>{
+      const uid=String(btn.dataset.outboxAddUser||'');
+      if(!uid)return;
+      if(draftExtra.has(uid))draftExtra.delete(uid);
+      else draftExtra.add(uid);
+      draw();
+    });
+    pkbx.querySelector('#outbox-target-confirm').onclick=()=>{
+      S.sheetIncludeSelf=draftSelf;
+      S.sheetIncludeSelfManual=true;
+      edit.extraRecipientIds=[...draftExtra];
+      pk.classList.remove('show');
+      updatePv();
+    };
   };
-  pkbx.querySelector('#outbox-target-close').onclick=()=>pk.classList.remove('show');
+  draw();
   pk.classList.add('show');
 }
 
-function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0}){
+function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,existingRecipientIds=null}){
   if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   S.edit=null;
   const sampleTime=sample.time||null;
@@ -2989,6 +3068,9 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0})
     &&t.date===sampleDate
     &&normalizedStoredTime(t.time)===normalizedStoredTime(sampleTime)
   )||null;
+  const initExisting=Array.isArray(existingRecipientIds)&&existingRecipientIds.length
+    ? existingRecipientIds.map(String)
+    : (sample.toUserId?[String(sample.toUserId)]:[]);
   S.editOutbox={
     kind,
     id:id?String(id):null,
@@ -2999,6 +3081,8 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0})
     count,
     hadProject:Boolean(sample.projectId),
     selfTaskId:matchingSelfTask?matchingSelfTask.id:null,
+    existingRecipientIds:initExisting,
+    extraRecipientIds:[],
   };
   S.sheetProject='';
   const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
@@ -3068,6 +3152,7 @@ function openOutboxBatchEditPicker(batchId){
     heading:'ویرایش ارجاع گروهی',
     sample:{...items[0],date:common.date,time:common.time,slot:common.slot},
     count:items.length,
+    existingRecipientIds:items.map(i=>i.toUserId).filter(Boolean),
   });
 }
 
