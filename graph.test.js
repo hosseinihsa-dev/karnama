@@ -36,4 +36,42 @@ const bad=JSON.parse(JSON.stringify(fixture));bad.tasks[0].prerequisiteSourceIds
 bad.tasks[0].prerequisiteSourceIds=['missing'];assert.throws(()=>A.validateTaskGraph(bad));
 A.setTasks([{id:3,title:'مرحله اول',note:'مرحله اول',date:D,done:true,c:4,p:0,s:1}]);assert.equal(A.importTaskGraph(fixture).added,2);assert.equal(A.tasks()[0].done,true,'Existing completed task stays completed');
 const backup=JSON.stringify(A.tasks());A.setTasks(JSON.parse(backup));assert.ok(A.tasks().some(t=>t.meta.prerequisiteTaskIds.length===2),'Backup roundtrip preserves edges');
-console.log('Task graph: dependency, waits, dates, domain schedule, merging, backup and invalid import checks passed');
+// User-created prerequisite links: cycle guard, deletion auto-unblock, outbox/batch links, and auto-unlock date rollover
+vm.runInContext(`
+  const today = TODAY();
+  const yesterday = addDays(today, -1);
+  S.tasks = [
+    {id: 1001, title: 'ارسال پیشنهاد', c: 4, p: 1, s: 1, date: yesterday, time: '09:00', done: false, meta: {domain: 'work'}},
+    {id: 1002, title: 'گرفتن تأییدیه', c: 4, p: 1, s: 1, date: today, done: false, meta: {domain: 'work'}},
+    {id: 1003, title: 'بررسی مالی', c: 4, p: 1, s: 1, date: today, done: false, meta: {domain: 'work'}},
+  ];
+  globalThis.TEAM = {
+    outbox: [
+      {id: 'ob-1', title: 'ارسال فایل اکسل', toName: 'عباسی', status: 'pending'},
+      {id: 'ob-b1', batchId: 'batch-1', title: 'تأیید اعضای تیم', teamName: 'AI', status: 'pending'},
+      {id: 'ob-b2', batchId: 'batch-1', title: 'تأیید اعضای تیم', teamName: 'AI', status: 'done'},
+    ]
+  };
+`, ctx);
+assert.equal(vm.runInContext(`addTaskPrerequisite(1001, {kind:'task', id:1002, title:'گرفتن تأییدیه'}).ok`, ctx), true);
+assert.equal(vm.runInContext(`addTaskPrerequisite(1002, {kind:'task', id:1001, title:'ارسال پیشنهاد'}).reason`, ctx), 'cycle', 'Direct cycle must be rejected');
+assert.equal(vm.runInContext(`addTaskPrerequisite(1002, {kind:'task', id:1003, title:'بررسی مالی'}).ok`, ctx), true);
+assert.equal(vm.runInContext(`addTaskPrerequisite(1003, {kind:'task', id:1001, title:'ارسال پیشنهاد'}).reason`, ctx), 'cycle', 'Transitive cycle must be rejected');
+assert.equal(vm.runInContext(`graphReadiness(byId(1001)).chipLabel`, ctx), 'منتظر: گرفتن تأییدیه');
+assert.equal(vm.runInContext(`addTaskPrerequisite(1001, {kind:'outbox', id:'ob-1', title:'ارسال فایل اکسل', toName:'عباسی'}).ok`, ctx), true);
+assert.equal(vm.runInContext(`addTaskPrerequisite(1001, {kind:'outbox-batch', batchId:'batch-1', title:'تأیید اعضای تیم', toName:'AI'}).ok`, ctx), true);
+assert.equal(vm.runInContext(`graphReadiness(byId(1001)).pending.length`, ctx), 3);
+// Deleted user prerequisite does not deadlock
+vm.runInContext(`S.tasks = S.tasks.filter(t => t.id !== 1002);`, ctx);
+assert.equal(vm.runInContext(`graphReadiness(byId(1001)).pending.length`, ctx), 2, 'Deleted user prerequisite must not keep task blocked');
+// Completing outbox prerequisite alone still leaves batch waiting
+vm.runInContext(`TEAM.outbox[0].status = 'done';`, ctx);
+assert.deepEqual(Array.from(vm.runInContext(`checkUnlockedPrerequisites({notify:false})`, ctx)), []);
+assert.equal(vm.runInContext(`graphReadiness(byId(1001)).blocked`, ctx), true);
+// Completing last member of outbox batch auto-unlocks task and rolls past date to TODAY clearing passed time
+vm.runInContext(`TEAM.outbox[1].status = 'done';`, ctx);
+assert.deepEqual(Array.from(vm.runInContext(`checkUnlockedPrerequisites({notify:false})`, ctx)), ['ارسال پیشنهاد']);
+assert.equal(vm.runInContext(`graphReadiness(byId(1001)).blocked`, ctx), false);
+assert.equal(vm.runInContext(`byId(1001).date === TODAY()`, ctx), true);
+assert.equal(vm.runInContext(`byId(1001).time`, ctx), null);
+console.log('Task graph: dependency, waits, dates, domain schedule, merging, backup, user prerequisites, cycle guard and auto-unlock checks passed');

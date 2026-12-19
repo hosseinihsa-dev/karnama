@@ -498,6 +498,7 @@ function syncTeamData() {
         if (pruned && typeof save === 'function') save();
       }
       saveTeam();
+      if (typeof checkUnlockedPrerequisites === 'function') checkUnlockedPrerequisites({ notify: true });
       rerenderTeam();
       if (typeof ensureTeamPushSynced === 'function') ensureTeamPushSynced().catch(() => {});
       if (typeof scheduleBackgroundReminderSync === 'function') scheduleBackgroundReminderSync();
@@ -761,6 +762,11 @@ async function setDelegatedStatus(delegationId, nextStatus) {
     });
     if (data.delegation) syncDelegationItem(data.delegation);
     saveTeam();
+    if (nextStatus === 'done' && typeof checkUnlockedPrerequisites === 'function') {
+      checkUnlockedPrerequisites({ notify: true });
+    } else if (nextStatus !== 'done' && typeof rearmPrerequisiteWaiters === 'function') {
+      rearmPrerequisiteWaiters();
+    }
     rerenderTeam();
     return data.delegation;
   } catch (err) {
@@ -824,6 +830,7 @@ async function deleteDelegation(delegationId) {
   TEAM.inbox = (TEAM.inbox || []).filter(d => String(d.id) !== rawId);
   TEAM.outbox = (TEAM.outbox || []).filter(d => String(d.id) !== rawId);
   saveTeam();
+  if (typeof checkUnlockedPrerequisites === 'function') checkUnlockedPrerequisites({ notify: false });
   rerenderTeam();
   return data;
 }
@@ -859,6 +866,7 @@ async function deleteDelegationBatch(batchId) {
   TEAM.outbox = (TEAM.outbox || []).filter(d => String(d.batchId || '') !== bid);
   TEAM.inbox = (TEAM.inbox || []).filter(d => String(d.batchId || '') !== bid);
   saveTeam();
+  if (typeof checkUnlockedPrerequisites === 'function') checkUnlockedPrerequisites({ notify: false });
   rerenderTeam();
   return data;
 }

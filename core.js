@@ -1254,7 +1254,10 @@ function taskChips(t){
   let h=catChip(t)+`<span class="chip c-nu task-meta-chip">${t.time?fa(t.time):SLOTS[t.s]}</span>`;
   if(t.meta?.delegated)h+=`<span class="chip c-inf task-meta-chip">از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</span>`;
   if(t.meta?.delegated?.status==='in_progress')h+=`<span class="chip c-prog task-meta-chip">در حال انجام</span>`;
-  if(typeof graphReadiness==='function'&&graphReadiness(t).blocked)h+=`<span class="chip c-nu task-meta-chip">${esc(graphReadiness(t).reason)}</span>`;
+  if(typeof graphReadiness==='function'){
+    const gr=graphReadiness(t);
+    if(gr.blocked)h+=`<span class="chip ${gr.chipLabel?'c-prog':'c-nu'} task-meta-chip">${esc(gr.chipLabel||gr.reason)}</span>`;
+  }
   h+=taskRepeatChip(t);
   h+=taskFollowupChip(t);
   if(t.rem)h+=`<span class="chip c-rem">یادآور</span>`;
@@ -1268,28 +1271,53 @@ function toast(msg,ms=3800,actionLabel=null,action=null){
 }
 const byId=id=>id==null?undefined:S.tasks.find(t=>String(t.id)===String(id))||(typeof delegatedInboxTasks==='function'?delegatedInboxTasks().find(t=>String(t.id)===String(id)):undefined);
 function patch(id,ch){if(String(id).startsWith('del-'))return;const t=byId(id);if(t)Object.assign(t,ch);if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(id);save();render()}
-function toggle(id,k){
+function toggle(id,k,options={}){
+  const t=byId(id);
+  const dateKey=k||t?.date||TODAY();
+  const currentlyDone=t?(t.rep?Boolean(t.doneOn?.[dateKey]):Boolean(t.done)):false;
+  if(t&&!currentlyDone&&!options?.force&&typeof graphReadiness==='function'&&typeof confirmBlockedPrerequisiteCompletion==='function'){
+    const gr=graphReadiness(t,dateKey);
+    if(gr.blocked&&gr.kind==='prerequisite'){
+      confirmBlockedPrerequisiteCompletion(t,gr,()=>toggle(id,dateKey,{force:true}));
+      return;
+    }
+  }
   if(String(id).startsWith('del-')){
     if(typeof toggleDelegatedDone==='function')Promise.resolve(toggleDelegatedDone(String(id).slice(4))).catch(()=>{});
     return;
   }
-  const t=byId(id);if(!t)return;
+  if(!t)return;
   let completed=false;
   if(t.rep){t.doneOn=t.doneOn||{};if(t.doneOn[k])delete t.doneOn[k];else{t.doneOn[k]=1;completed=true}}
   else {t.done=!t.done;completed=t.done}
   if(completed&&typeof recordTaskCompletedBehavior==='function')recordTaskCompletedBehavior(t,k);
+  if(!completed&&typeof rearmPrerequisiteWaiters==='function')rearmPrerequisiteWaiters();
   if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(id);
-  save();if(completed&&typeof askFollowupTask==='function')askFollowupTask(t,{key:k,prevDate:t.date});render();
+  save();
+  const unlocked=completed&&typeof checkUnlockedPrerequisites==='function'
+    ? checkUnlockedPrerequisites({notify:typeof askFollowupTask!=='function'})
+    : [];
+  if(completed&&typeof askFollowupTask==='function')askFollowupTask(t,{key:k,prevDate:t.date,unlocked});
+  render();
 }
 function remove(id){
   const index=S.tasks.findIndex(t=>t.id===id);if(index<0)return null;
-  const removed=S.tasks.splice(index,1)[0];save();render();return {task:removed,index};
+  const removed=S.tasks.splice(index,1)[0];
+  for(const other of S.tasks){
+    if(!other?.meta||other.meta.graphSource)continue;
+    if(other.meta.prerequisiteTaskId===id)delete other.meta.prerequisiteTaskId;
+    if(Array.isArray(other.meta.prerequisiteTaskIds))other.meta.prerequisiteTaskIds=other.meta.prerequisiteTaskIds.filter(x=>x!==id);
+  }
+  if(typeof checkUnlockedPrerequisites==='function')checkUnlockedPrerequisites({notify:false});
+  save();render();return {task:removed,index};
 }
 function removeWithUndo(id){
   const deleted=remove(id);if(!deleted)return;
   toast('کار حذف شد.',6000,'برگردان',()=>{
     if(S.tasks.some(t=>t.id===deleted.task.id))return;
-    S.tasks.splice(Math.min(deleted.index,S.tasks.length),0,deleted.task);save();render();toast('کار برگشت.',2200);
+    S.tasks.splice(Math.min(deleted.index,S.tasks.length),0,deleted.task);
+    if(typeof rearmPrerequisiteWaiters==='function')rearmPrerequisiteWaiters();
+    save();render();toast('کار برگشت.',2200);
   });
 }
 const norm=s=>String(s||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim().toLowerCase();

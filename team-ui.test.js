@@ -1983,7 +1983,14 @@ test('follow-up retry creates round 2 for tomorrow (1-click) and round 3 for cus
   assert.match(pick.textContent, /پیگیری نوبت ۳/);
   const quickBtns = pick.querySelectorAll('[data-fup-day]');
   assert.equal(quickBtns.length, 0, 'should not show فردا quick tab above calendar');
-  const dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);
+  let dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);
+  if (!dayCell) {
+    const nextMonthBtn = pick.querySelectorAll('[data-fup-month]')[1] || pick.querySelector('[data-fup-month]');
+    if (nextMonthBtn) {
+      nextMonthBtn.click();
+      dayCell = pick.querySelector(`[data-fup-cal="${day3}"]`);
+    }
+  }
   assert.ok(dayCell, 'calendar should contain day3 cell');
   dayCell.click();
   pick.querySelector('#followup-time').value = '15:30';
@@ -2773,4 +2780,101 @@ test('hamburger #menu-logout, creator member removal, invite code rotation, and 
   assert.equal(logoutBtn.hidden, true);
   assert.equal(h.eval('S.tasks.length'), 1);
   assert.equal(h.eval('S.tasks[0].title'), 'کار شخصی گوشی');
+});
+
+test('task prerequisite flow: green card button, create new prerequisite, soft-lock warning, local and remote outbox auto-unlock', async () => {
+  let remoteOutboxDone = false;
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'AI', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'عباسی' }] }],
+      teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' }],
+      inbox: [],
+      outbox: [{ id: 'ob-p1', teamId: 't1', teamName: 'AI', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'عباسی', title: 'ارسال دیتاست', date: '2026-12-17', slot: 1, priority: 2, status: 'pending' }],
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/team/me')) {
+        return { ok: true, status: 200, async json() { return { user: { id: 'u1', displayName: 'مدیر' }, teams: [{ id: 't1', name: 'AI', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'عباسی' }] }], teammates: [{ userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' }], teamProjects: [], devices: [] }; } };
+      }
+      if (url.endsWith('/team/delegations')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              inbox: [],
+              outbox: [{ id: 'ob-p1', teamId: 't1', teamName: 'AI', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'عباسی', title: 'ارسال دیتاست', date: '2026-12-17', slot: 1, priority: 2, status: remoteOutboxDone ? 'done' : 'pending' }],
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`
+    S.space = 'work';
+    S.tasks = [{ id: 901, title: 'ارائه پروژه هوش مصنوعی', c: 4, p: 1, s: 1, date: TODAY(), done: false, meta: { domain: 'work' } }];
+    S.tab = 0;
+    render();
+  `);
+
+  // 1. Green card displays پیش‌نیاز دارد button
+  const prereqBtn = h.doc.querySelector('.advisor-proposal [data-act="taskPrerequisite"][data-id="901"]');
+  assert.ok(prereqBtn, 'advisor proposal should render پیش‌نیاز دارد button');
+  prereqBtn.click();
+
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('#prereq-create-new'));
+
+  // 2. Create a new personal prerequisite via capture sheet
+  pick.querySelector('#prereq-create-new').click();
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
+  assert.equal(h.doc.getElementById('submit').textContent, 'ثبت پیش‌نیاز');
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جمع‌آوری آمار فروش';
+  draft.dispatchEvent('input');
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 15));
+
+  const prereqId = h.eval(`S.tasks.find(t => t.title === 'جمع‌آوری آمار فروش')?.id`);
+  assert.ok(prereqId, 'new prerequisite task should be saved');
+  // New prerequisite takes over the green card while main task is blocked
+  assert.ok(h.doc.querySelector('.advisor-proposal h2').textContent.includes('جمع‌آوری آمار فروش'));
+  assert.equal(h.eval(`graphReadiness(byId(901)).chipLabel`), 'منتظر: جمع‌آوری آمار فروش');
+
+  // 3. Soft-lock warning when trying to complete blocked main task directly
+  h.eval(`toggle(901, TODAY());`);
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('.bx').innerHTML.includes('هنوز انجام نشده'));
+  pick.querySelector('#prereq-force-cancel').click();
+  assert.equal(h.eval(`byId(901).done`), false);
+
+  // 4. Completing prerequisite unlocks main task and shows .followup-unlocked banner
+  h.eval(`toggle(${prereqId}, TODAY());`);
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('.followup-unlocked'), 'unlock banner should render in followup modal');
+  assert.equal(h.eval(`graphReadiness(byId(901)).blocked`), false);
+
+  // 5. Undo reverts prerequisite AND re-arms main task waiter
+  pick.querySelector('#followup-undo').click();
+  assert.equal(h.eval(`byId(${prereqId}).done`), false);
+  assert.equal(h.eval(`graphReadiness(byId(901)).blocked`), true);
+
+  // 6. Link outbox delegation prerequisite, finish personal prereq, then verify syncTeamData() auto-unlocks
+  h.eval(`
+    addTaskPrerequisite(901, { kind: 'outbox', id: 'ob-p1', title: 'ارسال دیتاست', toName: 'عباسی' });
+    toggle(${prereqId}, TODAY());
+  `);
+  pick.querySelector('#followup-no').click();
+  assert.equal(h.eval(`graphReadiness(byId(901)).blocked`), true);
+  assert.equal(h.eval(`graphReadiness(byId(901)).chipLabel`), 'منتظر: ارسال دیتاست');
+
+  remoteOutboxDone = true;
+  await h.eval(`syncTeamData()`);
+  assert.equal(h.eval(`graphReadiness(byId(901)).blocked`), false);
+  assert.ok(h.doc.getElementById('toast').textContent.includes('ارائه پروژه هوش مصنوعی'));
 });

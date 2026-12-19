@@ -1,9 +1,306 @@
 /* Local task graph. Task content is imported privately, never bundled in releases. */
 const TASK_DOMAINS={work:{label:'محل کار',icon:'▣'},home:{label:'خانه و خانواده',icon:'⌂'},personal:{label:'شخصی',icon:'●'}};
+const DELEGATED_PREREQS_KEY='karnama.prereqs.v1';
+function loadDelegatedPrereqs(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(DELEGATED_PREREQS_KEY));
+    return raw&&typeof raw==='object'?raw:{};
+  }catch(e){return {}}
+}
+function saveDelegatedPrereqs(map=S.delegatedPrereqs){
+  try{
+    localStorage.setItem(DELEGATED_PREREQS_KEY,JSON.stringify(map||{}));
+    return true;
+  }catch(e){return false}
+}
+if(typeof S!=='undefined'&&!S.delegatedPrereqs)S.delegatedPrereqs=loadDelegatedPrereqs();
+
+function prerequisiteLinkKey(link){
+  if(!link||typeof link!=='object')return '';
+  if(link.kind==='outbox-batch')return 'outbox-batch:'+String(link.batchId||'');
+  if(link.kind==='outbox')return 'outbox:'+String(link.id||'');
+  return 'task:'+String(link.id??'');
+}
+function taskPrerequisiteLinks(t){
+  if(!t)return [];
+  if(String(t.id).startsWith('del-')){
+    if(!S.delegatedPrereqs)S.delegatedPrereqs=loadDelegatedPrereqs();
+    const entry=S.delegatedPrereqs[String(t.id)];
+    return Array.isArray(entry?.links)?entry.links:(Array.isArray(entry)?entry:[]);
+  }
+  return Array.isArray(t.meta?.prerequisites)?t.meta.prerequisites:[];
+}
+function resolvePrerequisiteLink(link){
+  if(!link||typeof link!=='object')return {exists:false,done:true,status:'done',title:'',subtitle:''};
+  const outbox=(typeof TEAM!=='undefined'&&Array.isArray(TEAM?.outbox))?TEAM.outbox:[];
+  if(link.kind==='outbox-batch'){
+    const items=outbox.filter(x=>String(x?.batchId||'')===String(link.batchId||''));
+    if(!items.length)return {exists:false,done:true,status:'done',title:link.title||'',subtitle:''};
+    const done=items.every(m=>m.status==='done');
+    const inProg=!done&&items.some(m=>m.status==='in_progress');
+    const teamLabel=link.toName||items[0].teamName||'';
+    return {
+      exists:true,
+      done,
+      status:done?'done':(inProg?'in_progress':'pending'),
+      title:items[0].title||link.title||'کار گروهی',
+      subtitle:teamLabel?`تیم ${teamLabel}`:'ارجاع گروهی',
+    };
+  }
+  if(link.kind==='outbox'){
+    const d=outbox.find(x=>String(x?.id)===String(link.id));
+    if(!d)return {exists:false,done:true,status:'done',title:link.title||'',subtitle:''};
+    const done=d.status==='done';
+    const who=d.toName||link.toName||'';
+    return {
+      exists:true,
+      done,
+      status:d.status||'pending',
+      title:d.title||link.title||'ارجاع تیمی',
+      subtitle:who?`ارجاع به ${who}`:'ارجاع تیمی',
+    };
+  }
+  const p=typeof byId==='function'?byId(link.id):(S.tasks||[]).find(x=>String(x.id)===String(link.id));
+  if(!p)return {exists:false,done:true,status:'done',title:link.title||'',subtitle:''};
+  const today=typeof TODAY==='function'?TODAY():new Date().toISOString().slice(0,10);
+  const done=p.rep?(typeof isDone==='function'?isDone(p,today):Boolean(p.done)):Boolean(p.done);
+  const status=done?'done':(p.meta?.delegated?.status==='in_progress'?'in_progress':'pending');
+  const subtitle=p.meta?.delegated?`از طرف ${p.meta.delegated.fromName||'هم‌تیمی'}`:'';
+  return {exists:true,done,status,title:p.title||link.title||'پیش‌نیاز',subtitle};
+}
+function allTaskPrerequisiteDisplayItems(t){
+  if(!t)return [];
+  const items=[];
+  const seen=new Set();
+  for(const link of taskPrerequisiteLinks(t)){
+    const key=prerequisiteLinkKey(link);
+    if(!key||seen.has(key))continue;
+    const res=resolvePrerequisiteLink(link);
+    if(!res.exists)continue;
+    seen.add(key);
+    items.push({key,link,title:res.title,subtitle:res.subtitle,done:res.done,status:res.status});
+  }
+  const m=t.meta||{};
+  const legacyIds=[...new Set([...(m.prerequisiteTaskIds||[]),...(m.prerequisiteTaskId?[m.prerequisiteTaskId]:[])])];
+  for(const lid of legacyIds){
+    const key='task:'+String(lid);
+    if(seen.has(key))continue;
+    const p=(S.tasks||[]).find(x=>String(x.id)===String(lid));
+    if(!p)continue;
+    seen.add(key);
+    items.push({key:'legacy:'+String(lid),link:{kind:'task',id:p.id,title:p.title},title:p.title,subtitle:'',done:Boolean(p.done),status:p.done?'done':'pending'});
+  }
+  return items;
+}
+function wouldCreatePrerequisiteCycle(targetTaskId,candidateLink){
+  if(!candidateLink||(candidateLink.kind&&candidateLink.kind!=='task'))return false;
+  const targetStr=String(targetTaskId);
+  const startStr=String(candidateLink.id);
+  if(!startStr||targetStr===startStr)return true;
+  const queue=[startStr];
+  const visited=new Set([startStr]);
+  while(queue.length){
+    const curId=queue.shift();
+    const cur=typeof byId==='function'?byId(curId):(S.tasks||[]).find(x=>String(x.id)===curId);
+    if(!cur)continue;
+    const nextIds=[];
+    for(const l of taskPrerequisiteLinks(cur)){
+      if(!l.kind||l.kind==='task')nextIds.push(String(l.id));
+    }
+    const cm=cur.meta||{};
+    for(const lid of [...(cm.prerequisiteTaskIds||[]),...(cm.prerequisiteTaskId?[cm.prerequisiteTaskId]:[])]){
+      nextIds.push(String(lid));
+    }
+    for(const nid of nextIds){
+      if(!nid)continue;
+      if(nid===targetStr)return true;
+      if(!visited.has(nid)){visited.add(nid);queue.push(nid)}
+    }
+  }
+  return false;
+}
+function addTaskPrerequisite(targetId,rawLink){
+  const base=typeof byId==='function'?byId(targetId):(S.tasks||[]).find(x=>String(x.id)===String(targetId));
+  if(!base||!rawLink)return {ok:false,reason:'not_found'};
+  const clean={
+    kind:rawLink.kind||'task',
+    title:String(rawLink.title||'').trim(),
+  };
+  if(clean.kind==='outbox-batch')clean.batchId=String(rawLink.batchId||'');
+  else clean.id=rawLink.id;
+  if(rawLink.toName)clean.toName=String(rawLink.toName);
+  const key=prerequisiteLinkKey(clean);
+  if(!key)return {ok:false,reason:'invalid'};
+  if(wouldCreatePrerequisiteCycle(base.id,clean))return {ok:false,reason:'cycle'};
+
+  if(String(base.id).startsWith('del-')){
+    S.delegatedPrereqs=S.delegatedPrereqs||loadDelegatedPrereqs();
+    const delKey=String(base.id);
+    const prev=taskPrerequisiteLinks(base).filter(x=>resolvePrerequisiteLink(x).exists);
+    const next=prev.some(x=>prerequisiteLinkKey(x)===key)?prev:[...prev,clean];
+    const waiting=next.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+    S.delegatedPrereqs[delKey]={links:next,waiting};
+    saveDelegatedPrereqs();
+    return {ok:true};
+  }
+  const real=(S.tasks||[]).find(x=>String(x.id)===String(base.id));
+  if(!real)return {ok:false,reason:'not_found'};
+  real.meta=real.meta&&typeof real.meta==='object'?real.meta:{};
+  const prev=(Array.isArray(real.meta.prerequisites)?real.meta.prerequisites:[]).filter(x=>resolvePrerequisiteLink(x).exists);
+  if(!prev.some(x=>prerequisiteLinkKey(x)===key))prev.push(clean);
+  real.meta.prerequisites=prev;
+  const waiting=prev.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+  if(waiting)real.meta.prerequisiteWaiting=true;
+  else delete real.meta.prerequisiteWaiting;
+  if(typeof save==='function')save();
+  return {ok:true};
+}
+function removeTaskPrerequisite(targetId,linkKey){
+  if(String(targetId).startsWith('del-')){
+    S.delegatedPrereqs=S.delegatedPrereqs||loadDelegatedPrereqs();
+    const delKey=String(targetId);
+    const prev=taskPrerequisiteLinks({id:delKey});
+    const next=prev.filter(x=>prerequisiteLinkKey(x)!==linkKey&&resolvePrerequisiteLink(x).exists);
+    const waiting=next.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+    if(next.length)S.delegatedPrereqs[delKey]={links:next,waiting};
+    else delete S.delegatedPrereqs[delKey];
+    saveDelegatedPrereqs();
+    return true;
+  }
+  const real=(S.tasks||[]).find(x=>String(x.id)===String(targetId));
+  if(!real||!real.meta)return false;
+  if(String(linkKey).startsWith('legacy:')){
+    const rawId=String(linkKey).slice(7);
+    if(Array.isArray(real.meta.prerequisiteTaskIds)){
+      real.meta.prerequisiteTaskIds=real.meta.prerequisiteTaskIds.filter(x=>String(x)!==rawId);
+    }
+    if(String(real.meta.prerequisiteTaskId??'')===rawId)delete real.meta.prerequisiteTaskId;
+  }else if(Array.isArray(real.meta.prerequisites)){
+    real.meta.prerequisites=real.meta.prerequisites.filter(x=>prerequisiteLinkKey(x)!==linkKey&&resolvePrerequisiteLink(x).exists);
+  }
+  const stillOpen=graphReadiness(real).kind==='prerequisite';
+  if(!stillOpen)delete real.meta.prerequisiteWaiting;
+  if(typeof save==='function')save();
+  return true;
+}
+function rearmPrerequisiteWaiters(){
+  let changedPersonal=false;
+  for(const t of (S.tasks||[])){
+    if(!t||t.done||!t.meta)continue;
+    if(Array.isArray(t.meta.prerequisites)&&t.meta.prerequisites.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done})){
+      if(!t.meta.prerequisiteWaiting){t.meta.prerequisiteWaiting=true;changedPersonal=true}
+    }
+  }
+  if(changedPersonal&&typeof save==='function')save();
+  if(S.delegatedPrereqs&&typeof S.delegatedPrereqs==='object'){
+    let changedDel=false;
+    for(const entry of Object.values(S.delegatedPrereqs)){
+      if(!entry||!Array.isArray(entry.links))continue;
+      const w=entry.links.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+      if(Boolean(entry.waiting)!==w){entry.waiting=w;changedDel=true}
+    }
+    if(changedDel)saveDelegatedPrereqs();
+  }
+}
+function checkUnlockedPrerequisites({notify=true}={}){
+  const today=typeof TODAY==='function'?TODAY():new Date().toISOString().slice(0,10);
+  const now=Date.now();
+  const unlocked=[];
+  let savedPersonal=false;
+  let savedDelegated=false;
+
+  for(const t of (S.tasks||[])){
+    if(!t||t.done||!t.meta)continue;
+    const hasOpenUserLink=Array.isArray(t.meta.prerequisites)&&t.meta.prerequisites.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+    if(hasOpenUserLink&&!t.meta.prerequisiteWaiting){
+      t.meta.prerequisiteWaiting=true;
+      savedPersonal=true;
+      continue;
+    }
+    if(!t.meta.prerequisiteWaiting)continue;
+    if(!graphReadiness(t,today).blocked){
+      delete t.meta.prerequisiteWaiting;
+      if(t.date&&t.date<today){
+        t.date=today;
+        if(t.time){
+          if(typeof slotOfTime==='function')t.s=slotOfTime(t.time);
+          t.time=null;
+        }
+      }else if(t.date===today&&t.time){
+        const [hh,mm]=String(t.time).split(':').map(Number);
+        const target=typeof fromIso==='function'?fromIso(today):new Date();
+        if(Number.isFinite(hh)&&Number.isFinite(mm)){
+          target.setHours(hh,mm,0,0);
+          if(+target<=now){
+            if(typeof slotOfTime==='function')t.s=slotOfTime(t.time);
+            t.time=null;
+          }
+        }
+      }
+      if(typeof DECISION!=='undefined'&&Array.isArray(DECISION?.feedback)){
+        const key=typeof decisionKey==='function'?decisionKey(t):String(t.id);
+        const beforeLen=DECISION.feedback.length;
+        DECISION.feedback=DECISION.feedback.filter(f=>f?.taskKey!==key);
+        if(DECISION.feedback.length!==beforeLen&&typeof saveDecision==='function')saveDecision();
+      }
+      if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(t.id);
+      savedPersonal=true;
+      unlocked.push(t.title);
+    }
+  }
+
+  if(S.delegatedPrereqs&&typeof S.delegatedPrereqs==='object'){
+    const inboxList=typeof delegatedInboxTasks==='function'?delegatedInboxTasks():[];
+    for(const [delKey,entry] of Object.entries(S.delegatedPrereqs)){
+      if(!entry||!Array.isArray(entry.links))continue;
+      const hasOpen=entry.links.some(x=>{const r=resolvePrerequisiteLink(x);return r.exists&&!r.done});
+      if(hasOpen&&!entry.waiting){
+        entry.waiting=true;
+        savedDelegated=true;
+        continue;
+      }
+      if(!entry.waiting)continue;
+      const inboxTask=inboxList.find(x=>String(x.id)===String(delKey));
+      if(!inboxTask||inboxTask.done){
+        entry.waiting=false;
+        savedDelegated=true;
+        continue;
+      }
+      if(!graphReadiness(inboxTask,today).blocked){
+        entry.waiting=false;
+        savedDelegated=true;
+        unlocked.push(inboxTask.title);
+      }
+    }
+  }
+
+  if(savedPersonal&&typeof save==='function')save();
+  if(savedDelegated)saveDelegatedPrereqs();
+  if(notify&&unlocked.length&&typeof toast==='function'){
+    const msg=unlocked.length===1
+      ?`پیش‌نیاز انجام شد؛ «${unlocked[0]}» آماده انجام است.`
+      :`پیش‌نیاز انجام شد؛ ${fa(unlocked.length)} کار آماده انجام شدند.`;
+    toast(msg,4200);
+  }
+  return unlocked;
+}
 function graphReadiness(t,date=TODAY()){
   const m=t.meta||{},ids=[...new Set([...(m.prerequisiteTaskIds||[]),...(m.prerequisiteTaskId?[m.prerequisiteTaskId]:[])])];
   const pending=ids.filter(id=>{const p=S.tasks.find(x=>x.id===id);return !p||!p.done});
-  if(pending.length)return {blocked:true,kind:'prerequisite',reason:'اول باید همه پیش‌نیازها انجام شوند',pending};
+  const openLinks=taskPrerequisiteLinks(t).map(link=>({link,res:resolvePrerequisiteLink(link)})).filter(x=>x.res.exists&&!x.res.done);
+  if(openLinks.length){
+    const firstTitle=openLinks[0].res.title||'پیش‌نیاز';
+    const shortTitle=firstTitle.length>26?firstTitle.slice(0,25)+'…':firstTitle;
+    const totalCount=openLinks.length+pending.length;
+    const chipLabel=totalCount===1?`منتظر: ${shortTitle}`:`منتظر ${fa(totalCount)} پیش‌نیاز`;
+    const reason=totalCount===1?`اول باید «${firstTitle}» انجام شود`:`اول باید همه پیش‌نیازها (${fa(totalCount)} مورد) انجام شوند`;
+    return {blocked:true,kind:'prerequisite',reason,chipLabel,pending:[...pending,...openLinks.map(x=>x.link.id||x.link.batchId)]};
+  }
+  if(pending.length){
+    const firstTask=S.tasks.find(x=>x.id===pending[0]);
+    const chipLabel=(!m.graphSource&&pending.length===1&&firstTask)?`منتظر: ${firstTask.title.length>26?firstTask.title.slice(0,25)+'…':firstTask.title}`:undefined;
+    return {blocked:true,kind:'prerequisite',reason:'اول باید همه پیش‌نیازها انجام شوند',chipLabel,pending};
+  }
   if(m.waiting&& !m.waiting.resolvedAt)return {blocked:true,kind:'waiting',reason:m.waiting.reason||'منتظر رفع مانع یا پاسخ دیگران',pending:[]};
   if(m.notBefore&&m.notBefore>date)return {blocked:true,kind:'date',reason:'موعد این کار هنوز نرسیده',pending:[]};
   return {blocked:false,kind:'ready',reason:'پیش‌نیازهای ثبت‌شده انجام شده‌اند',pending:[]};
