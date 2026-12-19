@@ -3429,3 +3429,94 @@ test('delegated inbox task can be forwarded to another teammate and waits for co
   await h.eval(`syncTeamData()`);
   assert.equal(h.eval(`graphReadiness(byId('del-in-fwd-1')).blocked`), false);
 });
+
+test('cross-team meeting delegation selects teammates across multiple teams, deduplicates userId, and creates 1 personal copy', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [
+        { id: 't1', name: 'AI', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'عباسی' }, { userId: 'u3', displayName: 'فاضلی' }] },
+        { id: 't2', name: 'مدیریت', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u4', displayName: 'حائری' }] },
+      ],
+      teammates: [
+        { userId: 'u2', displayName: 'عباسی', teamId: 't1', teamName: 'AI' },
+        { userId: 'u3', displayName: 'فاضلی', teamId: 't1', teamName: 'AI' },
+        { userId: 'u4', displayName: 'حائری', teamId: 't2', teamName: 'مدیریت' },
+      ],
+      teamProjects: [{ id: 'tp-ai', teamId: 't1', teamName: 'AI', name: 'پروژه AI', color: '#b5da32' }],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        const targets = body.toUserIds || [body.toUserId];
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            const delegations = targets.map((uid, idx) => ({
+              id: `d-${body.teamId}-${uid}-${idx}`,
+              batchId: targets.length > 1 ? `b-${body.teamId}` : null,
+              teamId: body.teamId,
+              teamName: body.teamId === 't1' ? 'AI' : 'مدیریت',
+              fromUserId: 'u1',
+              fromName: 'مدیر',
+              toUserId: uid,
+              toName: uid,
+              title: body.title,
+              note: body.note || '',
+              date: body.date,
+              time: body.time,
+              slot: body.slot,
+              priority: body.priority,
+              projectId: body.projectId || null,
+              status: 'pending',
+            }));
+            return {
+              batchId: targets.length > 1 ? `b-${body.teamId}` : null,
+              delegations,
+              delegation: delegations[0],
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.space = 'work'; openSheet();`);
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه هماهنگی بین‌تیمی';
+  draft.dispatchEvent('input');
+
+  // Open assignee picker and select 2 members from AI + 1 member from مدیریت
+  h.doc.querySelector('#pvchips [data-f="assignee"]').click();
+  const pick = h.doc.getElementById('pick');
+  pick.querySelector('[data-assignee-idx="0"]').click(); // عباسی (AI)
+  pick.querySelector('[data-assignee-idx="1"]').click(); // فاضلی (AI)
+  pick.querySelector('[data-assignee-idx="2"]').click(); // حائری (مدیریت)
+  assert.ok(pick.querySelector('#assignee-confirm').textContent.includes('۳ نفر'));
+  assert.ok(pick.querySelector('#assignee-confirm').textContent.includes('۲ تیم'));
+  pick.querySelector('#assignee-confirm').click();
+
+  assert.ok(h.doc.querySelector('#pvchips [data-f="assignee"]').textContent.includes('۳ نفر (۲ تیم)'));
+  // Attach AI team project and toggle خودم هم هستم
+  h.eval(`S.sheetTeamProject = TEAM.teamProjects[0]; S.sheetProjectManual = true; S.sheetIncludeSelf = true; updatePv();`);
+
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 30));
+
+  const posts = h.requests.filter(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
+  assert.equal(posts.length, 2, 'should send one delegation request per team');
+  const aiPost = posts.find(p => p.body.teamId === 't1');
+  const mgmtPost = posts.find(p => p.body.teamId === 't2');
+  assert.deepEqual(aiPost.body.toUserIds, ['u2', 'u3']);
+  assert.equal(aiPost.body.projectId, 'tp-ai', 'AI projectId should only be sent to AI team');
+  assert.equal(mgmtPost.body.toUserId, 'u4');
+  assert.equal(mgmtPost.body.projectId, undefined, 'AI projectId must not leak to مدیریت team');
+  assert.equal(h.eval('S.tasks.length'), 1, 'includeSelf should create exactly 1 personal copy');
+  assert.ok(h.doc.getElementById('toast').textContent.includes('۲ تیم'));
+});
