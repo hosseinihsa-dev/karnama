@@ -1121,7 +1121,54 @@ function openPrerequisiteCreateSheet(targetId){
   if(!byId(targetId))return;
   openSheet(null,{prerequisiteFor:targetId});
 }
-function closeSheet(){cancelTaskVoice();S.editOutbox=null;S.prerequisiteFor=null;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
+function openForwardDelegatedSheet(t){
+  const d=t?.meta?.delegated;if(!t||!d)return;
+  if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
+  S.edit=null;
+  S.editOutbox=null;
+  S.prerequisiteFor=t.id;
+  S.forwardingFrom=t.id;
+  S.sheetProject='';
+  const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
+  const matchedTp=d.projectId
+    ?(teamProjects.find(p=>p.id===d.projectId)||{id:d.projectId,teamId:d.teamId||'',teamName:d.teamName||'',name:d.projectName||'پروژه',color:d.projectColor||'#b8d5fa'})
+    :null;
+  S.sheetTeamProject=matchedTp;
+  S.sheetProjectManual=Boolean(matchedTp);
+  resetSheetAssigneeState(true);
+  S.sheetRawInput='';
+  const existingNote=(t.note&&t.note!==t.title)?t.note:'';
+  S.sheetNoteManual=Boolean(existingNote);
+  S.sheetTitleEdited=false;
+  S.sheetVoiceSplitDone=true;
+  S.sheetAiSeq=(S.sheetAiSeq||0)+1;
+  setAiSplitStatus('');
+  sb.disabled=false;
+  document.getElementById('sh-title').textContent='ارجاع به هم‌تیمی دیگر';
+  sb.textContent='ارجاع کار';
+  const shDel=document.getElementById('sh-del');
+  shDel.style.display='none';
+  dr.value=t.title||'';
+  setNoteBoxValue(existingNote,false);
+  S.pv={
+    c:4,
+    s:Number.isInteger(t.s)?t.s:1,
+    p:Number.isInteger(t.p)?t.p:1,
+    rep:null,
+    every:null,
+    until:null,
+    date:t.date||TODAY(),
+    time:t.time||null,
+    title:t.title||'',
+    titleManual:true,
+    touched:true,
+  };
+  updatePv();
+  document.getElementById('task-time').value=S.pv.time||'';
+  ov.classList.add('show');
+  chooseSheetAssignee();
+}
+function closeSheet(){cancelTaskVoice();S.editOutbox=null;S.prerequisiteFor=null;S.forwardingFrom=null;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
 document.getElementById('fab').onclick=()=>openSheet();
 document.getElementById('scrim').onclick=closeSheet;
 
@@ -2411,6 +2458,9 @@ function delegatedTaskPicker(t){
   const prereqBtnHtml=t.done
     ? ''
     : `<button class="op" id="delegated-prerequisite">${openPrereqCount?`پیش‌نیاز دارد (${fa(openPrereqCount)} باز)`:(prereqItems.length?`پیش‌نیازها (${fa(prereqItems.length)})`:'پیش‌نیاز دارد')}</button>`;
+  const forwardBtnHtml=t.done
+    ? ''
+    : `<button class="op" id="delegated-forward">ارجاع به هم‌تیمی دیگر</button>`;
   pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
     <h4>${esc(t.title)}</h4>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
@@ -2419,6 +2469,7 @@ function delegatedTaskPicker(t){
     <div class="delegated-actions">
       ${progressBtnHtml}
       <button class="op ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
+      ${forwardBtnHtml}
       ${prereqBtnHtml}
       <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
       <button class="op" id="delegated-close">بستن</button>
@@ -2433,6 +2484,11 @@ function delegatedTaskPicker(t){
       }
     };
   }
+  const forwardBtn=pkbx.querySelector('#delegated-forward');
+  if(forwardBtn)forwardBtn.onclick=()=>{
+    pk.classList.remove('show');
+    openForwardDelegatedSheet(t);
+  };
   const prereqBtn=pkbx.querySelector('#delegated-prerequisite');
   if(prereqBtn)prereqBtn.onclick=()=>openPrerequisitePicker(t.id);
   pkbx.querySelector('#delegated-toggle').onclick=()=>{
@@ -2713,6 +2769,12 @@ function saveTaskFromSheet(){
     chooseSheetAssignee(S.sheetAssigneeTeamAmbiguous,()=>saveTaskFromSheet());
     return;
   }
+  if(S.forwardingFrom&&!S.sheetAssigneeTeam&&!selectedAssignees.length){
+    chooseSheetAssignee();
+    toast('ابتدا هم‌تیمی یا تیم مقصد را انتخاب کن.',3000);
+    return;
+  }
+  const isForwarding=Boolean(S.forwardingFrom);
   if(S.sheetAssigneeTeam||selectedAssignees.length>1){
     if(typeof createTeamDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
     const team=S.sheetAssigneeTeam||(teams.find(t=>t.id===selectedAssignees[0].teamId)||{id:selectedAssignees[0].teamId,name:selectedAssignees[0].teamName||'تیم'});
@@ -2746,7 +2808,9 @@ function saveTaskFromSheet(){
         }
       }
       closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
-      if(parentForPrereq){
+      if(isForwarding){
+        toast('کار ارجاع داده شد؛ تا انجام آن در فهرست تو منتظر می‌ماند.',3800);
+      }else if(parentForPrereq){
         toast('پیش‌نیاز تیمی ثبت شد؛ تا انجام آن کار اصلی منتظر می‌ماند.',3800);
       }else if(userIds){
         toast(includeSelf?`کار برای ${fa(userIds.length)} نفر و خودت ثبت شد.`:`کار برای ${fa(userIds.length)} نفر ارجاع داده شد.`,3500);
@@ -2785,7 +2849,9 @@ function saveTaskFromSheet(){
         addTaskPrerequisite(parentForPrereq,{kind:'outbox',id:del.id,title:ttl,toName:del.toName||assignee.displayName});
       }
       closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
-      if(parentForPrereq){
+      if(isForwarding){
+        toast(`کار به ${assignee.displayName} ارجاع داده شد؛ تا انجام آن در فهرست تو منتظر می‌ماند.`,3800);
+      }else if(parentForPrereq){
         toast(`پیش‌نیاز به ${assignee.displayName} سپرده شد؛ تا انجام آن کار اصلی منتظر می‌ماند.`,3800);
       }else{
         toast(`کار به ${assignee.displayName} ارجاع داده شد.`,3500);

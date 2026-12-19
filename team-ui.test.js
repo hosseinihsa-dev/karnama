@@ -3285,3 +3285,147 @@ test('clearing draft manually after voice recording prevents old transcript from
   assert.equal(draft.value, 'ارسال گزارش مالی');
   assert.equal(h.eval('S.pv.time'), null);
 });
+
+test('delegated inbox task can be forwarded to another teammate and waits for completion via prerequisite link', async () => {
+  let forwardedDone = false;
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'حسینی' },
+      token: 'tok-1',
+      teams: [{
+        id: 't1',
+        name: 'AI',
+        createdBy: 'u2',
+        members: [
+          { userId: 'u1', displayName: 'حسینی' },
+          { userId: 'u2', displayName: 'مدیر' },
+          { userId: 'u3', displayName: 'عباسی' },
+        ],
+      }],
+      teammates: [
+        { userId: 'u2', displayName: 'مدیر', teamId: 't1', teamName: 'AI' },
+        { userId: 'u3', displayName: 'عباسی', teamId: 't1', teamName: 'AI' },
+      ],
+      inbox: [{
+        id: 'in-fwd-1',
+        teamId: 't1',
+        teamName: 'AI',
+        fromUserId: 'u2',
+        fromName: 'مدیر',
+        toUserId: 'u1',
+        toName: 'حسینی',
+        title: 'تهیه داشبورد فروش',
+        note: 'برای جلسه دوشنبه',
+        date: '2026-12-20',
+        time: '14:00',
+        slot: 1,
+        priority: 2,
+        status: 'pending',
+      }],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-fwd-99',
+                teamId: 't1',
+                teamName: 'AI',
+                fromUserId: 'u1',
+                fromName: 'حسینی',
+                toUserId: body.toUserId,
+                toName: 'عباسی',
+                title: body.title,
+                note: body.note || '',
+                date: body.date,
+                time: body.time,
+                slot: body.slot,
+                priority: body.priority,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      if (url.endsWith('/team/delegations') && (!opts.method || opts.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              inbox: [{
+                id: 'in-fwd-1',
+                teamId: 't1',
+                teamName: 'AI',
+                fromUserId: 'u2',
+                fromName: 'مدیر',
+                toUserId: 'u1',
+                toName: 'حسینی',
+                title: 'تهیه داشبورد فروش',
+                note: 'برای جلسه دوشنبه',
+                date: '2026-12-20',
+                time: '14:00',
+                slot: 1,
+                priority: 2,
+                status: 'pending',
+              }],
+              outbox: [{
+                id: 'out-fwd-99',
+                teamId: 't1',
+                teamName: 'AI',
+                fromUserId: 'u1',
+                fromName: 'حسینی',
+                toUserId: 'u3',
+                toName: 'عباسی',
+                title: 'تهیه داشبورد فروش',
+                note: 'برای جلسه دوشنبه',
+                date: '2026-12-20',
+                time: '14:00',
+                slot: 1,
+                priority: 2,
+                status: forwardedDone ? 'done' : 'pending',
+              }],
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.space = 'work'; S.tab = 0; render();`);
+  h.eval(`openSheet('del-in-fwd-1');`);
+  const pick = h.doc.getElementById('pick');
+  const fwdBtn = pick.querySelector('#delegated-forward');
+  assert.ok(fwdBtn, 'delegated task picker should show ارجاع به هم‌تیمی دیگر button');
+  fwdBtn.click();
+
+  // Sheet pre-fills title/note/time and opens assignee picker immediately
+  assert.equal(h.doc.getElementById('ov').classList.contains('show'), true);
+  assert.equal(h.doc.getElementById('draft').value, 'تهیه داشبورد فروش');
+  assert.equal(h.doc.getElementById('submit').textContent, 'ارجاع کار');
+  assert.equal(pick.classList.contains('show'), true);
+
+  // Pick عباسی (index 1) and submit
+  pick.querySelector('[data-assignee-idx="1"]').click();
+  pick.querySelector('#assignee-confirm').click();
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+
+  const postReq = h.requests.find(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
+  assert.ok(postReq, 'should POST forwarded delegation');
+  assert.equal(postReq.body.toUserId, 'u3');
+  assert.equal(postReq.body.title, 'تهیه داشبورد فروش');
+  assert.equal(h.eval(`graphReadiness(byId('del-in-fwd-1')).blocked`), true, 'received task should wait on forwarded delegation');
+
+  // When عباسی completes it and syncTeamData runs, received task auto-unlocks
+  forwardedDone = true;
+  await h.eval(`syncTeamData()`);
+  assert.equal(h.eval(`graphReadiness(byId('del-in-fwd-1')).blocked`), false);
+});
