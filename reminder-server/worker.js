@@ -2074,6 +2074,9 @@ async function handleCalendarRequest(request, env, path) {
 
 const AI_AUDIO_MAX_JSON_BYTES = 2_600_000;
 const AI_AUDIO_MAX_B64_CHARS = 2_400_000;
+const AI_REPORT_MAX_JSON_BYTES = 5_600_000;
+const AI_REPORT_MAX_B64_CHARS = 5_200_000;
+const AI_REPORT_CATEGORIES = new Set(['meetings', 'execution', 'followup', 'break', 'other']);
 const AI_SUPPORTED_AUDIO_MIMES = new Set([
   'audio/mp4', 'audio/m4a', 'audio/aac', 'audio/webm',
   'audio/ogg', 'audio/mpeg', 'audio/mp3', 'audio/wav',
@@ -2231,6 +2234,65 @@ async function handleAiTranscribeTask(request, env) {
   });
 }
 
+async function handleAiDailyReport(request, env) {
+  if (request.method !== 'POST') return json({}, 405);
+  const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  if (!apiKey) return json({ok: false, error: 'ai_not_configured'}, 503);
+
+  const parsed = await readJsonBody(request, AI_REPORT_MAX_JSON_BYTES);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const rawText = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim().slice(0, 4000) : '';
+  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.replace(/\s+/g, '') : '';
+  const mimeType = audioBase64 ? sanitizeAudioMimeType(body.mimeType) : '';
+
+  if (!rawText && !audioBase64) return json({ok: false, error: 'missing_input'}, 400);
+  if (audioBase64 && (audioBase64.length > AI_REPORT_MAX_B64_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64))) {
+    return json({ok: false, error: 'invalid_audio'}, 400);
+  }
+  if (audioBase64 && !mimeType) return json({ok: false, error: 'unsupported_audio_type'}, 400);
+
+  const prompt = [
+    audioBase64
+      ? 'فایل صوتی زیر گزارش روزانه یک مدیر به زبان فارسی است. آن را دقیقاً پیاده‌سازی کن، به فعالیت‌های مجزا بشکن و هر فعالیت را بر مبنای واحد ربع‌ساعتی (هر واحد = ۱۵ دقیقه) محاسبه کن.'
+      : 'متن زیر گزارش روزانه یک مدیر به زبان فارسی است. آن را به فعالیت‌های مجزا بشکن و هر فعالیت را بر مبنای واحد ربع‌ساعتی (هر واحد = ۱۵ دقیقه) محاسبه کن.',
+    'فقط JSON معتبر با کلیدهای زیر برگردان:',
+    '- "transcript": متن دقیق فارسی گفتار یا متن ورودی.',
+    '- "items": آرایه‌ای از آبجکت‌ها با کلیدهای:',
+    '  - "title": عنوان کوتاه و دقیق فعالیت به فارسی (بدون ذکر مدت زمان).',
+    '  - "category": فقط یکی از مقادیر "meetings" (جلسات)، "execution" (کارهای اجرایی)، "followup" (پیگیری و تماس)، "break" (استراحت و شخصی)، "other" (سایر).',
+    '  - "units": عدد صحیح مثبت تعداد واحد ۱۵ دقیقه‌ای (گرد شده به نزدیک‌ترین ۱۵ دقیقه؛ حداقل ۱. مثلاً ۱۵ دقیقه=1، ۲۰ دقیقه=1، ۲۵ یا ۳۰ دقیقه=2، ۴۵ دقیقه=3، ۱ ساعت=4، ۱ ساعت و ربع=5، نیم ساعت=2). اگر کاربر مستقیم گفت «دو واحد» یعنی 2.',
+    rawText ? `متن گزارش: ${rawText}` : '',
+  ].filter(Boolean).join('\n');
+
+  const parts = audioBase64
+    ? [{inlineData: {mimeType, data: audioBase64}}, {text: prompt}]
+    : [{text: prompt}];
+
+  const aiRes = await callGeminiJson(apiKey, parts, {timeoutMs: 25000, maxOutputTokens: 1024});
+  if (!aiRes.ok) return json({ok: false, error: aiRes.error}, aiRes.status);
+
+  const transcript = typeof aiRes.data?.transcript === 'string'
+    ? aiRes.data.transcript.replace(/\s+/g, ' ').trim().slice(0, 4000)
+    : rawText;
+  const rawItems = Array.isArray(aiRes.data?.items) ? aiRes.data.items.slice(0, 60) : [];
+  const items = rawItems
+    .map(it => {
+      if (!it || typeof it !== 'object') return null;
+      const title = typeof it.title === 'string' ? it.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      if (!title) return null;
+      const cat = typeof it.category === 'string' ? it.category.trim().toLowerCase() : 'other';
+      const category = AI_REPORT_CATEGORIES.has(cat) ? cat : 'other';
+      const unitsNum = Number(it.units);
+      const units = Number.isFinite(unitsNum) && unitsNum > 0 ? Math.max(1, Math.min(96, Math.round(unitsNum))) : 1;
+      return {title, category, units};
+    })
+    .filter(Boolean);
+
+  if (!transcript && !items.length) return json({ok: false, error: 'no_speech'}, 422);
+  return json({ok: true, transcript, items});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -2254,6 +2316,8 @@ export default {
       result = await handleAiParseTask(request, env);
     } else if (path === '/ai/transcribe-task') {
       result = await handleAiTranscribeTask(request, env);
+    } else if (path === '/ai/daily-report') {
+      result = await handleAiDailyReport(request, env);
     } else if (path === '/team' || path.startsWith('/team/')) {
       result = await handleTeamRequest(request, env, path);
     } else if (path === '/calendar' || path.startsWith('/calendar/')) {

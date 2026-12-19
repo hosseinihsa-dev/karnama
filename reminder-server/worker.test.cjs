@@ -146,3 +146,52 @@ test('AI endpoints parse text and transcribe inline audio via Gemini', async () 
   }), env);
   assert.equal(badMimeRes.status, 400);
 });
+
+test('POST /ai/daily-report segments voice and text into normalized 15-minute unit items', async () => {
+  const source = fs.readFileSync(require('node:path').join(__dirname, 'worker.js'), 'utf8')
+    .replace(/^import .*;$/gm, '').replace('export default', 'globalThis.router =')
+    .replace('export class ReminderDevice', 'globalThis.ReminderDevice = class');
+  const context = vm.createContext({
+    URL, Response, Request, Headers, AbortSignal, TextDecoder,
+    Date, DurableObject: class {}, webPush: {},
+    fetch: async () => new Response(JSON.stringify({
+      candidates: [{content: {parts: [{text: JSON.stringify({
+        transcript: 'یک ساعت جلسه مدیران، نیم ساعت سیگار و استراحت',
+        items: [
+          {title: 'جلسه مدیران', category: 'meetings', units: 4},
+          {title: 'سیگار و استراحت', category: 'break', units: 2},
+          {title: 'نامعتبر', category: 'unknown-cat', units: 0},
+        ],
+      })}]}}],
+    }), {status: 200, headers: {'Content-Type': 'application/json'}}),
+  });
+  vm.runInContext(source, context);
+  const env = {APP_ORIGIN: 'https://hosseinihsa-dev.github.io', GEMINI_API_KEY: 'test-key'};
+
+  const res = await context.router.fetch(new Request('https://worker.example/ai/daily-report', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({text: 'یک ساعت جلسه مدیران، نیم ساعت سیگار و استراحت'}),
+  }), env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.items.length, 3);
+  assert.deepEqual(data.items[0], {title: 'جلسه مدیران', category: 'meetings', units: 4});
+  assert.deepEqual(data.items[1], {title: 'سیگار و استراحت', category: 'break', units: 2});
+  assert.deepEqual(data.items[2], {title: 'نامعتبر', category: 'other', units: 1});
+
+  const audioRes = await context.router.fetch(new Request('https://worker.example/ai/daily-report', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({audioBase64: 'AAAA', mimeType: 'audio/mp4'}),
+  }), env);
+  assert.equal(audioRes.status, 200);
+
+  const emptyRes = await context.router.fetch(new Request('https://worker.example/ai/daily-report', {
+    method: 'POST',
+    headers: {Origin: env.APP_ORIGIN, 'Content-Type': 'application/json'},
+    body: JSON.stringify({}),
+  }), env);
+  assert.equal(emptyRes.status, 400);
+});

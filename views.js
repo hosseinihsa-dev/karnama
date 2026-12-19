@@ -69,7 +69,7 @@ function render(){
   document.getElementById('settings-view').hidden=!showSettings;
   v.hidden=showSettings;
   if(showSettings){if(typeof renderCalendarSettings==='function')renderCalendarSettings();v.replaceChildren();return}
-  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView};
+  const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView,12:(typeof dailyReportView==='function'?dailyReportView:advisorHome)};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
   if(upcomingDetails)upcomingDetails.addEventListener('toggle',()=>{
@@ -201,6 +201,7 @@ function render(){
   });
   bindAdvisorChat();
   bindTeamViewEvents(v);
+  if(S.tab===12&&typeof bindDailyReportEvents==='function')bindDailyReportEvents(v);
 }
 
 function advisorCountdownTarget(task){
@@ -3055,6 +3056,7 @@ function openPriorityCompareModal(){
 
 document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 document.getElementById('menu-prioritize')?.addEventListener?.('click',()=>{closeMenu();openPriorityCompareModal()});
+document.getElementById('menu-daily-report')?.addEventListener?.('click',()=>{S.tab=12;closeMenu();render()});
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 const menuOutbox=document.getElementById('menu-outbox');
