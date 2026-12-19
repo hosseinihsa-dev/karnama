@@ -1185,7 +1185,7 @@ function updatePv(){
     }
   }
   const selectedAssignees=selectedSheetAssignees();
-  const isDelegating=Boolean(isEditingOutbox||(!S.edit&&(selectedAssignees.length||S.sheetAssigneeTeam)));
+  const isDelegating=Boolean(isEditingOutbox||selectedAssignees.length||S.sheetAssigneeTeam);
   const targetTeamId=isEditingOutbox?(S.editOutbox.teamId||''):(selectedAssignees.length?selectedAssignees[0].teamId:(S.sheetAssigneeTeam?S.sheetAssigneeTeam.id:''));
   const scopedTeamProjects=targetTeamId?teamProjects.filter(p=>p.teamId===targetTeamId):[];
   if(isDelegating){
@@ -1221,7 +1221,7 @@ function updatePv(){
   const showProjectChip=!isDelegating||scopedTeamProjects.length>0;
   let assigneeChip='';
   let includeSelfChip='';
-  if(!isEditingAny){
+  if(!isEditingOutbox){
     const ambNames=Array.isArray(S.sheetAssigneeAmbiguous)?[...new Set(S.sheetAssigneeAmbiguous.map(c=>c.displayName).filter(Boolean))]:[];
     const ambTeams=Array.isArray(S.sheetAssigneeTeamAmbiguous)?S.sheetAssigneeTeamAmbiguous:[];
     const assigneeLabel=selectedAssignees.length>1
@@ -1237,8 +1237,8 @@ function updatePv(){
               : 'برای خودم';
     const assigneeClass=(selectedAssignees.length||S.sheetAssigneeTeam)?'c-inf sheet-assignee-on':((ambNames.length||ambTeams.length)?'c-rem sheet-assignee-ambiguous':'c-nu');
     assigneeChip=`<button type="button" class="chip ${assigneeClass}" data-f="assignee">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${assigneeLabel}</span></button>`;
-    if(S.sheetAssigneeTeam||selectedAssignees.length>1){
-      includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${S.sheetIncludeSelf}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
+    if(S.sheetAssigneeTeam||selectedAssignees.length>1||(S.edit&&selectedAssignees.length===1)){
+      includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${Boolean(S.sheetIncludeSelf)}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
     }
   }else if(isEditingOutbox){
     const extraCount=Array.isArray(S.editOutbox.extraRecipientIds)?S.editOutbox.extraRecipientIds.length:0;
@@ -1964,7 +1964,7 @@ function pickWorkProject(current,onConfirm){
 
 function chooseSheetProject(){
   const selected=selectedSheetAssignees();
-  const isDelegating=Boolean(S.editOutbox||(!S.edit&&(selected.length||S.sheetAssigneeTeam)));
+  const isDelegating=Boolean(S.editOutbox||selected.length||S.sheetAssigneeTeam);
   if(isDelegating){
     const targetTeamId=S.editOutbox?S.editOutbox.teamId:(selected[0]?selected[0].teamId:S.sheetAssigneeTeam.id);
     const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects.filter(p=>p.teamId===targetTeamId):[];
@@ -2555,6 +2555,69 @@ function saveTaskFromSheet(){
   if(S.edit){
     const original=byId(S.edit);
     if(!original){toast(storageError,4500);return}
+    const editId=S.edit;
+    const isDelegatingEdit=Boolean(S.sheetAssigneeTeam||selectedAssignees.length);
+    if(isDelegatingEdit){
+      const keepSelf=Boolean(S.sheetIncludeSelf);
+      const t=JSON.parse(JSON.stringify(original));
+      const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
+      changes.meta.domain='work';
+      const targetTeam=S.sheetAssigneeTeam||(teams.find(tm=>tm.id===selectedAssignees[0].teamId)||{id:selectedAssignees[0].teamId,name:selectedAssignees[0].teamName||'تیم'});
+      const scopedTp=teamProject&&teamProject.teamId===targetTeam.id?teamProject:null;
+      if(scopedTp){changes.meta.teamProject=scopedTp;delete changes.meta.project}
+      else delete changes.meta.teamProject;
+      const sendOp=(S.sheetAssigneeTeam||selectedAssignees.length>1)
+        ? (typeof createTeamDelegation==='function'?createTeamDelegation({
+            teamId:targetTeam.id,
+            userIds:selectedAssignees.length>1?selectedAssignees.map(a=>a.userId):undefined,
+            projectId:scopedTp?.id||null,
+            teamProject:scopedTp,
+            includeSelf:false,
+            title:ttl,
+            note:finalNote,
+            date:g.date,
+            time:g.time||null,
+            slot:g.s,
+            priority:g.p,
+            c:g.c,
+          }):null)
+        : (typeof createDelegation==='function'?createDelegation({
+            teamId:selectedAssignees[0].teamId,
+            toUserId:selectedAssignees[0].userId,
+            projectId:scopedTp?.id||null,
+            title:ttl,
+            note:finalNote,
+            date:g.date,
+            time:g.time||null,
+            slot:g.s,
+            priority:g.p,
+          }):null);
+      if(!sendOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
+      const userCount=S.sheetAssigneeTeam?0:selectedAssignees.length;
+      const targetLabel=S.sheetAssigneeTeam
+        ? `تیم ${targetTeam.name}`
+        : (userCount===1?selectedAssignees[0].displayName:`${fa(userCount)} نفر`);
+      sb.disabled=true;
+      return Promise.resolve(sendOp).then(()=>{
+        sb.disabled=false;
+        if(keepSelf){
+          Object.assign(t,changes);
+          persistTask(t,true);
+        }else{
+          remove(editId);
+        }
+        closeSheet();S.day=g.date;S.pv=null;S.edit=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
+        toast(keepSelf?`کار برای ${targetLabel} و خودت ثبت شد.`:`کار به ${targetLabel} سپرده شد.`,3500);
+      }).catch(err=>{
+        sb.disabled=false;
+        const msg=(err?.code==='no_other_members'||err?.message==='no_other_members')
+          ?'عضو دیگری در این تیم نیست؛ برای خودت تیک «خودم هم هستم» را بزن.'
+          :(err?.message==='team_unavailable_file_protocol'
+            ?'ارجاع تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
+            :'ارسال کار انجام نشد؛ کار شخصی‌ات بدون تغییر باقی ماند.');
+        toast(msg,4500);
+      });
+    }
     const t=JSON.parse(JSON.stringify(original));
     const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
     changes.meta.domain=S.space;

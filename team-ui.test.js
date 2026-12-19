@@ -3088,3 +3088,82 @@ test('editing single delegation allows adding another teammate from the same tea
   assert.equal(h.eval('TEAM.outbox.length'), 2);
   assert.ok(h.doc.getElementById('toast').textContent.includes('ارسال شد'));
 });
+
+test('editing personal task allows delegating to teammate (move or keep self)', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'مدیریت', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'محمد' }] }],
+      teammates: [{ userId: 'u2', displayName: 'محمد', teamId: 't1', teamName: 'مدیریت' }],
+      inbox: [],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        return {
+          ok: true,
+          status: 201,
+          async json() {
+            return {
+              delegation: {
+                id: 'del-new-' + Date.now(),
+                teamId: 't1',
+                teamName: 'مدیریت',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: body.toUserId,
+                toName: 'محمد',
+                title: body.title,
+                note: body.note || '',
+                date: body.date,
+                time: body.time,
+                slot: body.slot,
+                priority: body.priority,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`
+    S.space = 'work';
+    S.tasks = [
+      { id: 701, title: 'آماده‌سازی قرارداد', c: 4, p: 1, s: 1, date: '2026-12-20', time: '10:00', done: false, meta: { domain: 'work' } },
+      { id: 702, title: 'جلسه هماهنگی', c: 4, p: 1, s: 1, date: '2026-12-20', time: '12:00', done: false, meta: { domain: 'work' } },
+    ];
+    render();
+  `);
+
+  // 1. Move task 701 to محمد (without خودم هم هستم)
+  h.eval(`openSheet(701);`);
+  const assigneeChip = h.doc.querySelector('#pvchips [data-f="assignee"]');
+  assert.ok(assigneeChip, 'personal task edit sheet should render برای خودم chip');
+  assigneeChip.click();
+  const pick = h.doc.getElementById('pick');
+  pick.querySelector('[data-assignee-idx="0"]').click();
+  pick.querySelector('#assignee-confirm').click();
+  assert.ok(h.doc.querySelector('#pvchips [data-f="includeSelf"]'), 'should show خودم هم هستم toggle');
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(h.eval('byId(701)'), undefined, 'moved task should be removed from S.tasks');
+  assert.equal(h.eval('TEAM.outbox.length'), 1);
+  assert.equal(h.eval('TEAM.outbox[0].title'), 'آماده‌سازی قرارداد');
+
+  // 2. Delegate task 702 to محمد AND keep self
+  h.eval(`openSheet(702);`);
+  h.doc.querySelector('#pvchips [data-f="assignee"]').click();
+  pick.querySelector('[data-assignee-idx="0"]').click();
+  pick.querySelector('#assignee-confirm').click();
+  h.doc.querySelector('#pvchips [data-f="includeSelf"]').click();
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(h.eval('byId(702)'), 'task with خودم هم هستم should stay in S.tasks');
+  assert.equal(h.eval('TEAM.outbox.length'), 2);
+});
