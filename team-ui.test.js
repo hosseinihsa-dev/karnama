@@ -3167,3 +3167,61 @@ test('editing personal task allows delegating to teammate (move or keep self)', 
   assert.ok(h.eval('byId(702)'), 'task with خودم هم هستم should stay in S.tasks');
   assert.equal(h.eval('TEAM.outbox.length'), 2);
 });
+
+test('pairwise daily priority comparison excludes timed/blocked tasks, supports undo, saves order, updates rank badges and advisor proposal', () => {
+  const h = createUiHarness();
+  h.eval(`
+    const today = TODAY();
+    S.space = 'work';
+    S.tasks = [
+      { id: 801, title: 'کار الف', c: 4, p: 1, s: 1, date: today, done: false, meta: { domain: 'work' } },
+      { id: 802, title: 'کار ب', c: 4, p: 1, s: 1, date: today, done: false, meta: { domain: 'work' } },
+      { id: 803, title: 'کار ج', c: 4, p: 1, s: 1, date: today, done: false, meta: { domain: 'work' } },
+      { id: 804, title: 'جلسه ساعت‌دار', c: 4, p: 1, s: 1, date: today, time: '23:00', done: false, meta: { domain: 'work' } },
+      { id: 805, title: 'کار مسدود', c: 4, p: 1, s: 1, date: today, done: false, meta: { domain: 'work', prerequisites: [{ kind: 'task', id: 801, title: 'کار الف' }] } },
+    ];
+    S.tab = 0;
+    render();
+  `);
+
+  const prioBtn = h.doc.querySelector('[data-act="prioritizeToday"]');
+  assert.ok(prioBtn, 'advisor home should show prioritizeToday button');
+  assert.ok(prioBtn.textContent.includes('۳'), 'should count 3 untimed unblocked tasks');
+  prioBtn.click();
+
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('.bx').innerHTML.includes('۱ کار ساعت‌دار'));
+  assert.ok(pick.querySelector('.bx').innerHTML.includes('۱ کار منتظر پیش‌نیاز'));
+
+  // Always pick whichever card wants higher rank: put کار ج (#803) > کار ب (#802) > کار الف (#801)
+  const wanted = ['کار ج', 'کار ب', 'کار الف'];
+  const rankOf = title => wanted.indexOf(title.trim());
+  for (let i = 0; i < 6; i++) {
+    const applyBtn = pick.querySelector('#priority-apply');
+    if (applyBtn) break;
+    const cand = pick.querySelector('[data-priority-pick="candidate"]');
+    const pivot = pick.querySelector('[data-priority-pick="pivot"]');
+    const candTitle = cand.querySelector('b').textContent;
+    const pivotTitle = pivot.querySelector('b').textContent;
+    if (i === 0) {
+      // Pick wrong once and test undo!
+      pivot.click();
+      pick.querySelector('#priority-undo').click();
+    }
+    if (rankOf(candTitle) < rankOf(pivotTitle)) cand.click();
+    else pivot.click();
+  }
+
+  assert.ok(pick.querySelector('#priority-apply'), 'should reach result screen');
+  pick.querySelector('#priority-apply').click();
+  assert.equal(pick.classList.contains('show'), false);
+
+  // Saved rank order is reflected in advisor proposal (#1 = کار ج) and rank-ordered badges on remaining cards
+  assert.ok(h.doc.querySelector('.advisor-proposal h2').textContent.includes('کار ج'));
+  assert.ok(h.doc.getElementById('view').innerHTML.includes('rank-ordered'));
+  assert.equal(h.eval('dailyPriorityRank(byId(803))'), 1);
+  assert.equal(h.eval('dailyPriorityRank(byId(802))'), 2);
+  assert.equal(h.eval('dailyPriorityRank(byId(801))'), 3);
+  assert.equal(h.eval('dailyPriorityRank(byId(804))'), null);
+});

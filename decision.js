@@ -1,5 +1,29 @@
 /* ===== موتور مستقل «الان چیکار کنم؟» ===== */
 const DECISION_KEY='karnama.decision.v1';
+const PRIORITY_ORDER_KEY='karnama.priority-order.v1';
+function loadDailyPriorityOrder(date=TODAY()){
+  try{
+    const x=JSON.parse(localStorage.getItem(PRIORITY_ORDER_KEY));
+    if(x&&x.date===date&&Array.isArray(x.order))return x.order.map(String).filter(Boolean);
+  }catch(e){}
+  return [];
+}
+function saveDailyPriorityOrder(order,date=TODAY()){
+  try{
+    const clean=[...new Set((Array.isArray(order)?order:[]).map(String).filter(Boolean))];
+    localStorage.setItem(PRIORITY_ORDER_KEY,JSON.stringify({date,order:clean}));
+    return true;
+  }catch(e){return false}
+}
+function dailyPriorityRank(t,date=TODAY()){
+  if(!t||t.time)return null;
+  const order=loadDailyPriorityOrder(date);
+  if(!order.length)return null;
+  const key=decisionKey(t);
+  let idx=order.indexOf(key);
+  if(idx<0&&t.id!=null)idx=order.findIndex(k=>k.startsWith(String(t.id)+'@'));
+  return idx>=0?idx+1:null;
+}
 let DECISION=(()=>{
   try{
     const x=JSON.parse(localStorage.getItem(DECISION_KEY));
@@ -158,6 +182,24 @@ function chooseNextTask(tasks,date=TODAY(),nowMin=decisionNowMinutes(),include){
   const ranked=pool.map(x=>Object.assign(evaluateDecisionTask(x.task,date,nowMin),{feasibility:x.feasibility}))
     .sort((a,b)=>b.trace.urgency.level-a.trace.urgency.level||b.trace.impact.level-a.trace.impact.level||Number(!!decisionMeta(b.task).explicitPriority)-Number(!!decisionMeta(a.task).explicitPriority)||Number(b.task.meta?.delegated?.status==='in_progress')-Number(a.task.meta?.delegated?.status==='in_progress')||b.trace.urgency.weight-a.trace.urgency.weight||b.trace.impact.weight-a.trace.impact.weight||b.trace.manual.level-a.trace.manual.level||b.trace.personal.score-a.trace.personal.score||((a.duration||Infinity)-(b.duration||Infinity))||((Number(a.task.id)||0)-(Number(b.task.id)||0)||String(a.task.id).localeCompare(String(b.task.id))));
   if(typeof domainPreference==='function')ranked.sort((a,b)=>b.trace.urgency.level-a.trace.urgency.level||b.trace.impact.level-a.trace.impact.level||domainPreference(b.task,date,nowMin)-domainPreference(a.task,date,nowMin));
+  const dailyOrder=loadDailyPriorityOrder(date);
+  if(dailyOrder.length){
+    const rankOf=x=>{
+      const r=dailyPriorityRank(x.task,date);
+      return r===null?Infinity:r;
+    };
+    const isHardDue=x=>Boolean(x.task.time)||x.trace.urgency.level>=4||x.trace.impact.level>=4;
+    if(ranked.some(x=>!isHardDue(x)&&rankOf(x)!==Infinity)){
+      ranked.sort((a,b)=>{
+        const aHard=isHardDue(a),bHard=isHardDue(b);
+        if(aHard!==bHard)return aHard?-1:1;
+        if(aHard&&bHard)return b.trace.urgency.level-a.trace.urgency.level||b.trace.impact.level-a.trace.impact.level||b.score-a.score;
+        const ra=rankOf(a),rb=rankOf(b);
+        if(ra!==rb)return ra-rb;
+        return 0;
+      });
+    }
+  }
   const spoken=ranked.filter(x=>{const p=decisionMeta(x.task).explicitPriority;return p&&p.level==='high'}).sort((a,b)=>String(decisionMeta(b.task).explicitPriority.at||'').localeCompare(String(decisionMeta(a.task).explicitPriority.at||'')))[0];
   if(spoken&&ranked[0]!==spoken&&ranked[0].trace.urgency.level<5&&ranked[0].trace.impact.level<4){ranked.splice(ranked.indexOf(spoken),1);ranked.unshift(spoken)}
   const top=ranked[0];if(!top)return null;const runner=ranked[1];let confidence='medium';

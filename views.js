@@ -17,10 +17,13 @@ function taskCard(t,i,options={}){
     :`<button class="${statusClass}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${mark}</button>`;
   const edit=review?'':` data-act="edit" data-id="${t.id}"`;
   const noteText=taskNoteText(t);
+  const dailyRank=(!review&&!t.done&&typeof dailyPriorityRank==='function')?dailyPriorityRank(t):null;
+  const rankText=dailyRank!==null?fa(String(dailyRank).padStart(2,'0')):fa(String(i+1).padStart(2,'0'));
+  const rankClass=dailyRank!==null?'rank rank-ordered':'rank';
   return `<div class="task${review?' project-task':''}">
       ${status}
       <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${noteText?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(noteText)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
-      <span class="rank">${fa(String(i+1).padStart(2,'0'))}</span></div>`;
+      <span class="${rankClass}">${rankText}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
 
@@ -108,6 +111,7 @@ function render(){
       else if(a==='decisionReject')decisionRejectPicker(id,el.dataset.key);
       else if(a==='decisionDone'){const x=decisionCandidates(S.tab===0?advisorTaskPool():tasksInSpace(),TODAY()).find(t=>t.id===id&&decisionKey(t)===(el.dataset.key||decisionKey(t)))||byId(id);if(x&&x.meta&&x.meta.advisorStudy){const p=studyById(x.meta.studyId),st=p&&studyStats(p);if(p&&st.target){S.awaitingFollowup=true;addStudyProgress(p.id,st.target);askFollowupTask(x,{key:TODAY(),studyAmount:st.target})}}else if(x)toggle(x.id,x.key||TODAY())}
       else if(a==='taskPrerequisite')openPrerequisitePicker(id);
+      else if(a==='prioritizeToday')openPriorityCompareModal();
       else if(a==='addTask')openSheet();
       else if(a==='allTasks'){S.tab=7;S.taskMode='all';render()}
       else if(a==='taskMode'){S.taskMode=el.dataset.v;render()}
@@ -319,7 +323,17 @@ function advisorFollowingTasks(today, list, overdue, featured, passed=new Set())
   }
   const featuredKey=featured&&decisionKey(featured);
   return next.filter(task=>decisionKey(task)!==featuredKey&&!passed.has(decisionKey(task)))
-    .sort((a,b)=>a.date.localeCompare(b.date)||bySlot(a,b));
+    .sort((a,b)=>{
+      const dc=a.date.localeCompare(b.date);
+      if(dc!==0)return dc;
+      if(a.date===today&&typeof dailyPriorityRank==='function'){
+        const ra=dailyPriorityRank(a,today),rb=dailyPriorityRank(b,today);
+        if(ra!==null&&rb!==null&&ra!==rb)return ra-rb;
+        if(ra!==null&&rb===null&&!b.time)return -1;
+        if(rb!==null&&ra===null&&!a.time)return 1;
+      }
+      return bySlot(a,b);
+    });
 }
 
 function advisorFollowingList(today,list,overdue,featured,passed){
@@ -389,7 +403,9 @@ function advisorHome(overdue,list,doneN,today){
   const upcoming=x?null:advisorUpcomingTask(today);
   const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorNoteMarkup(x.task)}${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}${advisorProposalPrerequisiteBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   const guide=S.onboardingGuide?`<div class="team-card team-welcome-card onboarding-guide"><div class="team-welcome-kicker">خوش آمدی${S.onboardingGuide.teamName?' به تیم «'+esc(teamTitleName(S.onboardingGuide.teamName))+'»':''}</div><p class="team-note">حسابت آماده شد و عضو تیم شدی. از همین صفحه می‌توانی اولین کارت را برای خودت یا اعضای تیم ثبت کنی.</p><div class="team-invite-confirm-actions"><button type="button" class="team-primary" data-act="onboardingAddTask" data-id="0">ثبت اولین کار</button><button type="button" class="b-nu" data-act="dismissOnboarding" data-id="0">متوجه شدم</button></div></div>`:'';
-  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 117 117" aria-hidden="true"><circle cx="25.8" cy="22.8" r="15.8"/><path d="M54 0L82 0L81.5 14L79.5 24L76.5 33L72.5 41L63 54L76 46.5L87 42.5L97 40.5L117 40L117 69L108 68.5L106.5 68L93 70.5L84 74.5L81 76.5L78 79.5L76 80.5L70.5 87L66.5 94L63.5 103L63 117L34 117L34.5 104L35.5 98L38.5 87L40.5 82L41.5 81L45.5 73L53 63L50 64.5L46 67.5L40 70.5L29 74.5L18 76.5L0 77L0 48L19 47.5L26 45.5L32 42.5L38 38.5L42.5 34L43.5 32L45.5 30L50.5 21L52.5 14Z"/><circle cx="91.2" cy="94.2" r="15.8"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${guide}${lateList}${proposal}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
+  const duelEligibleCount=priorityComparePool(today).tasks.length;
+  const prioritizeBtn=duelEligibleCount>=2?`<button type="button" class="advisor-prioritize-btn" data-act="prioritizeToday" data-id="0">⇄ اولویت‌بندی کارهای امروز (${fa(duelEligibleCount)} کار بدون ساعت)</button>`:'';
+  return `<section class="coach-home"${transition}><div class="coach-orb"><svg viewBox="0 0 117 117" aria-hidden="true"><circle cx="25.8" cy="22.8" r="15.8"/><path d="M54 0L82 0L81.5 14L79.5 24L76.5 33L72.5 41L63 54L76 46.5L87 42.5L97 40.5L117 40L117 69L108 68.5L106.5 68L93 70.5L84 74.5L81 76.5L78 79.5L76 80.5L70.5 87L66.5 94L63.5 103L63 117L34 117L34.5 104L35.5 98L38.5 87L40.5 82L41.5 81L45.5 73L53 63L50 64.5L46 67.5L40 70.5L29 74.5L18 76.5L0 77L0 48L19 47.5L26 45.5L32 42.5L38 38.5L42.5 34L43.5 32L45.5 30L50.5 21L52.5 14Z"/><circle cx="91.2" cy="94.2" r="15.8"/></svg></div><h2 class="coach-question">قدم بعدی امروز</h2><p class="coach-date">${fa(WD[wdIndex(today)]+' '+jdate(today))}</p>${guide}${lateList}${proposal}${prioritizeBtn}${advisorFollowingList(today,list,overdue,x?.task||upcoming,passed)}<button class="home-add-task" data-act="addTask" data-id="0"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>افزودن کار</span></button></section>`;
 }
 
 function tasksView(overdue,list,doneN,today){
@@ -2772,7 +2788,155 @@ function closeMenu(){sideMenu.classList.remove('show');sideMenu.setAttribute('ar
 menuBtn.onclick=openMenu;
 document.getElementById('menu-close').onclick=closeMenu;
 sideMenu.querySelector('.side-scrim').onclick=closeMenu;
+function priorityComparePool(date=TODAY()){
+  const all=tasksInSpace();
+  const overdue=all.filter(t=>!t.rep&&!t.done&&t.date<date);
+  const todayList=instOn(date,all).filter(t=>!t.done);
+  const seen=new Set();
+  const tasks=[];
+  let timedCount=0,blockedCount=0;
+  for(const t of [...overdue,...todayList]){
+    if(!t||t.meta?.advisorStudy)continue;
+    const key=decisionKey(t);
+    if(seen.has(key))continue;
+    seen.add(key);
+    if(typeof graphReadiness==='function'&&graphReadiness(t,date).kind==='prerequisite'){
+      blockedCount++;
+      continue;
+    }
+    if(t.time){
+      timedCount++;
+      continue;
+    }
+    tasks.push(t);
+  }
+  return {tasks,timedCount,blockedCount};
+}
+
+function estimateBinaryInsertComparisons(n){
+  let total=0;
+  for(let i=1;i<n;i++)total+=Math.ceil(Math.log2(i+1));
+  return total;
+}
+
+function priorityDuelCardHtml(task,side){
+  const note=taskNoteText(task);
+  const chips=catChip(task)
+    +(task.date<TODAY()?`<span class="chip c-prog task-meta-chip">${fa(diffDays(TODAY(),task.date))} روز عقب</span>`:'')
+    +(typeof taskRepeatChip==='function'?taskRepeatChip(task):'')
+    +(task.meta?.delegated?`<span class="chip c-inf task-meta-chip">از طرف ${esc(task.meta.delegated.fromName||'هم‌تیمی')}</span>`:'');
+  return `<button type="button" class="priority-duel-card" data-priority-pick="${side}">
+    <b>${esc(task.title)}</b>
+    ${note?`<small>${esc(note)}</small>`:''}
+    <div class="chips">${chips}</div>
+  </button>`;
+}
+
+function openPriorityCompareModal(){
+  const today=TODAY();
+  const {tasks,timedCount,blockedCount}=priorityComparePool(today);
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');pkbx.classList.add('priority-box');
+  const closeModal=()=>{pk.classList.remove('show');pkbx.classList.remove('priority-box')};
+  const excludedParts=[];
+  if(timedCount)excludedParts.push(`${fa(timedCount)} کار ساعت‌دار`);
+  if(blockedCount)excludedParts.push(`${fa(blockedCount)} کار منتظر پیش‌نیاز`);
+  const excludedNote=excludedParts.length?`${excludedParts.join(' و ')} جدا نگه داشته شدند.`:'';
+  if(tasks.length<2){
+    pkbx.innerHTML=`<div class="clarify-kicker">اولویت‌بندی امروز</div>
+      <h4>حداقل ۲ کار بدون ساعت لازم است</h4>
+      <div class="clarify-note">الان فقط ${fa(tasks.length)} کار بدون ساعت برای مقایسه داری.${excludedNote?' '+excludedNote:''}</div>
+      <div class="priority-actions"><button type="button" class="op on" id="priority-close">باشه</button></div>`;
+    pkbx.querySelector('#priority-close').onclick=closeModal;
+    pk.classList.add('show');
+    return;
+  }
+
+  const maxSteps=estimateBinaryInsertComparisons(tasks.length);
+  const startState=()=>{
+    const sorted=[tasks[0]];
+    const idx=1;
+    return {sorted,idx,lo:0,hi:sorted.length,steps:0,history:[]};
+  };
+  let state=startState();
+
+  const renderResult=()=>{
+    pkbx.innerHTML=`<div class="clarify-kicker">اولویت‌بندی امروز کامل شد</div>
+      <h4>ترتیب پیشنهادی کارهای امروز</h4>
+      ${excludedNote?`<div class="clarify-note">${excludedNote}</div>`:''}
+      <div class="priority-result-list">${state.sorted.map((t,i)=>`<div class="priority-result-row">
+        <span class="priority-result-rank">${fa(String(i+1).padStart(2,'0'))}</span>
+        <div class="priority-result-body"><b>${esc(t.title)}</b>${t.meta?.delegated?`<small>از طرف ${esc(t.meta.delegated.fromName||'هم‌تیمی')}</small>`:''}</div>
+      </div>`).join('')}</div>
+      <div class="priority-actions">
+        <button type="button" class="op" id="priority-restart">مقایسه دوباره</button>
+        <button type="button" class="op on" id="priority-apply">تأیید و اعمال ترتیب</button>
+      </div>`;
+    pkbx.querySelector('#priority-restart').onclick=()=>{state=startState();drawStep()};
+    pkbx.querySelector('#priority-apply').onclick=()=>{
+      const order=state.sorted.map(decisionKey);
+      if(typeof saveDailyPriorityOrder==='function')saveDailyPriorityOrder(order,today);
+      closeModal();
+      render();
+      toast('ترتیب اولویت امروز ذخیره شد.',3000);
+    };
+  };
+
+  const drawStep=()=>{
+    if(state.idx>=tasks.length){renderResult();return}
+    const mid=Math.floor((state.lo+state.hi)/2);
+    const candidate=tasks[state.idx];
+    const pivot=state.sorted[mid];
+    const pct=Math.min(98,Math.round((state.steps/Math.max(1,maxSteps))*100));
+    pkbx.innerHTML=`<div class="clarify-kicker">اولویت‌بندی امروز</div>
+      <h4>کدام کار اولویت بالاتری دارد؟</h4>
+      <div class="priority-progress-wrap">
+        <div class="priority-progress-meta"><span>مقایسه ${fa(state.steps+1)} از حدود ${fa(maxSteps)}</span><span>${fa(pct)}٪</span></div>
+        <div class="priority-progress-bar"><i style="width:${pct}%"></i></div>
+      </div>
+      ${excludedNote?`<div class="clarify-note">${excludedNote}</div>`:''}
+      <div class="priority-duel">
+        ${priorityDuelCardHtml(candidate,'candidate')}
+        <div class="priority-vs">یا</div>
+        ${priorityDuelCardHtml(pivot,'pivot')}
+      </div>
+      <div class="priority-actions">
+        ${state.history.length?'<button type="button" class="op" id="priority-undo">قبلی</button>':''}
+        <button type="button" class="op" id="priority-close">بستن</button>
+      </div>`;
+    const choose=candidateWins=>{
+      state.history.push({
+        sorted:[...state.sorted],
+        idx:state.idx,
+        lo:state.lo,
+        hi:state.hi,
+        steps:state.steps,
+      });
+      state.steps++;
+      if(candidateWins)state.hi=mid;
+      else state.lo=mid+1;
+      if(state.lo>=state.hi){
+        state.sorted.splice(state.lo,0,candidate);
+        state.idx++;
+        state.lo=0;
+        state.hi=state.sorted.length;
+      }
+      drawStep();
+    };
+    pkbx.querySelector('[data-priority-pick="candidate"]').onclick=()=>choose(true);
+    pkbx.querySelector('[data-priority-pick="pivot"]').onclick=()=>choose(false);
+    const undoBtn=pkbx.querySelector('#priority-undo');
+    if(undoBtn)undoBtn.onclick=()=>{
+      const prev=state.history.pop();
+      if(prev){state={...prev,history:state.history};drawStep()}
+    };
+    pkbx.querySelector('#priority-close').onclick=closeModal;
+  };
+  drawStep();
+  pk.classList.add('show');
+}
+
 document.getElementById('menu-advisor').onclick=()=>{S.tab=0;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
+document.getElementById('menu-prioritize')?.addEventListener?.('click',()=>{closeMenu();openPriorityCompareModal()});
 document.getElementById('menu-tasks').onclick=()=>{S.tab=7;S.taskMode=S.taskMode||'today';closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 document.getElementById('menu-categories').onclick=()=>{S.tab=4;S.cat=null;closeMenu();if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()};
 const menuOutbox=document.getElementById('menu-outbox');
