@@ -535,9 +535,4 @@ body.advisor-mode main{padding-bottom:38px}
 #pick .op.on .assignee-check{background:#B5DA32;border-color:#B5DA32;color:#101114}
 .assignee-picker-actions{display:flex;gap:8px;padding-top:6px;position:sticky;bottom:0;background:#16171b}
 .assignee-picker-actions .op{flex:1;justify-content:center;text-align:center;font-weight:700}
-#app-splash{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#101013;color:#F2F0EB;pointer-events:none;transition:opacity .35s ease,visibility .35s ease}
-#app-splash img{width:84px;height:84px;border-radius:22px;object-fit:contain}
-#app-splash b{font:800 24px/1.2 inherit;letter-spacing:-.3px;color:#F2F0EB}
-#app-splash small{font:700 13px/1.4 inherit;color:#B5DA32;padding:3px 12px;border-radius:999px;background:rgba(181,218,50,.12);border:1px solid rgba(181,218,50,.32)}
-#app-splash.hide{opacity:0;visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}}
