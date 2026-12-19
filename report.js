@@ -12,7 +12,7 @@ const REPORT_CATEGORIES = [
 const REPORT_CAT_MAP = Object.fromEntries(REPORT_CATEGORIES.map(c => [c.id, c]));
 
 const REPORT_NUM_WORDS = {
-  یک: 1, یه: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, شش: 6, شیش: 6, هفت: 7, هشت: 8, نه: 9,
+  یک: 1, یه: 1, ی: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, شش: 6, شیش: 6, هفت: 7, هشت: 8, نه: 9,
   ده: 10, یازده: 11, دوازده: 12, سیزده: 13, چهارده: 14, پانزده: 15, پونزده: 15,
   شانزده: 16, شونزده: 16, هفده: 17, هجده: 18, نوزده: 19,
   بیست: 20, سی: 30, چهل: 40, پنجاه: 50, شصت: 60, نود: 90,
@@ -27,7 +27,7 @@ function parseReportNumber(raw) {
   if (!s) return NaN;
   if (/^\d+(?:[.,٫]\d+)?$/.test(s)) return Number(s.replace(/[.,٫]/g, '.'));
   if (Object.prototype.hasOwnProperty.call(REPORT_NUM_WORDS, s)) return REPORT_NUM_WORDS[s];
-  const pair = s.match(/^(بیست|سی|چهل|پنجاه)\s+و\s+(یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه)$/);
+  const pair = s.match(/^(بیست|سی|چهل|پنجاه)\s+و\s+(یک|یه|ی|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه)$/);
   if (pair) return REPORT_NUM_WORDS[pair[1]] + REPORT_NUM_WORDS[pair[2]];
   return NaN;
 }
@@ -141,61 +141,89 @@ function deleteDailyReport(date) {
   saveDailyReports(map);
 }
 
+const REPORT_NUM_PAT = '(?:بیست|سی|چهل|پنجاه)\\s+و\\s+(?:یک|یه|ی|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه)|یک|یه|ی|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|پونزده|شانزده|شونزده|هفده|هجده|نوزده|بیست|سی|چهل|پنجاه|شصت|نود|\\d+(?:[.,٫]\\d+)?';
+
+function parseClockMinutes(hRaw, mRaw) {
+  const h = parseReportNumber(hRaw);
+  const m = mRaw ? (mRaw === 'نیم' ? 30 : mRaw === 'ربع' ? 15 : parseReportNumber(mRaw)) : 0;
+  if (!Number.isFinite(h) || h < 0 || h > 23) return NaN;
+  if (!Number.isFinite(m) || m < 0 || m > 59) return NaN;
+  return h * 60 + m;
+}
+
+function scanAllDurationSpans(rawText) {
+  const norm = reportDigits(rawText).replace(/[‌]/g, ' ');
+  const combined = new RegExp([
+    // 1. Clock range: «از ساعت ۹ تا ۱۱» or «از 9:30 تا 11»
+    `(?<range>از\\s+(?:ساعت\\s+)?(?<r1h>\\d{1,2}|${REPORT_NUM_PAT})(?:\\s*(?::|و)\\s*(?<r1m>\\d{1,2}|نیم|ربع))?\\s+تا\\s+(?:ساعت\\s+)?(?<r2h>\\d{1,2}|${REPORT_NUM_PAT})(?:\\s*(?::|و)\\s*(?<r2m>\\d{1,2}|نیم|ربع))?)`,
+    // 2. Explicit units: «دو واحد» / «2 واحد»
+    `(?<unit>(?<uVal>${REPORT_NUM_PAT})\\s*واحد(?:\\s*(?:ربع\\s*ساعته|15\\s*دقیقه(?:\\s*ای)?))?)`,
+    // 3. Compound hours + fraction/minutes: «یک ساعت و نیم», «2 ساعت و 20 دقیقه»
+    `(?<hourPlus>(?<hpVal>${REPORT_NUM_PAT})\\s*ساعت\\s+و\\s+(?<hpTail>نیم|سه\\s*ربع|(?:یک|یه|ی)?\\s*ربع|(?<hpMin>${REPORT_NUM_PAT})\\s*(?:دقیقه|دقه)))`,
+    // 4. «یک و نیم ساعت», «دو و نیم ساعت», «یک و ربع ساعت»
+    `(?<numFracHour>(?<nfhVal>${REPORT_NUM_PAT})\\s+و\\s+(?<nfhTail>نیم|سه\\s*ربع|ربع)\\s*ساعت)`,
+    // 5. Plain hours: «2 ساعت», «دو ساعت», «1.5 ساعت», «یه ساعت»
+    `(?<hour>(?<hVal>${REPORT_NUM_PAT})\\s*ساعت)`,
+    // 6. Minutes: «45 دقیقه», «چهل و پنج دقیقه», «20 دقه»
+    `(?<min>(?<mVal>${REPORT_NUM_PAT})\\s*(?:دقیقه|دقه))`,
+    // 7. Standalone fractions: «سه ربع», «نیم ساعت», «یک ربع», «ربع ساعت»
+    `(?<frac>سه\\s*ربع(?:\\s*ساعت)?|نیم\\s*ساعت|(?:یک|یه|ی)\\s*ربع(?:\\s*ساعت)?|ربع\\s*ساعت)`,
+  ].join('|'), 'g');
+
+  const spans = [];
+  let m;
+  while ((m = combined.exec(norm)) !== null) {
+    const prevCh = m.index > 0 ? norm[m.index - 1] : '';
+    if (prevCh && /[آ-یa-zA-Z0-9]/.test(prevCh)) continue;
+    const g = m.groups || {};
+    let units = 0;
+    if (g.range) {
+      let s1 = parseClockMinutes(g.r1h, g.r1m);
+      let s2 = parseClockMinutes(g.r2h, g.r2m);
+      if (Number.isFinite(s1) && Number.isFinite(s2)) {
+        if (s2 <= s1 && s2 < 12 * 60) s2 += 12 * 60;
+        const diff = s2 - s1;
+        if (diff > 0 && diff <= 16 * 60) units = minutesToQuarterUnits(diff);
+      }
+    } else if (g.unit) {
+      const val = parseReportNumber(g.uVal);
+      if (Number.isFinite(val) && val > 0) units = Math.max(1, Math.round(val));
+    } else if (g.hourPlus) {
+      const hrs = parseReportNumber(g.hpVal);
+      let extra = 0;
+      if (/نیم/.test(g.hpTail)) extra = 30;
+      else if (/سه\s*ربع/.test(g.hpTail)) extra = 45;
+      else if (/ربع/.test(g.hpTail)) extra = 15;
+      else extra = parseReportNumber(g.hpMin) || 0;
+      if (Number.isFinite(hrs) && hrs > 0) units = minutesToQuarterUnits(hrs * 60 + extra);
+    } else if (g.numFracHour) {
+      const hrs = parseReportNumber(g.nfhVal);
+      const extra = /نیم/.test(g.nfhTail) ? 30 : (/سه/.test(g.nfhTail) ? 45 : 15);
+      if (Number.isFinite(hrs) && hrs > 0) units = minutesToQuarterUnits(hrs * 60 + extra);
+    } else if (g.hour) {
+      const hrs = parseReportNumber(g.hVal);
+      // Avoid mis-matching a clock time like «ساعت 2» or «2 ساعت قبل»
+      const after = norm.slice(m.index + m[0].length);
+      if (!/^\s*(?:قبل|پیش|بعد|دیگه)/.test(after) && Number.isFinite(hrs) && hrs > 0 && hrs <= 24) {
+        units = minutesToQuarterUnits(hrs * 60);
+      }
+    } else if (g.min) {
+      const mins = parseReportNumber(g.mVal);
+      if (Number.isFinite(mins) && mins > 0) units = minutesToQuarterUnits(mins);
+    } else if (g.frac) {
+      const mins = /سه/.test(g.frac) ? 45 : (/نیم/.test(g.frac) ? 30 : 15);
+      units = minutesToQuarterUnits(mins);
+    }
+    if (units > 0) {
+      spans.push({ start: m.index, end: m.index + m[0].length, units, text: m[0] });
+    }
+  }
+  return spans;
+}
+
 function parseDurationFromClause(rawClause) {
-  const clause = reportDigits(rawClause).replace(/[‌]/g, ' ').replace(/\s+/g, ' ').trim();
-  const numWordPat = '(?:بیست|سی|چهل|پنجاه)\\s+و\\s+(?:یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه)|یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|پونزده|شانزده|شونزده|هفده|هجده|نوزده|بیست|سی|چهل|پنجاه|شصت|نود|\\d+(?:[.,٫]\\d+)?';
-
-  // 1. Explicit units: «دو واحد» or «2 واحد»
-  const unitMatch = clause.match(new RegExp(`(${numWordPat})\\s*واحد(?:\\s*(?:ربع\\s*ساعته|۱۵\\s*دقیقه(?:\\s*ای)?|15\\s*دقیقه(?:\\s*ای)?))?`));
-  if (unitMatch) {
-    const val = parseReportNumber(unitMatch[1]);
-    if (Number.isFinite(val) && val > 0) {
-      return { units: Math.max(1, Math.round(val)), match: unitMatch[0] };
-    }
-  }
-
-  // 2. Hour + fraction/minutes: «یک ساعت و نیم», «۱ ساعت و ربع», «2 ساعت و 20 دقیقه»
-  const hourPlusMatch = clause.match(new RegExp(`(${numWordPat})\\s*ساعت\\s+و\\s+(نیم|سه\\s*ربع|(?:یک|یه)?\\s*ربع|(${numWordPat})\\s*(?:دقیقه|دقه))`));
-  if (hourPlusMatch) {
-    const hrs = parseReportNumber(hourPlusMatch[1]);
-    const tail = hourPlusMatch[2];
-    let extraMin = 0;
-    if (/نیم/.test(tail)) extraMin = 30;
-    else if (/سه\s*ربع/.test(tail)) extraMin = 45;
-    else if (/ربع/.test(tail)) extraMin = 15;
-    else extraMin = parseReportNumber(hourPlusMatch[3]) || 0;
-    if (Number.isFinite(hrs) && hrs > 0) {
-      return { units: minutesToQuarterUnits(hrs * 60 + extraMin), match: hourPlusMatch[0] };
-    }
-  }
-
-  // 3. Fractions alone: «سه ربع», «نیم ساعت», «یک ربع», «ربع ساعت»
-  const fracMatch = clause.match(/(سه\s*ربع(?:\s*ساعت)?|نیم\s*ساعت|(?:یک|یه)\s*ربع(?:\s*ساعت)?|ربع\s*ساعت)/);
-  if (fracMatch) {
-    const f = fracMatch[1];
-    const min = /سه/.test(f) ? 45 : (/نیم/.test(f) ? 30 : 15);
-    return { units: minutesToQuarterUnits(min), match: fracMatch[0] };
-  }
-
-  // 4. Minutes alone: «30 دقیقه», «سی دقیقه»
-  const minMatch = clause.match(new RegExp(`(${numWordPat})\\s*(?:دقیقه|دقه)`));
-  if (minMatch) {
-    const m = parseReportNumber(minMatch[1]);
-    if (Number.isFinite(m) && m > 0) {
-      return { units: minutesToQuarterUnits(m), match: minMatch[0] };
-    }
-  }
-
-  // 5. Hours alone: «2 ساعت», «یک ساعت», «1.5 ساعت»
-  const hourMatch = clause.match(new RegExp(`(${numWordPat})\\s*ساعت`));
-  if (hourMatch) {
-    const h = parseReportNumber(hourMatch[1]);
-    if (Number.isFinite(h) && h > 0) {
-      return { units: minutesToQuarterUnits(h * 60), match: hourMatch[0] };
-    }
-  }
-
-  return null;
+  const spans = scanAllDurationSpans(rawClause);
+  return spans.length ? { units: spans[0].units, match: spans[0].text } : null;
 }
 
 function cleanReportItemTitle(clause, durationMatch) {
@@ -207,41 +235,114 @@ function cleanReportItemTitle(clause, durationMatch) {
       t = (t.slice(0, idx) + ' ' + t.slice(idx + durationMatch.length)).trim();
     }
   }
-  t = t
-    .replace(/^(?:و|بعدش|بعد\s*از\s*اون|بعد\s*از\s*آن|بعد|سپس|همینطور|همین‌طور|دیگه|تقریباً|حدوداً|حدود|نزدیک|بیشتر\s*از)\s+/g, '')
-    .replace(/\s+(?:بود|بودم|کردم|داشتم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|شدم|گذروندم|گذراندم|طول\s*کشید|وقت\s*گذاشتم|زمان\s*برد|در\s*مجموع|کلاً|جمعاً)\s*$/g, '')
-    .replace(/\s+(?:برای|را|رو|به|از|در)\s*$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return t;
+  const leadRe = /^(?:و|من|ما|امروز|دیروز|صبح|ظهر|عصر|شب|بعدازظهر|بعدش|بعد\s*از\s*اون|بعد\s*از\s*آن|بعد|سپس|همینطور|همین‌طور|دیگه|تقریباً|حدوداً|حدود|نزدیک|بیشتر\s*از|روی|رو|در\s*مورد|بابت|کلاً|جمعاً|در\s*مجموع)(?:\s+|$)/;
+  const trailRe = /(?:^|\s+)(?:بود|بودم|کردم|کردیم|داشتم|داشتیم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|شدم|گذروندم|گذراندم|طول\s*کشید|وقت\s*گذاشتم|زمان\s*برد|در\s*مجموع|کلاً|جمعاً|و|بعدش|بعد|سپس|برای|را|رو|به|از|در)$/;
+  t = t.replace(/^[،,؛;.:\-–\s]+|[،,؛;.:\-–\s]+$/g, '');
+  let prev = '';
+  for (let i = 0; i < 6 && t !== prev; i++) {
+    prev = t;
+    t = t.replace(leadRe, '').replace(trailRe, '').replace(/^[،,؛;.:\-–\s]+|[،,؛;.:\-–\s]+$/g, '').trim();
+  }
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+function splitBetweenDurations(seg) {
+  const s = String(seg || '').trim();
+  if (!s) return { before: '', after: '' };
+  const punct = s.match(/[،,؛;.\r\n]+/);
+  if (punct) {
+    return {
+      before: s.slice(0, punct.index).trim(),
+      after: s.slice(punct.index + punct[0].length).trim(),
+    };
+  }
+  const conn = s.match(/\s+(?:بعدش|بعد\s+از\s+اون|بعد\s+از\s+آن|سپس|و\s+بعد|بعد)\s+/);
+  if (conn) {
+    return {
+      before: s.slice(0, conn.index).trim(),
+      after: s.slice(conn.index + conn[0].length).trim(),
+    };
+  }
+  // If verb ends first activity and next starts after «و»: e.g. «جلسه مدیران داشتم و»
+  const verbAnd = s.match(/^(.+?\s+(?:بود|بودم|کردم|کردیم|داشتم|داشتیم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|گذروندم|گذراندم|طول\s*کشید))\s+(?:و\s+)?(.*)$/);
+  if (verbAnd) {
+    return { before: verbAnd[1].trim(), after: verbAnd[2].trim() };
+  }
+  // Fallback: split on «و» if there are words on both sides (avoid splitting «سیگار و استراحت» too eagerly in short phrases)
+  const wAnd = s.match(/^(.+?)\s+و\s+(.+)$/);
+  if (wAnd && s.split(/\s+/).length >= 5) {
+    return { before: wAnd[1].trim(), after: wAnd[2].trim() };
+  }
+  return { before: s, after: '' };
 }
 
 function parseDailyReportLocal(rawText) {
   const input = String(rawText || '').trim();
   if (!input) return [];
+
+  // First try punctuation/newline clauses when clearly structured (each clause has at most 1 duration)
   const clauses = input
     .split(/(?:[\r\n]+|[،,؛;.]|\s+(?:بعدش|بعد\s+از\s+اون|بعد\s+از\s+آن|سپس|و\s+بعد)\s+)/)
     .map(c => c.trim())
     .filter(c => c.length >= 2);
+  const clauseCounts = clauses.map(c => scanAllDurationSpans(c).length);
   const items = [];
   let seq = 0;
-  for (const clause of clauses) {
-    const dur = parseDurationFromClause(clause);
-    if (!dur) continue;
-    const title = cleanReportItemTitle(clause, dur.match) || clause.slice(0, 60);
-    items.push({
-      id: `ri-${Date.now()}-${seq++}`,
-      title: title.slice(0, 120),
-      category: inferReportCategory(title + ' ' + clause),
-      units: dur.units,
-    });
+
+  if (clauses.length >= 1 && clauseCounts.every(n => n <= 1) && clauseCounts.some(n => n === 1)) {
+    for (const clause of clauses) {
+      const spans = scanAllDurationSpans(clause);
+      if (!spans.length) continue;
+      const title = cleanReportItemTitle(clause, spans[0].text) || clause.slice(0, 60);
+      items.push({
+        id: `ri-${Date.now()}-${seq++}`,
+        title: title.slice(0, 120),
+        category: inferReportCategory(title + ' ' + clause),
+        units: spans[0].units,
+      });
+    }
+    return items;
   }
-  if (!items.length && input.length >= 3) {
-    items.push({
+
+  // Continuous prose mode (multiple durations in a single sentence with few/no commas!)
+  const norm = reportDigits(input).replace(/[‌]/g, ' ');
+  const spans = scanAllDurationSpans(norm);
+  if (!spans.length) {
+    return [{
       id: `ri-${Date.now()}-0`,
       title: input.slice(0, 90),
       category: inferReportCategory(input),
       units: 1,
+    }];
+  }
+
+  const headClean = cleanReportItemTitle(norm.slice(0, spans[0].start), '');
+  const tailClean = cleanReportItemTitle(norm.slice(spans[spans.length - 1].end), '');
+  const firstGapHasWords = headClean.length >= 2;
+  const lastGapHasWords = tailClean.length >= 2;
+  // Determine whether speaker generally says «۲ ساعت جلسه» (durationFirst) or «جلسه ۲ ساعت» (activityFirst)
+  const durationFirst = !firstGapHasWords && lastGapHasWords ? true : (firstGapHasWords && !lastGapHasWords ? false : (!firstGapHasWords));
+
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i];
+    const prevEnd = i === 0 ? 0 : spans[i - 1].end;
+    const nextStart = i === spans.length - 1 ? norm.length : spans[i + 1].start;
+    const beforeRaw = norm.slice(prevEnd, sp.start);
+    const afterRaw = norm.slice(sp.end, nextStart);
+    let rawTitle = '';
+    if (durationFirst) {
+      const right = i === spans.length - 1 ? { before: afterRaw } : splitBetweenDurations(afterRaw);
+      rawTitle = right.before || (i === 0 ? headClean : '');
+    } else {
+      const left = i === 0 ? { after: beforeRaw } : splitBetweenDurations(beforeRaw);
+      rawTitle = left.after || beforeRaw;
+    }
+    const title = cleanReportItemTitle(rawTitle, '') || sp.text;
+    items.push({
+      id: `ri-${Date.now()}-${seq++}`,
+      title: title.slice(0, 120),
+      category: inferReportCategory(title),
+      units: sp.units,
     });
   }
   return items;

@@ -64,6 +64,40 @@ test('parseDailyReportLocal segments Persian clauses, infers categories, and ass
   assert.match(items[1].title, /سیگار/);
 });
 
+test('parseDailyReportLocal handles continuous speech without commas, 2 hours = 8 units, and clock ranges', () => {
+  const { ctx } = createReportHarness();
+
+  // Exact scenario reported by user: «۲ ساعت جلسه» followed by «نیم ساعت ...» without commas
+  const s1 = 'امروز دو ساعت جلسه مدیران داشتم و نیم ساعت سیگار کشیدم و چهل و پنج دقیقه پیگیری با علی';
+  const r1 = JSON.parse(vm.runInContext(`JSON.stringify(parseDailyReportLocal(${JSON.stringify(s1)}))`, ctx));
+  assert.equal(r1.length, 3);
+  assert.equal(r1[0].units, 8, '2 hours must be 8 units, not 2');
+  assert.equal(r1[0].category, 'meetings');
+  assert.equal(r1[1].units, 2, 'half hour must be 2 units');
+  assert.equal(r1[1].category, 'break');
+  assert.equal(r1[2].units, 3, '45 min must be 3 units');
+  assert.equal(r1[2].category, 'followup');
+
+  // Duration-first without commas
+  const s2 = '۲ ساعت جلسه با تیم فروش و نیم ساعت ناهار و یک و نیم ساعت بررسی قراردادها';
+  const r2 = JSON.parse(vm.runInContext(`JSON.stringify(parseDailyReportLocal(${JSON.stringify(s2)}))`, ctx));
+  assert.equal(r2.length, 3);
+  assert.deepEqual(r2.map(i => [i.category, i.units]), [
+    ['meetings', 8],
+    ['break', 2],
+    ['execution', 6],
+  ]);
+
+  // Clock range «از ساعت ۹ تا ۱۱»
+  const s3 = 'از ساعت ۹ تا ۱۱ جلسه هیئت مدیره، نیم ساعت استراحت';
+  const r3 = JSON.parse(vm.runInContext(`JSON.stringify(parseDailyReportLocal(${JSON.stringify(s3)}))`, ctx));
+  assert.equal(r3.length, 2);
+  assert.equal(r3[0].units, 8);
+  assert.equal(r3[0].category, 'meetings');
+  assert.equal(r3[1].units, 2);
+  assert.equal(r3[1].category, 'break');
+});
+
 test('daily report local CRUD, multi-day history, and formatted export text work cleanly', () => {
   const { ctx } = createReportHarness();
   vm.runInContext(`
