@@ -17,9 +17,12 @@ function taskCard(t,i,options={}){
     :`<button class="${statusClass}" data-act="toggle" data-id="${t.id}" data-date="${t.key||t.date}">${mark}</button>`;
   const edit=review?'':` data-act="edit" data-id="${t.id}"`;
   const noteText=taskNoteText(t);
-  const dailyRank=(!review&&!t.done&&typeof dailyPriorityRank==='function')?dailyPriorityRank(t):null;
-  const rankText=dailyRank!==null?fa(String(dailyRank).padStart(2,'0')):fa(String(i+1).padStart(2,'0'));
-  const rankClass=dailyRank!==null?'rank rank-ordered':'rank';
+  const hasExplicitRank=Number.isInteger(options.rank)&&options.rank>0;
+  const dailyRank=(!review&&!t.done&&!hasExplicitRank&&typeof dailyPriorityRank==='function')?dailyPriorityRank(t):null;
+  const shownRank=hasExplicitRank?options.rank:(dailyRank!==null?dailyRank:i+1);
+  const isOrdered=hasExplicitRank?Boolean(options.ordered):(dailyRank!==null);
+  const rankText=fa(String(shownRank).padStart(2,'0'));
+  const rankClass=isOrdered?'rank rank-ordered':'rank';
   return `<div class="task${review?' project-task':''}">
       ${status}
       <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${noteText?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(noteText)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
@@ -328,9 +331,10 @@ function advisorFollowingTasks(today, list, overdue, featured, passed=new Set())
       if(dc!==0)return dc;
       if(a.date===today&&typeof dailyPriorityRank==='function'){
         const ra=dailyPriorityRank(a,today),rb=dailyPriorityRank(b,today);
-        if(ra!==null&&rb!==null&&ra!==rb)return ra-rb;
-        if(ra!==null&&rb===null&&!b.time)return -1;
-        if(rb!==null&&ra===null&&!a.time)return 1;
+        if(ra!==null||rb!==null){
+          if(ra!==null&&rb!==null)return ra-rb;
+          return ra!==null?-1:1;
+        }
       }
       return bySlot(a,b);
     });
@@ -340,13 +344,20 @@ function advisorFollowingList(today,list,overdue,featured,passed){
   const tasks=advisorFollowingTasks(today,list,overdue,featured,passed);
   let open=false;
   try{open=localStorage.getItem('karnama.advisor-next-tasks')==='true'}catch{}
+  const featuredRanked=Boolean(featured&&!featured.time&&featured.date===today&&typeof dailyPriorityRank==='function'&&dailyPriorityRank(featured,today)!==null);
   let previousDate;
-  const cards=tasks.map((task,index)=>{
+  let dayIdx=0;
+  const cards=tasks.map(task=>{
     const date=task.date;
-    const heading=date!==previousDate
-      ?`<h3>${date===today?'امروز':fa(WD[wdIndex(date)]+' '+jdate(date))}</h3>`:'';
-    previousDate=date;
-    return heading+taskCard(task,index);
+    let heading='';
+    if(date!==previousDate){
+      heading=`<h3>${date===today?'امروز':fa(WD[wdIndex(date)]+' '+jdate(date))}</h3>`;
+      previousDate=date;
+      dayIdx=(date===today&&featuredRanked)?1:0;
+    }
+    dayIdx++;
+    const isOrdered=date===today&&typeof dailyPriorityRank==='function'&&dailyPriorityRank(task,today)!==null;
+    return heading+taskCard(task,dayIdx-1,{rank:dayIdx,ordered:isOrdered});
   }).join('');
   return `<details id="advisor-next-tasks" class="advisor-next-tasks"${open?' open':''}>
     <summary>کارهای بعدی <span>${fa(tasks.length)}</span></summary>
@@ -381,7 +392,7 @@ function advisorLateList(tasks){
       heading=`<h4 class="advisor-past-day">${label}</h4>`;
       previousDate=date;
     }
-    return heading+taskCard(task,index);
+    return heading+taskCard(task,index,{rank:index+1,ordered:false});
   }).join('');
   return `<section class="advisor-late-tasks"><h3>کارهای قبلی</h3><div class="list">${cards}</div></section>`;
 }
@@ -401,7 +412,9 @@ function advisorHome(overdue,list,doneN,today){
   const target=x&&advisorCountdownTarget(x.task);
   const countdown=advisorCountdownMarkup(target);
   const upcoming=x?null:advisorUpcomingTask(today);
-  const proposal=x?`<div class="advisor-proposal"><span>پیشنهاد الآن</span><h2>${esc(x.task.title)}</h2>${advisorNoteMarkup(x.task)}${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}${advisorProposalPrerequisiteBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
+  const featuredRank=(x&&!x.task.time&&x.task.date===today&&typeof dailyPriorityRank==='function')?dailyPriorityRank(x.task,today):null;
+  const proposalLabel=featuredRank!==null?`پیشنهاد الآن · ۰۱`:'پیشنهاد الآن';
+  const proposal=x?`<div class="advisor-proposal"><span>${proposalLabel}</span><h2>${esc(x.task.title)}</h2>${advisorNoteMarkup(x.task)}${advisorMetadata(x.task)}${countdown}<div>${advisorProposalEditBtn(x.task)}${advisorProposalPrerequisiteBtn(x.task)}<button class="primary" data-act="decisionDone" data-id="${x.task.id}" data-key="${esc(decisionKey(x.task))}">✓ انجام شد</button></div></div>`:advisorWaitingCard(today,undefined,upcoming);
   const guide=S.onboardingGuide?`<div class="team-card team-welcome-card onboarding-guide"><div class="team-welcome-kicker">خوش آمدی${S.onboardingGuide.teamName?' به تیم «'+esc(teamTitleName(S.onboardingGuide.teamName))+'»':''}</div><p class="team-note">حسابت آماده شد و عضو تیم شدی. از همین صفحه می‌توانی اولین کارت را برای خودت یا اعضای تیم ثبت کنی.</p><div class="team-invite-confirm-actions"><button type="button" class="team-primary" data-act="onboardingAddTask" data-id="0">ثبت اولین کار</button><button type="button" class="b-nu" data-act="dismissOnboarding" data-id="0">متوجه شدم</button></div></div>`:'';
   const duelEligibleCount=priorityComparePool(today).tasks.length;
   const prioritizeBtn=duelEligibleCount>=2?`<button type="button" class="advisor-prioritize-btn" data-act="prioritizeToday" data-id="0">⇄ اولویت‌بندی کارهای امروز (${fa(duelEligibleCount)} کار بدون ساعت)</button>`:'';
@@ -415,15 +428,25 @@ function tasksView(overdue,list,doneN,today){
   if(S.taskMode==='dates')return h+monthView();
   if(S.taskMode==='all'){
     const tasks=tasksInSpace().sort((a,b)=>Number(a.done)-Number(b.done)||a.date.localeCompare(b.date)||bySlot(a,b));
-    return h+`<div class="list">${tasks.length?tasks.map((task,index)=>`<div class="tasks-overdue-note">${fa(jdate(task.date))}</div>${taskCard(task,index)}`).join(''):'<div class="empty">هنوز کاری در این فضا ثبت نشده است.</div>'}</div>`;
+    return h+`<div class="list">${tasks.length?tasks.map((task,index)=>`<div class="tasks-overdue-note">${fa(jdate(task.date))}</div>${taskCard(task,index,{rank:index+1,ordered:false})}`).join(''):'<div class="empty">هنوز کاری در این فضا ثبت نشده است.</div>'}</div>`;
   }
   if(S.taskMode==='done'){
     const done=tasksInSpace().filter(t=>!t.rep&&t.done).sort((a,b)=>b.date.localeCompare(a.date));
-    return h+`<div class="list">${done.length?done.map((t,i)=>taskCard(Object.assign({},t,{done:true,key:t.date}),i)).join(''):'<div class="empty">هنوز کار انجام‌شده‌ای برای نمایش نیست.</div>'}</div>`;
+    return h+`<div class="list">${done.length?done.map((t,i)=>taskCard(Object.assign({},t,{done:true,key:t.date}),i,{rank:i+1,ordered:false})).join(''):'<div class="empty">هنوز کار انجام‌شده‌ای برای نمایش نیست.</div>'}</div>`;
   }
-  const sorted=[...list].sort(bySlot);if(overdue.length)h+=`<div class="tasks-overdue-note">${fa(overdue.length)} کار عقب‌افتاده هم پایین فهرست امروز دیده می‌شود.</div>`;
+  const sortToday=(a,b)=>{
+    if(typeof dailyPriorityRank==='function'){
+      const ra=dailyPriorityRank(a,today),rb=dailyPriorityRank(b,today);
+      if(ra!==null||rb!==null){
+        if(ra!==null&&rb!==null)return ra-rb;
+        return ra!==null?-1:1;
+      }
+    }
+    return bySlot(a,b);
+  };
+  const sorted=[...list].sort(sortToday);if(overdue.length)h+=`<div class="tasks-overdue-note">${fa(overdue.length)} کار عقب‌افتاده هم پایین فهرست امروز دیده می‌شود.</div>`;
   const combined=[...sorted,...overdue.filter(t=>!sorted.some(x=>x.id===t.id))];
-  return h+`<div class="list">${combined.length?combined.map((t,i)=>taskCard(t,i)).join(''):'<div class="empty">امروز کاری ثبت نشده.</div>'}</div>`;
+  return h+`<div class="list">${combined.length?combined.map((t,i)=>taskCard(t,i,{rank:i+1,ordered:!t.done&&typeof dailyPriorityRank==='function'&&dailyPriorityRank(t,today)!==null})).join(''):'<div class="empty">امروز کاری ثبت نشده.</div>'}</div>`;
 }
 
 function todayView(overdue,list,doneN,today){

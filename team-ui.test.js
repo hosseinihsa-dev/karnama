@@ -3219,9 +3219,26 @@ test('pairwise daily priority comparison excludes timed/blocked tasks, supports 
 
   // Saved rank order is reflected in advisor proposal (#1 = کار ج) and rank-ordered badges on remaining cards
   assert.ok(h.doc.querySelector('.advisor-proposal h2').textContent.includes('کار ج'));
+  assert.ok(h.doc.querySelector('.advisor-proposal span').textContent.includes('۰۱'));
   assert.ok(h.doc.getElementById('view').innerHTML.includes('rank-ordered'));
   assert.equal(h.eval('dailyPriorityRank(byId(803))'), 1);
   assert.equal(h.eval('dailyPriorityRank(byId(802))'), 2);
   assert.equal(h.eval('dailyPriorityRank(byId(801))'), 3);
   assert.equal(h.eval('dailyPriorityRank(byId(804))'), null);
+
+  // Verify repeating task rank does NOT leak onto tomorrow and numbering is strictly sequential per day
+  h.eval(`
+    const tomorrow = addDays(TODAY(), 1);
+    S.tasks.push({ id: 806, title: 'تکرار روزانه', c: 4, p: 1, s: 1, date: TODAY(), rep: 'هر روز', done: false, meta: { domain: 'work' } });
+    S.tasks.push({ id: 807, title: 'کار فردا', c: 4, p: 1, s: 1, date: tomorrow, done: false, meta: { domain: 'work' } });
+    saveDailyPriorityOrder(['803@' + TODAY(), '802@' + TODAY(), '806@' + TODAY(), '801@' + TODAY()], TODAY());
+    render();
+  `);
+  assert.equal(h.eval(`dailyPriorityRank({ id: 806, key: addDays(TODAY(), 1), date: addDays(TODAY(), 1), time: null, rep: 'هر روز' })`), null, 'today rank must not leak onto tomorrow repeating occurrence');
+  const nextHtml = h.eval(`advisorFollowingList(TODAY(), instOn(TODAY(), tasksInSpace()), [], byId(803), new Set())`);
+  const todayPart = nextHtml.split('<h3>')[1] || '';
+  const tomorrowPart = nextHtml.split('<h3>')[2] || '';
+  const ranks = html => [...html.matchAll(/class="rank[^"]*">([^<]+)<\/span>/g)].map(m => m[1]);
+  assert.deepEqual(ranks(todayPart), ['۰۲', '۰۳', '۰۴', '۰۵', '۰۶'], 'today should be strictly sequential with zero duplicates');
+  assert.deepEqual(ranks(tomorrowPart), ['۰۱'], 'tomorrow must restart cleanly at ۰۱');
 });

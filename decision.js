@@ -17,11 +17,11 @@ function saveDailyPriorityOrder(order,date=TODAY()){
 }
 function dailyPriorityRank(t,date=TODAY()){
   if(!t||t.time)return null;
+  if(t.date&&t.date>date)return null;
   const order=loadDailyPriorityOrder(date);
   if(!order.length)return null;
   const key=decisionKey(t);
-  let idx=order.indexOf(key);
-  if(idx<0&&t.id!=null)idx=order.findIndex(k=>k.startsWith(String(t.id)+'@'));
+  const idx=order.indexOf(key);
   return idx>=0?idx+1:null;
 }
 let DECISION=(()=>{
