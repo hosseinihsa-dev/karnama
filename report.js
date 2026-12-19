@@ -61,10 +61,10 @@ function normalizeReportCategory(raw) {
 
 function inferReportCategory(title) {
   const t = String(title || '').replace(/[‌]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (/جلسه|میتینگ|اسکرام|مصاحبه|هماهنگی با|نشست|وبینار/.test(t)) return 'meetings';
-  if (/تماس|زنگ|پیگیری|پیام|ایمیل|واتساپ|تلگرام|ایتا|بله|پاسخ به|جواب دادن/.test(t)) return 'followup';
-  if (/سیگار|ناهار|شام|صبحانه|چای|قهوه|استراحت|پیاده\s*روی|نماز|شخصی|خرید|ورزش|دوش|خواب/.test(t)) return 'break';
-  if (/نوشتن|تنظیم|بررسی|طراحی|کد|ساخت|تست|گزارش|فایل|پروپوزال|اکسل|قرارداد|مالی|حسابداری|مدیریت|برنامه\s*ریزی|ویرایش|آپلود|دیپلوی|ارائه|تحلیل|آماده\s*سازی|پاسخ/.test(t)) return 'execution';
+  if (/جلسه|جلسات|میتینگ|اسکرام|مصاحبه|هماهنگی با|نشست|وبینار|گفت\s*و\s*گو|صحبت با|بحث با|مذاکره|ارائه به|دمو|پرزنت|بریف/.test(t)) return 'meetings';
+  if (/تماس|زنگ|پیگیری|تلفن|پیام|ایمیل|واتساپ|تلگرام|ایتا|بله|پاسخ به|جواب دادن|چت با|ارجاع/.test(t)) return 'followup';
+  if (/سیگار|ناهار|شام|صبحانه|عصرانه|چای|قهوه|استراحت|پیاده\s*روی|نماز|شخصی|خرید|ورزش|دوش|خواب|میوه|بریک|تایم آزاد/.test(t)) return 'break';
+  if (/اصلاح|باگ|دیباگ|توسعه|آپدیت|به\s*روز\s*رسانی|پیاده\s*سازی|نوشتن|تنظیم|بررسی|طراحی|کد|ساخت|تست|گزارش|فایل|پروپوزال|اکسل|قرارداد|مالی|حسابداری|حساب|تراز|سند|فاکتور|بیمه|چک|مدیریت|برنامه\s*ریزی|ویرایش|آپلود|دیپلوی|سرور|دامنه|سایت|اپلیکیشن|سامانه|سیستم|پنل|داشبورد|ارائه|تحلیل|آماده\s*سازی|محتوا|تدوین|ادیت|تایپ|ثبت|مستند|تحقیق|مطالعه|پایش|پاسخ|پروژه|فروش|بازاریابی|تولید|آموزش|چیدمان|آماده|انجام|تکمیل|جمع\s*بندی|مرور|ارسال|تایید|کارهای|وظیفه|تسک|هماهنگی/.test(t)) return 'execution';
   return 'other';
 }
 
@@ -227,24 +227,26 @@ function parseDurationFromClause(rawClause) {
 }
 
 function cleanReportItemTitle(clause, durationMatch) {
-  let t = String(clause || '').replace(/\s+/g, ' ').trim();
+  let t = String(clause || '').replace(/[‌]/g, ' ').replace(/\s+/g, ' ').trim();
   if (durationMatch) {
-    const normClause = reportDigits(t).replace(/[‌]/g, ' ');
+    const normClause = reportDigits(t);
     const idx = normClause.indexOf(durationMatch);
     if (idx >= 0) {
       t = (t.slice(0, idx) + ' ' + t.slice(idx + durationMatch.length)).trim();
     }
   }
-  const leadRe = /^(?:و|من|ما|امروز|دیروز|صبح|ظهر|عصر|شب|بعدازظهر|بعدش|بعد\s*از\s*اون|بعد\s*از\s*آن|بعد|سپس|همینطور|همین‌طور|دیگه|تقریباً|حدوداً|حدود|نزدیک|بیشتر\s*از|روی|رو|در\s*مورد|بابت|کلاً|جمعاً|در\s*مجموع)(?:\s+|$)/;
-  const trailRe = /(?:^|\s+)(?:بود|بودم|کردم|کردیم|داشتم|داشتیم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|شدم|گذروندم|گذراندم|طول\s*کشید|وقت\s*گذاشتم|زمان\s*برد|در\s*مجموع|کلاً|جمعاً|و|بعدش|بعد|سپس|برای|را|رو|به|از|در)$/;
+  const leadRe = /^(?:و|من|ما|امروز|دیروز|صبح|ظهر|عصر|شب|بعدازظهر|بعد\s*از\s*ظهر|بعدش|بعد\s*از\s*اون|بعد\s*از\s*آن|بعدا|بعداً|بعد|سپس|همینطور|همین\s*طور|همچنین|دیگه|تقریبا|تقریباً|حدودا|حدوداً|حدود|نزدیک|بیشتر\s*از|کمتر\s*از|روی|رو|در\s*مورد|راجع\s*به|بابت|کلا|کلاً|جمعا|جمعاً|در\s*مجموع|مجموعا|مجموعاً|اصلا|اصلاً|واقعا|واقعاً|یکم|یه\s*کم|یه\s*مقدار)(?:\s+|$)/;
+  const trailRe = /(?:^|\s+)(?:انجام\s*دادم|انجام\s*دادیم|انجام\s*شد|رو\s*انجام|را\s*انجام|انجام|طول\s*کشید|طول\s*کشیده|ادامه\s*داشت|وقت\s*گذاشتم|زمان\s*برد|و\s*اینها|و\s*اینا|اینها|اینا|همینها|همینا|و\s*غیره|بود|بودم|بودیم|کردم|کردیم|داشتم|داشتیم|دادم|دادیم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|شدم|گذروندم|گذراندم|در\s*مجموع|مجموعا|مجموعاً|کلا|کلاً|جمعا|جمعاً|تقریبا|تقریباً|حدودا|حدوداً|دیگه|و|هم|بعدش|بعد|سپس|برای|را|رو|به|از|در|تا)$/;
   t = t.replace(/^[،,؛;.:\-–\s]+|[،,؛;.:\-–\s]+$/g, '');
   let prev = '';
-  for (let i = 0; i < 6 && t !== prev; i++) {
+  for (let i = 0; i < 8 && t !== prev; i++) {
     prev = t;
     t = t.replace(leadRe, '').replace(trailRe, '').replace(/^[،,؛;.:\-–\s]+|[،,؛;.:\-–\s]+$/g, '').trim();
   }
   return t.replace(/\s+/g, ' ').trim();
 }
+
+const REPORT_LEADING_VERB_RE = /^(?:[،,؛;.\s]|و|هم)*(?:طول\s*کشید|طول\s*کشیده|زمان\s*برد|ادامه\s*داشت|وقت\s*گذاشتم|بود|بودم|کردم|داشتم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|شدم|انجام\s*دادم|انجام\s*شد)(?:\s|$|[،,؛;.])/;
 
 function splitBetweenDurations(seg) {
   const s = String(seg || '').trim();
@@ -263,10 +265,15 @@ function splitBetweenDurations(seg) {
       after: s.slice(conn.index + conn[0].length).trim(),
     };
   }
-  // If verb ends first activity and next starts after «و»: e.g. «جلسه مدیران داشتم و»
-  const verbAnd = s.match(/^(.+?\s+(?:بود|بودم|کردم|کردیم|داشتم|داشتیم|دادم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|گذروندم|گذراندم|طول\s*کشید))\s+(?:و\s+)?(.*)$/);
+  // If verb ends first activity and next starts after «و»: e.g. «جلسه مدیران داشتم و» or «بحث تراز رو انجام دادم»
+  const verbAnd = s.match(/^(.+?\s+(?:بود|بودم|بودیم|کردم|کردیم|داشتم|داشتیم|دادم|دادیم|کشیدم|خوردم|رفتم|زدم|گرفتم|نشستم|گذروندم|گذراندم|طول\s*کشید|زمان\s*برد|انجام\s*دادم|انجام\s*دادیم|انجام\s*شد))(?:\s+و\s+(?:اینها|اینا))?\s+(?:و\s+)?(.*)$/);
   if (verbAnd) {
     return { before: verbAnd[1].trim(), after: verbAnd[2].trim() };
+  }
+  // Split before clause-starting adverbs when there are no commas (e.g. «ناهار حدودا بحث تراز رو انجام دادم»)
+  const adv = s.match(/^(.+?)\s+((?:حدودا|حدوداً|تقریبا|تقریباً|همینطور|همین\s*طور|همچنین|بعدا|بعداً|کلا|کلاً|مجموعا|مجموعاً|دیگه)\s+.+)$/);
+  if (adv) {
+    return { before: adv[1].trim(), after: adv[2].trim() };
   }
   // Fallback: split on «و» if there are words on both sides (avoid splitting «سیگار و استراحت» too eagerly in short phrases)
   const wAnd = s.match(/^(.+?)\s+و\s+(.+)$/);
@@ -329,15 +336,30 @@ function parseDailyReportLocal(rawText) {
     const nextStart = i === spans.length - 1 ? norm.length : spans[i + 1].start;
     const beforeRaw = norm.slice(prevEnd, sp.start);
     const afterRaw = norm.slice(sp.end, nextStart);
+    const afterStartsVerb = REPORT_LEADING_VERB_RE.test(afterRaw);
+    const useLeft = !durationFirst || afterStartsVerb;
     let rawTitle = '';
-    if (durationFirst) {
+    if (!useLeft) {
       const right = i === spans.length - 1 ? { before: afterRaw } : splitBetweenDurations(afterRaw);
-      rawTitle = right.before || (i === 0 ? headClean : '');
+      rawTitle = cleanReportItemTitle(right.before, '');
+      if (!rawTitle) {
+        const left = i === 0 ? { after: beforeRaw } : splitBetweenDurations(beforeRaw);
+        rawTitle = cleanReportItemTitle(left.after || beforeRaw, '');
+      }
+      if (!rawTitle && i === 0) rawTitle = headClean;
     } else {
       const left = i === 0 ? { after: beforeRaw } : splitBetweenDurations(beforeRaw);
-      rawTitle = left.after || beforeRaw;
+      rawTitle = cleanReportItemTitle(left.after, '');
+      if (!rawTitle) {
+        // Fallback: if this gap had no split (e.g. «بحث تراز» directly between two durations)
+        rawTitle = cleanReportItemTitle(beforeRaw, '');
+      }
+      if (!rawTitle && !afterStartsVerb) {
+        const right = i === spans.length - 1 ? { before: afterRaw } : splitBetweenDurations(afterRaw);
+        rawTitle = cleanReportItemTitle(right.before, '');
+      }
     }
-    const title = cleanReportItemTitle(rawTitle, '') || sp.text;
+    const title = rawTitle || sp.text;
     items.push({
       id: `ri-${Date.now()}-${seq++}`,
       title: title.slice(0, 120),

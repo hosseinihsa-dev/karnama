@@ -96,6 +96,17 @@ test('parseDailyReportLocal handles continuous speech without commas, 2 hours = 
   assert.equal(r3[0].category, 'meetings');
   assert.equal(r3[1].units, 2);
   assert.equal(r3[1].category, 'break');
+
+  // Mixed order + colloquial Persian fillers («حدودا», «رو انجام دادم», «طول کشید و اینها») without commas
+  const s4 = 'سه ساعت اصلاحات چیکاکار نیم ساعت سیگار نیم ساعت ناهار حدودا بحث تراز رو انجام دادم چهل و پنج دقیقه طول کشید و اینها';
+  const r4 = JSON.parse(vm.runInContext(`JSON.stringify(parseDailyReportLocal(${JSON.stringify(s4)}))`, ctx));
+  assert.equal(r4.length, 4);
+  assert.deepEqual(r4.map(i => [i.title, i.category, i.units]), [
+    ['اصلاحات چیکاکار', 'execution', 12],
+    ['سیگار', 'break', 2],
+    ['ناهار', 'break', 2],
+    ['بحث تراز', 'execution', 3],
+  ]);
 });
 
 test('daily report local CRUD, multi-day history, and formatted export text work cleanly', () => {
