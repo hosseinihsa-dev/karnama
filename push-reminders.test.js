@@ -73,7 +73,7 @@ test('sw.js activate keeps PUSH_CACHE (karnama-push-meta) intact across version 
   const context = vm.createContext({
     URL, Intl, Date, Response,
     caches: {
-      keys: async () => ['karnama-v121', 'karnama-push-meta', 'karnama-v122'],
+      keys: async () => ['karnama-v122', 'karnama-push-meta', 'karnama-v123'],
       delete: async key => { deleted.push(key); },
     },
     self: {
@@ -85,5 +85,5 @@ test('sw.js activate keeps PUSH_CACHE (karnama-push-meta) intact across version 
   let waitPromise;
   handlers.activate({ waitUntil: p => { waitPromise = p; } });
   await waitPromise;
-  assert.deepEqual(deleted, ['karnama-v121']);
+  assert.deepEqual(deleted, ['karnama-v122']);
 });

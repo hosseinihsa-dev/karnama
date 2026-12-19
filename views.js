@@ -1244,7 +1244,8 @@ function updatePv(){
     const targetLabel=S.editOutbox.kind==='batch'
       ? `تیم ${esc(teamTitleName(S.editOutbox.teamName||'تیم'))} · ${fa(S.editOutbox.count||0)} نفر`
       : `${esc(S.editOutbox.toName||'هم‌تیمی')} (${esc(teamTitleName(S.editOutbox.teamName||'تیم'))})`;
-    assigneeChip=`<span class="chip c-inf sheet-assignee-on">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${targetLabel}</span></span>`;
+    assigneeChip=`<button type="button" class="chip c-inf sheet-assignee-on" data-f="outboxTarget">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${targetLabel}</span></button>`;
+    includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${Boolean(S.sheetIncludeSelf)}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
   }
   let prerequisiteChip='';
   if(S.edit&&!isEditingOutbox&&typeof allTaskPrerequisiteDisplayItems==='function'){
@@ -1692,6 +1693,7 @@ function picker(f){
   if(f==='project'){chooseSheetProject();return}
   if(f==='assignee'){chooseSheetAssignee();return}
   if(f==='includeSelf'){S.sheetIncludeSelf=!S.sheetIncludeSelf;S.sheetIncludeSelfManual=true;updatePv();return}
+  if(f==='outboxTarget'){openOutboxTargetPicker();return}
   if(f==='prerequisite'){if(S.edit)openPrerequisitePicker(S.edit,{fromSheet:true});return}
   pk._onDismiss=null;
   pkbx.classList.remove('memory-box');
@@ -2475,16 +2477,44 @@ function saveTaskFromSheet(){
     if(teamProjects.length||edit.hadProject||scopedTp){
       patch.projectId=scopedTp?.id||null;
     }
+    const wantSelf=Boolean(S.sheetIncludeSelf);
     const saveOp=edit.kind==='batch'
       ? (typeof updateDelegationBatch==='function'?updateDelegationBatch(edit.batchId,patch):null)
       : (typeof updateDelegation==='function'?updateDelegation(edit.id,patch):null);
     if(!saveOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
     sb.disabled=true;
     return Promise.resolve(saveOp).then(()=>{
+      let addedSelf=false;
+      if(wantSelf&&Array.isArray(S.tasks)){
+        const existingSelf=edit.selfTaskId!=null?S.tasks.find(t=>String(t.id)===String(edit.selfTaskId)):null;
+        if(existingSelf){
+          existingSelf.title=ttl;
+          existingSelf.note=finalNote;
+          existingSelf.date=g.date;
+          existingSelf.time=g.time||null;
+          existingSelf.s=patch.slot;
+          existingSelf.p=g.p;
+          existingSelf.meta=Object.assign({},existingSelf.meta||{},{domain:'work'});
+          if(scopedTp)existingSelf.meta.teamProject=scopedTp;
+          else delete existingSelf.meta.teamProject;
+          if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(existingSelf.id);
+          if(typeof save==='function')save();
+        }else if(typeof buildLocalTeamTask==='function'){
+          const teamObj=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams)?TEAM.teams.find(tm=>tm.id===edit.teamId):null)||{id:edit.teamId,name:edit.teamName||'تیم'};
+          const localTask=buildLocalTeamTask({teamId:edit.teamId,title:ttl,note:finalNote,date:g.date,time:g.time||null,slot:patch.slot,priority:g.p},teamObj,scopedTp);
+          if(!duplicateOf(localTask)){
+            S.tasks=[...S.tasks,localTask];
+            if(typeof save==='function')save();
+            addedSelf=true;
+          }
+        }
+      }
       sb.disabled=false;
       S.editOutbox=null;
+      resetSheetAssigneeState(false);
       closeSheet();S.pv=null;S.sheetTeamProject=null;clearSheetDraft();render();
-      toast(edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد.':'ارجاع به‌روزرسانی شد.',3000);
+      const baseMsg=edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد.':'ارجاع به‌روزرسانی شد.';
+      toast(addedSelf?baseMsg.replace('.',' و به کارهای خودت هم اضافه شد.'):baseMsg,3200);
     }).catch(()=>{
       sb.disabled=false;
       toast('ذخیره تغییرات انجام نشد؛ اتصال را بررسی کن.',4000);
@@ -2924,9 +2954,41 @@ function applyOutboxReschedule(rawId,btn){
   });
 }
 
+function openOutboxTargetPicker(){
+  const edit=S.editOutbox;if(!edit)return;
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  const who=edit.kind==='batch'
+    ? `تیم ${esc(teamTitleName(edit.teamName||'تیم'))} (${fa(edit.count||0)} نفر)`
+    : `${esc(edit.toName||'هم‌تیمی')} (${esc(teamTitleName(edit.teamName||'تیم'))})`;
+  const selfOn=Boolean(S.sheetIncludeSelf);
+  pkbx.innerHTML=`<div class="clarify-kicker">مخاطب ارجاع</div>
+    <h4>${who}</h4>
+    <div class="clarify-note">برای اضافه کردن این کار به فهرست کارهای خودت، گزینه «خودم هم هستم» را فعال کن و سپس «ذخیره‌ی تغییرات» را بزن.</div>
+    <button type="button" class="op ${selfOn?'on':''}" id="outbox-target-self">${selfOn?'✓ خودم هم هستم':'+ خودم هم هستم (افزودن به کارهای من)'}</button>
+    <button type="button" class="op" id="outbox-target-close">بستن</button>`;
+  pkbx.querySelector('#outbox-target-self').onclick=()=>{
+    S.sheetIncludeSelf=!S.sheetIncludeSelf;
+    S.sheetIncludeSelfManual=true;
+    pk.classList.remove('show');
+    updatePv();
+    toast(S.sheetIncludeSelf?'پس از ذخیره، به کارهای خودت هم اضافه می‌شود.':'گزینه «خودم هم هستم» خاموش شد.',2800);
+  };
+  pkbx.querySelector('#outbox-target-close').onclick=()=>pk.classList.remove('show');
+  pk.classList.add('show');
+}
+
 function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0}){
   if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   S.edit=null;
+  const sampleTime=sample.time||null;
+  const sampleDate=sample.date||TODAY();
+  const sampleNormTitle=norm(sample.title||'');
+  const matchingSelfTask=(Array.isArray(S.tasks)?S.tasks:[]).find(t=>
+    t&&!t.rep&&taskSpace(t)==='work'
+    &&norm(t.title)===sampleNormTitle
+    &&t.date===sampleDate
+    &&normalizedStoredTime(t.time)===normalizedStoredTime(sampleTime)
+  )||null;
   S.editOutbox={
     kind,
     id:id?String(id):null,
@@ -2936,6 +2998,7 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0})
     toName:sample.toName||'',
     count,
     hadProject:Boolean(sample.projectId),
+    selfTaskId:matchingSelfTask?matchingSelfTask.id:null,
   };
   S.sheetProject='';
   const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
@@ -2945,6 +3008,8 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0})
   S.sheetTeamProject=matchedTp;
   S.sheetProjectManual=true;
   resetSheetAssigneeState(true);
+  S.sheetIncludeSelf=Boolean(matchingSelfTask);
+  S.sheetIncludeSelfManual=Boolean(matchingSelfTask);
   S.sheetRawInput='';
   const existingNote=(sample.note&&sample.note!==sample.title)?sample.note:'';
   S.sheetNoteManual=Boolean(existingNote);

@@ -2878,3 +2878,93 @@ test('task prerequisite flow: green card button, create new prerequisite, soft-l
   assert.equal(h.eval(`graphReadiness(byId(901)).blocked`), false);
   assert.ok(h.doc.getElementById('toast').textContent.includes('ارائه پروژه هوش مصنوعی'));
 });
+
+test('editing outbox delegation allows clicking team chip or خودم هم هستم chip to add self and syncs personal copy without duplicates', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'مدیریت', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'محمد' }] }],
+      teammates: [{ userId: 'u2', displayName: 'محمد', teamId: 't1', teamName: 'مدیریت' }],
+      inbox: [],
+      outbox: [{
+        id: 'out-meet-1',
+        teamId: 't1',
+        teamName: 'مدیریت',
+        fromUserId: 'u1',
+        fromName: 'مدیر',
+        toUserId: 'u2',
+        toName: 'محمد',
+        title: 'جلسه بررسی فروش',
+        note: '',
+        date: '2026-12-20',
+        time: '15:00',
+        slot: 1,
+        priority: 2,
+        status: 'pending',
+      }],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations/out-meet-1') && opts.method === 'PATCH') {
+        const body = opts.body ? JSON.parse(opts.body) : {};
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id: 'out-meet-1',
+                teamId: 't1',
+                teamName: 'مدیریت',
+                fromUserId: 'u1',
+                fromName: 'مدیر',
+                toUserId: 'u2',
+                toName: 'محمد',
+                title: body.title || 'جلسه بررسی فروش',
+                note: body.note || '',
+                date: body.date || '2026-12-20',
+                time: body.time || '15:00',
+                slot: body.slot ?? 1,
+                priority: body.priority ?? 2,
+                status: 'pending',
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-meet-1"]').click();
+
+  // Clicking the team/assignee chip opens recipient modal with خودم هم هستم toggle
+  const targetChip = h.doc.querySelector('#pvchips [data-f="outboxTarget"]');
+  assert.ok(targetChip, 'outbox edit should render clickable team chip');
+  targetChip.click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#outbox-target-self').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  assert.equal(h.doc.querySelector('#pvchips [data-f="includeSelf"]').getAttribute('aria-pressed'), 'true');
+
+  // Save creates personal copy in S.tasks
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].title'), 'جلسه بررسی فروش');
+  assert.equal(h.eval('S.tasks[0].time'), '15:00');
+  assert.ok(h.doc.getElementById('toast').textContent.includes('اضافه شد'));
+
+  // Re-opening detects existing personal task (checked) and updates it without duplicating
+  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-meet-1"]').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  h.doc.getElementById('task-hour').value = '16';
+  h.doc.getElementById('task-hour').dispatchEvent('change');
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('S.tasks.length'), 1);
+  assert.equal(h.eval('S.tasks[0].time'), '16:00');
+});
