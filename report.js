@@ -573,7 +573,7 @@ function dailyReportView() {
       <div class="report-record-row">
         <button type="button" id="report-voice-btn" class="report-voice-btn ${REPORT_RECORDING ? 'listening' : ''}">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 15a4 4 0 0 0 4-4V7a4 4 0 0 0-8 0v4a4 4 0 0 0 4 4m7-4a7 7 0 0 1-14 0m7 7v4m-4 0h8"/></svg>
-          <span>${REPORT_RECORDING ? 'پایان ضبط و تبدیل' : 'ضبط صوت گزارش روز'}</span>
+          <span>${REPORT_RECORDING ? 'پایان ضبط و تبدیل' : ((report.transcript || report.items.length) ? 'افزودن صوت جدید به گزارش' : 'ضبط صوت گزارش روز')}</span>
         </button>
       </div>
       <div id="report-status" class="ai-split-status" ${REPORT_STATUS ? '' : 'hidden'}>${esc(REPORT_STATUS)}</div>
@@ -710,14 +710,33 @@ function bindDailyReportEvents(root) {
               }
               const res = await parseDailyReportWithAi({ audioBase64: base64, mimeType: usedMime });
               REPORT_STATUS = '';
-              if (res.items.length) {
-                const cur = getDailyReport(activeDate);
+              const cur = getDailyReport(activeDate);
+              const addedTr = String(res.transcript || '').trim();
+              const prevTr = String(cur.transcript || '').trim();
+              const hadExisting = Boolean(prevTr || cur.items.length);
+              if (res.items.length || addedTr) {
+                const nextTranscript = addedTr
+                  ? (prevTr ? `${prevTr}\n${addedTr}` : addedTr)
+                  : prevTr;
+                const existingIds = new Set(cur.items.map(it => it.id));
+                let seq = cur.items.length;
+                const appendedItems = res.items.map(it => {
+                  let id = it.id;
+                  while (!id || existingIds.has(id)) id = `ri-${Date.now()}-${seq++}`;
+                  existingIds.add(id);
+                  return { ...it, id };
+                });
                 upsertDailyReport(activeDate, {
-                  transcript: res.transcript || cur.transcript,
-                  items: res.items,
+                  transcript: nextTranscript,
+                  items: [...cur.items, ...appendedItems],
                 });
                 render();
-                toast('گزارش روز از صوت ساخته و دسته‌بندی شد.', 3500);
+                toast(
+                  res.items.length
+                    ? (hadExisting ? 'بخش جدید صوت به گزارش اضافه شد.' : 'گزارش روز از صوت ساخته و دسته‌بندی شد.')
+                    : 'متن صوت جدید به گزارش اضافه شد.',
+                  3500
+                );
               } else {
                 render();
                 toast('تبدیل صوت انجام نشد؛ اتصال اینترنت را بررسی کن یا متن را تایپ کن.', 4200);

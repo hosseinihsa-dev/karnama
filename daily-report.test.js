@@ -170,3 +170,102 @@ test('parseDailyReportWithAi uses /ai/daily-report when available and falls back
   assert.equal(r3.items[0].units, 3);
   assert.equal(r3.items[0].category, 'execution');
 });
+
+test('MediaRecorder second voice note appends transcript and items instead of overwriting', async () => {
+  const calls = [
+    { transcript: '۲ ساعت جلسه مدیران', items: [{ title: 'جلسه مدیران', category: 'meetings', units: 8 }] },
+    { transcript: 'نیم ساعت سیگار', items: [{ title: 'سیگار', category: 'break', units: 2 }] },
+  ];
+  let callIdx = 0;
+  let lastToast = '';
+  let renderCount = 0;
+  const fakeBtn = { onclick: null, disabled: false };
+  const fakeStatus = { textContent: '', hidden: true };
+  const fakeRoot = {
+    querySelectorAll: () => [],
+    querySelector: sel => (sel === '#report-voice-btn' ? fakeBtn : (sel === '#report-status' ? fakeStatus : null)),
+  };
+
+  class FakeMediaRecorder {
+    static isTypeSupported() { return true; }
+    constructor(stream, opts) { this.mimeType = opts?.mimeType || 'audio/webm'; this.ondataavailable = null; this.onstop = null; }
+    start() {}
+    stop() {
+      if (this.ondataavailable) this.ondataavailable({ data: { size: 10 } });
+      if (this.onstop) this.onstop();
+    }
+  }
+  class FakeFileReader {
+    readAsDataURL() {
+      if (this.onload) {
+        this.result = 'data:audio/webm;base64,QUJD';
+        this.onload();
+      }
+    }
+  }
+
+  const storage = {};
+  const ctx = vm.createContext({
+    console, Date, Intl, Math, JSON, Set, Array, Object, String, Number, RegExp, AbortController,
+    Blob: class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = opts?.type; } },
+    FileReader: FakeFileReader,
+    MediaRecorder: FakeMediaRecorder,
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
+    window: {},
+    document: { getElementById: () => null },
+    S: { tab: 12 },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: k => (Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: k => { delete storage[k]; },
+    },
+    TODAY: () => '2026-12-20',
+    WD: ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'],
+    wdIndex: () => 1,
+    jdate: d => d,
+    fa: s => String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]),
+    esc: s => String(s || ''),
+    teamBaseUrl: () => 'https://worker.example',
+    isFileProtocol: () => false,
+    render: () => { renderCount++; },
+    toast: msg => { lastToast = msg; },
+    fetch: async () => {
+      const payload = calls[callIdx++];
+      return { ok: true, status: 200, async json() { return { ok: true, ...payload }; } };
+    },
+  });
+  vm.runInContext(fs.readFileSync('report.js', 'utf8'), ctx);
+  ctx.__root = fakeRoot;
+
+  vm.runInContext(`REPORT_ACTIVE_DATE = '2026-12-20'; bindDailyReportEvents(__root);`, ctx);
+  await fakeBtn.onclick(); // start recording #1
+  await fakeBtn.onclick(); // stop recording #1
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  let rep = JSON.parse(vm.runInContext(`JSON.stringify(getDailyReport('2026-12-20'))`, ctx));
+  assert.equal(rep.transcript, '۲ ساعت جلسه مدیران');
+  assert.equal(rep.items.length, 1);
+
+  // Re-bind and record clip #2 — must APPEND, not overwrite
+  vm.runInContext(`bindDailyReportEvents(__root);`, ctx);
+  await fakeBtn.onclick(); // start recording #2
+  await fakeBtn.onclick(); // stop recording #2
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  rep = JSON.parse(vm.runInContext(`JSON.stringify(getDailyReport('2026-12-20'))`, ctx));
+  assert.equal(rep.transcript, '۲ ساعت جلسه مدیران\nنیم ساعت سیگار');
+  assert.equal(rep.items.length, 2);
+  assert.equal(rep.items[0].title, 'جلسه مدیران');
+  assert.equal(rep.items[1].title, 'سیگار');
+  assert.notEqual(rep.items[0].id, rep.items[1].id);
+  assert.match(lastToast, /اضافه شد/);
+  assert.ok(renderCount >= 4);
+  const viewHtml = vm.runInContext(`dailyReportView()`, ctx);
+  assert.match(viewHtml, /افزودن صوت جدید به گزارش/);
+});
