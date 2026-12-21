@@ -333,6 +333,7 @@ S.tasks=normalizeStoredTasks(load());
 function save(tasks=S.tasks,projects=S.projects){
   try{
     localStorage.setItem(KEY,JSON.stringify({tasks,projects}));
+    if(typeof recordPersonalSyncChange==='function')recordPersonalSyncChange(tasks,projects);
     if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync();
     if(typeof scheduleBackgroundReminderSync==='function')scheduleBackgroundReminderSync();
     return true;

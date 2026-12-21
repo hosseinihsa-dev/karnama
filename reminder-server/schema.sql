@@ -109,3 +109,10 @@ CREATE TABLE IF NOT EXISTS calendar_event_map (
 );
 
 CREATE INDEX IF NOT EXISTS idx_calendar_event_map_user_kind ON calendar_event_map(user_id, source_kind);
+
+CREATE TABLE IF NOT EXISTS user_sync_state (
+  user_id TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);

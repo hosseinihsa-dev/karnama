@@ -886,7 +886,7 @@ test('ensureTeamSync skips fetch when lastSync is within maxAgeMs and syncs when
   assert.equal(fetchCount, 4);
 });
 
-test('sw.js uses karnama-v138 cache and handles team-joined + delegation-in-progress + team-removed push payloads', async () => {
+test('sw.js uses karnama-v139 cache and handles team-joined + delegation-in-progress + team-removed push payloads', async () => {
   const handlers = {};
   const notifications = [];
   const posted = [];
@@ -917,10 +917,10 @@ test('sw.js uses karnama-v138 cache and handles team-joined + delegation-in-prog
   });
   vm.runInContext(fs.readFileSync('sw.js', 'utf8'), context);
 
-  assert.equal(vm.runInContext('C', context), 'karnama-v138');
+  assert.equal(vm.runInContext('C', context), 'karnama-v139');
   const files = JSON.parse(vm.runInContext('JSON.stringify(FILES)', context));
-  assert.ok(files.some(f => f === './team.js?v=138'));
-  assert.equal(files.some(f => f.includes('v=137')), false);
+  assert.ok(files.some(f => f === './team.js?v=139'));
+  assert.equal(files.some(f => f.includes('v=138')), false);
 
   let completion;
   handlers.push({
@@ -1678,4 +1678,103 @@ test('teamLogout, teamRemoveMember, teamRegenerateInvite, teamRevokeDevice, and 
   await assert.rejects(() => h.context.syncTeamData());
   assert.equal(h.eval('TEAM.token'), null);
   assert.equal(h.eval('S.tasks.length'), 1);
+});
+
+test('personal cloud sync uploads local tasks, pulls onto new device, merges edits with LWW, syncs deletions, and retries on 409 conflict', async () => {
+  const serverState = { version: 0, data: null, forceConflictOnce: false };
+  const makeFetch = () => async (url, options = {}) => {
+    if (url.endsWith('/team/sync') && (!options.method || options.method === 'GET')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, version: serverState.version, updatedAt: '2026-12-21T12:00:00.000Z', data: serverState.data ? JSON.parse(JSON.stringify(serverState.data)) : null };
+        },
+      };
+    }
+    if (url.endsWith('/team/sync') && options.method === 'PUT') {
+      const body = JSON.parse(options.body);
+      if (serverState.forceConflictOnce) {
+        serverState.forceConflictOnce = false;
+        serverState.version += 1;
+        serverState.data.tasks.push({ id: 99, title: 'کار همزمان روی دستگاه دیگر', c: 4, p: 1, s: 1, date: '2026-12-21', done: false, meta: {} });
+        serverState.data.meta.taskTimes['99'] = '2026-12-21T12:05:00.000Z';
+        return {
+          ok: false,
+          status: 409,
+          async json() {
+            return { error: 'version_conflict', version: serverState.version, data: JSON.parse(JSON.stringify(serverState.data)) };
+          },
+        };
+      }
+      if (body.baseVersion !== serverState.version) {
+        return { ok: false, status: 409, async json() { return { error: 'version_conflict', version: serverState.version, data: serverState.data }; } };
+      }
+      serverState.version += 1;
+      serverState.data = JSON.parse(JSON.stringify(body.data));
+      return { ok: true, status: 200, async json() { return { ok: true, version: serverState.version, updatedAt: '2026-12-21T12:10:00.000Z' }; } };
+    }
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+
+  // Phone has 2 personal tasks, 1 project, and 1 daily report
+  const phone = createHarness({ fetchImpl: makeFetch() });
+  phone.eval(`
+    TEAM.token = 'tok-1';
+    S.projects = [{ id: 'p1', name: 'کار', color: '#ffb3ba', parentId: null }];
+    S.tasks = [
+      { id: 1, title: 'گزارش مالی', c: 4, p: 0, s: 0, date: '2026-12-21', done: false, meta: { project: 'p1' } },
+      { id: 2, title: 'خرید قهوه', c: 3, p: 2, s: 1, date: '2026-12-21', done: false, meta: {} }
+    ];
+    localStorage.setItem('karnama.daily-reports.v1', JSON.stringify({
+      '2026-12-21': { date: '2026-12-21', transcript: 'یک ساعت جلسه', items: [{ id: 'r1', title: 'جلسه', category: 'meetings', units: 4 }], updatedAt: '2026-12-21T10:00:00.000Z' }
+    }));
+    lastPersonalTaskSigs = null;
+    lastPersonalProjectSigs = null;
+    lastPersonalReportSigs = null;
+    primePersonalSyncSnapshots();
+  `);
+  const up1 = await phone.context.syncPersonalDataNow();
+  assert.equal(up1.ok, true);
+  assert.equal(up1.uploaded, true);
+  assert.equal(serverState.version, 1);
+  assert.equal(serverState.data.tasks.length, 2);
+
+  // Brand-new Desktop logs in with 0 local tasks -> pulls all 2 tasks, 1 project, and daily report
+  const desktop = createHarness({ fetchImpl: makeFetch() });
+  desktop.eval(`
+    TEAM.token = 'tok-2';
+    S.tasks = [];
+    S.projects = [];
+    lastPersonalTaskSigs = null;
+    lastPersonalProjectSigs = null;
+    lastPersonalReportSigs = null;
+    primePersonalSyncSnapshots();
+  `);
+  const pull1 = await desktop.context.syncPersonalDataNow();
+  assert.equal(pull1.ok, true);
+  assert.equal(pull1.changedLocal, true);
+  assert.equal(desktop.eval('S.tasks.length'), 2);
+  assert.equal(desktop.eval('S.projects.length'), 1);
+  assert.equal(desktop.eval("JSON.parse(localStorage.getItem('karnama.daily-reports.v1'))['2026-12-21'].items[0].title"), 'جلسه');
+
+  // Phone deletes task #2 locally -> syncs tombstone -> Desktop deletes task #2 too
+  phone.eval(`S.tasks = S.tasks.filter(t => t.id !== 2); save();`);
+  await phone.context.syncPersonalDataNow();
+  await desktop.context.syncPersonalDataNow();
+  assert.equal(desktop.eval('S.tasks.length'), 1);
+  assert.equal(desktop.eval('S.tasks[0].id'), 1);
+
+  // Simulate 409 conflict during Desktop upload -> merges task #99 and succeeds
+  desktop.eval(`
+    S.tasks.push({ id: 50, title: 'کار دسکتاپ', c: 4, p: 1, s: 1, date: '2026-12-21', done: false, meta: {} });
+    save();
+  `);
+  serverState.forceConflictOnce = true;
+  const retryRes = await desktop.context.syncPersonalDataNow();
+  assert.equal(retryRes.ok, true);
+  assert.deepEqual(
+    JSON.parse(desktop.eval('JSON.stringify(S.tasks.map(t => t.id).sort((a,b)=>a-b))')),
+    [1, 50, 99]
+  );
 });

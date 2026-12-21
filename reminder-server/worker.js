@@ -542,6 +542,7 @@ async function handleTeamAccount(request, db, env, user) {
   }
   await db.prepare('DELETE FROM calendar_event_map WHERE user_id = ?').bind(user.id).run();
   await db.prepare('DELETE FROM calendar_connections WHERE user_id = ?').bind(user.id).run();
+  await db.prepare('DELETE FROM user_sync_state WHERE user_id = ?').bind(user.id).run().catch(() => {});
   await db.prepare('DELETE FROM push_devices WHERE user_id = ?').bind(user.id).run();
   await db.prepare('DELETE FROM user_tokens WHERE user_id = ?').bind(user.id).run();
   await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
@@ -1240,6 +1241,104 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   return json({delegation: updated});
 }
 
+const MAX_PERSONAL_SYNC_BYTES = 524288;
+let userSyncSchemaChecked = false;
+
+async function ensureUserSyncTable(db) {
+  if (!db || userSyncSchemaChecked) return;
+  try {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS user_sync_state (
+      user_id TEXT PRIMARY KEY,
+      payload_json TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`).run();
+    userSyncSchemaChecked = true;
+  } catch {}
+}
+
+function sanitizePersonalSyncData(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const tasks = Array.isArray(raw.tasks) ? raw.tasks.filter(t => t && typeof t === 'object' && t.id != null) : [];
+  const projects = Array.isArray(raw.projects) ? raw.projects.filter(p => p && typeof p === 'object' && typeof p.id === 'string' && p.id) : [];
+  const dailyReports = raw.dailyReports && typeof raw.dailyReports === 'object' && !Array.isArray(raw.dailyReports) ? raw.dailyReports : {};
+  const metaRaw = raw.meta && typeof raw.meta === 'object' && !Array.isArray(raw.meta) ? raw.meta : {};
+  const cleanMap = obj => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && v.length <= 40) out[String(k).slice(0, 80)] = v;
+    }
+    return out;
+  };
+  return {
+    tasks,
+    projects,
+    dailyReports,
+    meta: {
+      taskTimes: cleanMap(metaRaw.taskTimes),
+      projectTimes: cleanMap(metaRaw.projectTimes),
+      reportTimes: cleanMap(metaRaw.reportTimes),
+      deletedTasks: cleanMap(metaRaw.deletedTasks),
+      deletedProjects: cleanMap(metaRaw.deletedProjects),
+      deletedReports: cleanMap(metaRaw.deletedReports),
+    },
+  };
+}
+
+async function handleTeamSync(request, db, user) {
+  await ensureUserSyncTable(db);
+  if (request.method === 'GET') {
+    const row = await db.prepare('SELECT payload_json, version, updated_at FROM user_sync_state WHERE user_id = ?')
+      .bind(user.id).first();
+    if (!row) return json({ok: true, version: 0, updatedAt: null, data: null});
+    let data = null;
+    try { data = JSON.parse(row.payload_json); } catch { data = null; }
+    return json({ok: true, version: Number(row.version) || 1, updatedAt: row.updated_at || null, data});
+  }
+  if (request.method !== 'PUT') return json({}, 405);
+  const parsed = await readJsonBody(request, MAX_PERSONAL_SYNC_BYTES);
+  if (!parsed.ok) return json({error: parsed.status === 413 ? 'sync_payload_too_large' : 'invalid_json'}, parsed.status);
+  const body = parsed.data || {};
+  const cleanData = sanitizePersonalSyncData(body.data);
+  if (!cleanData) return json({error: 'invalid_sync_data'}, 400);
+  const baseVersion = body.baseVersion === undefined || body.baseVersion === null
+    ? null
+    : Number(body.baseVersion);
+  if (baseVersion !== null && (!Number.isInteger(baseVersion) || baseVersion < 0)) {
+    return json({error: 'invalid_base_version'}, 400);
+  }
+  const existing = await db.prepare('SELECT payload_json, version, updated_at FROM user_sync_state WHERE user_id = ?')
+    .bind(user.id).first();
+  const currentVersion = existing ? (Number(existing.version) || 1) : 0;
+  if (baseVersion !== null && currentVersion !== baseVersion) {
+    let existingData = null;
+    if (existing?.payload_json) {
+      try { existingData = JSON.parse(existing.payload_json); } catch {}
+    }
+    return json({
+      error: 'version_conflict',
+      version: currentVersion,
+      updatedAt: existing?.updated_at || null,
+      data: existingData,
+    }, 409);
+  }
+  const nextVersion = currentVersion + 1;
+  const now = new Date().toISOString();
+  const serialized = JSON.stringify(cleanData);
+  if (serialized.length > MAX_PERSONAL_SYNC_BYTES) {
+    return json({error: 'sync_payload_too_large'}, 413);
+  }
+  if (existing) {
+    await db.prepare('UPDATE user_sync_state SET payload_json = ?, version = ?, updated_at = ? WHERE user_id = ?')
+      .bind(serialized, nextVersion, now, user.id).run();
+  } else {
+    await db.prepare('INSERT INTO user_sync_state (user_id, payload_json, version, updated_at) VALUES (?, ?, ?, ?)')
+      .bind(user.id, serialized, nextVersion, now).run();
+  }
+  return json({ok: true, version: nextVersion, updatedAt: now});
+}
+
 async function handleTeamRequest(request, env, path) {
   const db = env.DB;
   if (!db) return json({error: 'db_unavailable'}, 503);
@@ -1253,6 +1352,7 @@ async function handleTeamRequest(request, env, path) {
   const {user, tokenHash} = session;
 
   if (path === '/team/me') return handleTeamMe(request, db, user, tokenHash);
+  if (path === '/team/sync') return handleTeamSync(request, db, user);
   if (path === '/team/logout') return handleTeamLogout(request, db, user, tokenHash);
   if (path === '/team/devices') return handleTeamDevices(request, db, user, tokenHash);
   const deviceItemMatch = /^\/team\/devices\/([^/]+)$/.exec(path);

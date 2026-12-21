@@ -1765,3 +1765,47 @@ test('POST /team/logout, GET/DELETE /team/devices, DELETE member by creator, POS
   assert.ok(cols.includes('token_hash'));
 });
 
+test('GET/PUT /team/sync persists personal data, enforces optimistic version conflicts, isolates users, and cleans up on account delete', async () => {
+  const {api, db} = loadWorker();
+  const alice = (await api('/team/auth', {method: 'POST', body: {displayName: 'آلیس همگام'}})).data;
+  const bob = (await api('/team/auth', {method: 'POST', body: {displayName: 'بابک همگام'}})).data;
+
+  // Unauthenticated access denied
+  assert.equal((await api('/team/sync')).status, 401);
+
+  // Initial empty state
+  const emptyRes = await api('/team/sync', {token: alice.token});
+  assert.equal(emptyRes.status, 200);
+  assert.equal(emptyRes.data.version, 0);
+  assert.equal(emptyRes.data.data, null);
+
+  // First PUT succeeds as version 1
+  const payload1 = {
+    tasks: [{id: 1, title: 'تماس با مشتری', date: '2026-12-21', done: false, meta: {}}],
+    projects: [{id: 'p1', name: 'فروش', color: '#ffb3ba', parentId: null}],
+    dailyReports: {'2026-12-21': {date: '2026-12-21', transcript: '۱ ساعت جلسه', items: [{id: 'ri1', title: 'جلسه', category: 'meetings', units: 4}], updatedAt: '2026-12-21T10:00:00.000Z'}},
+    meta: {taskTimes: {'1': '2026-12-21T10:00:00.000Z'}, projectTimes: {p1: '2026-12-21T10:00:00.000Z'}, reportTimes: {'2026-12-21': '2026-12-21T10:00:00.000Z'}, deletedTasks: {}, deletedProjects: {}, deletedReports: {}},
+  };
+  const put1 = await api('/team/sync', {method: 'PUT', token: alice.token, body: {baseVersion: 0, data: payload1}});
+  assert.equal(put1.status, 200);
+  assert.equal(put1.data.version, 1);
+
+  // User isolation: Bob still sees empty state
+  const bobRes = await api('/team/sync', {token: bob.token});
+  assert.equal(bobRes.data.version, 0);
+  assert.equal(bobRes.data.data, null);
+
+  // Stale baseVersion returns 409 version_conflict with current data
+  const conflict = await api('/team/sync', {method: 'PUT', token: alice.token, body: {baseVersion: 0, data: {tasks: [], projects: [], dailyReports: {}, meta: {}}}});
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.error, 'version_conflict');
+  assert.equal(conflict.data.version, 1);
+  assert.equal(conflict.data.data.tasks.length, 1);
+
+  // Account delete cleans up user_sync_state row
+  const delRes = await api('/team/account', {method: 'DELETE', token: alice.token, body: {confirmText: 'آلیس همگام'}});
+  assert.equal(delRes.status, 200);
+  const left = db.sqlite.prepare('SELECT COUNT(*) AS cnt FROM user_sync_state WHERE user_id = ?').get(alice.user.id).cnt;
+  assert.equal(left, 0);
+});
+

@@ -80,6 +80,7 @@ function loadDailyReports() {
 function saveDailyReports(map) {
   try {
     localStorage.setItem(DAILY_REPORTS_KEY, JSON.stringify(map && typeof map === 'object' ? map : {}));
+    if (typeof recordDailyReportSyncChange === 'function') recordDailyReportSyncChange(map);
     return true;
   } catch {
     return false;

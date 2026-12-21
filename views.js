@@ -138,7 +138,7 @@ function render(){
       else if(a==='dismissPendingInvite'){S.pendingInvite='';S.invitePreview=null;render()}
       else if(a==='onboardingAddTask'){S.onboardingGuide=null;openSheet()}
       else if(a==='dismissOnboarding'){S.onboardingGuide=null;render()}
-      else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.resolve(syncTeamData()).then(()=>{el.disabled=false;toast('همگام‌سازی انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
+      else if(a==='teamSync'){if(typeof syncTeamData==='function'){el.disabled=true;Promise.all([syncTeamData(),typeof syncPersonalDataNow==='function'?syncPersonalDataNow():null]).then(()=>{el.disabled=false;toast('همگام‌سازی کارها و تیم انجام شد.',2500)}).catch(()=>{el.disabled=false;toast('همگام‌سازی انجام نشد؛ اتصال را بررسی کن.',3500)})}}
       else if(a==='teamPushEnable'){if(typeof syncTeamPush==='function'){el.disabled=true;Promise.resolve(syncTeamPush({requestPermission:true})).then(r=>{el.disabled=false;if(r?.ok&&typeof syncAndroidReminders==='function'&&localStorage.getItem('karnama.push-device'))syncAndroidReminders().catch(()=>{});render();toast(r?.ok?'اعلان کارهای تیمی فعال شد.':'اجازه اعلان داده نشد یا مرورگر پشتیبانی نمی‌کند.',3500)}).catch(()=>{el.disabled=false;toast('فعال‌سازی اعلان انجام نشد.',3500)})}}
       else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
       else if(a==='copyInviteLink'){const code=el.dataset.copy||'';const url=(typeof location!=='undefined'&&location.origin&&location.protocol!=='file:')?`${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`:`?invite=${encodeURIComponent(code)}`;copyTeamText(url,'لینک دعوت کپی شد.')}
@@ -3873,6 +3873,10 @@ function teamManageView(){
       <div><span>کد بازیابی (برای اتصال دستگاه دیگر)</span><code id="team-recovery-code" dir="ltr">${esc(teamState.recoveryCode||'—')}</code></div>
       ${teamState.recoveryCode?`<button type="button" class="b-nu" data-act="copyText" data-copy="${esc(teamState.recoveryCode)}" data-id="0">کپی کد</button>`:''}
     </div>
+    <div class="team-recovery-row">
+      <div><span>همگام‌سازی ابری کارهای شخصی و گزارش روز</span><small>${typeof PERSONAL_SYNC!=='undefined'&&PERSONAL_SYNC?.lastSyncAt?(PERSONAL_SYNC.dirty?'در انتظار ذخیره روی سرور…':`فعال · آخرین همگام‌سازی ${fa(new Date(PERSONAL_SYNC.lastSyncAt).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit'}))}`):(typeof PERSONAL_SYNC!=='undefined'&&PERSONAL_SYNC?.lastError?'خطا در اتصال؛ دوباره امتحان کن':'آماده همگام‌سازی بین گوشی و دسکتاپ')}</small></div>
+      <button type="button" class="b-nu" data-act="teamSync" data-id="0">همگام‌سازی</button>
+    </div>
     ${devicesSection}
     <div class="team-account-danger">
       <button type="button" class="b-drop team-delete-account-btn" data-act="deleteAccount" data-id="0">حذف حساب کاربری</button>
@@ -3979,6 +3983,7 @@ function bindTeamViewEvents(v){
       authBtn.disabled=true;
       Promise.resolve(teamAuth(displayName,recoveryCode)).then(async()=>{
         if(typeof syncTeamData==='function')await syncTeamData().catch(()=>{});
+        if(typeof syncPersonalDataNow==='function')await syncPersonalDataNow().catch(()=>{});
         if(typeof syncTeamPush==='function')syncTeamPush({requestPermission:false}).catch(()=>{});
         if(S.pendingInvite&&typeof teamJoin==='function'){
           const invite=S.pendingInvite;

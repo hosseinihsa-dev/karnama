@@ -409,6 +409,7 @@ function resetLocalTeamSession({ stripTeamProjects = false } = {}) {
     S.invitePreview = null;
     S.onboardingGuide = null;
   }
+  if (typeof resetPersonalSyncCursor === 'function') resetPersonalSyncCursor();
   saveTeam();
   rerenderTeam();
 }
@@ -1165,10 +1166,539 @@ async function transcribeAudioWithAi(audioBase64, mimeType, options = {}) {
   }
 }
 
+/* ================= personal cloud sync (tasks, projects, daily reports) ================= */
+const PERSONAL_SYNC_KEY = 'karnama.personal-sync.v1';
+const PERSONAL_SYNC_EPOCH = '1970-01-01T00:00:00.000Z';
+const PERSONAL_SYNC_TOMBSTONE_MS = 30 * 864e5;
+const PERSONAL_SYNC_REPORTS_STORAGE = 'karnama.daily-reports.v1';
+
+let isApplyingRemotePersonalSync = false;
+let personalSyncPromise = null;
+let personalSyncTimer = null;
+let lastPersonalTaskSigs = null;
+let lastPersonalProjectSigs = null;
+let lastPersonalReportSigs = null;
+
+function defaultPersonalSyncState() {
+  return {
+    version: 0,
+    dirty: false,
+    lastSyncAt: null,
+    lastError: null,
+    taskTimes: {},
+    projectTimes: {},
+    reportTimes: {},
+    deletedTasks: {},
+    deletedProjects: {},
+    deletedReports: {},
+  };
+}
+
+function loadPersonalSyncState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PERSONAL_SYNC_KEY));
+    if (!raw || typeof raw !== 'object') return defaultPersonalSyncState();
+    const mapOf = v => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {});
+    return {
+      version: Number.isInteger(raw.version) && raw.version >= 0 ? raw.version : 0,
+      dirty: Boolean(raw.dirty),
+      lastSyncAt: typeof raw.lastSyncAt === 'string' ? raw.lastSyncAt : null,
+      lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+      taskTimes: mapOf(raw.taskTimes),
+      projectTimes: mapOf(raw.projectTimes),
+      reportTimes: mapOf(raw.reportTimes),
+      deletedTasks: mapOf(raw.deletedTasks),
+      deletedProjects: mapOf(raw.deletedProjects),
+      deletedReports: mapOf(raw.deletedReports),
+    };
+  } catch {
+    return defaultPersonalSyncState();
+  }
+}
+
+let PERSONAL_SYNC = loadPersonalSyncState();
+
+function savePersonalSyncState(st = PERSONAL_SYNC) {
+  try {
+    localStorage.setItem(PERSONAL_SYNC_KEY, JSON.stringify(st));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resetPersonalSyncCursor() {
+  if (personalSyncTimer && typeof clearTimeout === 'function') {
+    clearTimeout(personalSyncTimer);
+    personalSyncTimer = null;
+  }
+  PERSONAL_SYNC = {
+    ...PERSONAL_SYNC,
+    version: 0,
+    dirty: false,
+    lastSyncAt: null,
+    lastError: null,
+  };
+  savePersonalSyncState();
+}
+
+function prunePersonalTombstones(map, nowMs = Date.now()) {
+  const out = {};
+  for (const [k, iso] of Object.entries(map || {})) {
+    const ts = Date.parse(iso || '');
+    if (Number.isFinite(ts) && nowMs - ts <= PERSONAL_SYNC_TOMBSTONE_MS) out[k] = iso;
+  }
+  return out;
+}
+
+function personalTaskSigMap(tasks) {
+  const map = new Map();
+  for (const t of Array.isArray(tasks) ? tasks : []) {
+    if (!t || typeof t !== 'object' || t.id == null) continue;
+    try { map.set(String(t.id), JSON.stringify(t)); } catch {}
+  }
+  return map;
+}
+
+function personalProjectSigMap(projects) {
+  const map = new Map();
+  for (const p of Array.isArray(projects) ? projects : []) {
+    if (!p || typeof p !== 'object' || !p.id) continue;
+    try { map.set(String(p.id), JSON.stringify(p)); } catch {}
+  }
+  return map;
+}
+
+function personalReportSigMap(reports) {
+  const map = new Map();
+  if (!reports || typeof reports !== 'object') return map;
+  for (const [date, rec] of Object.entries(reports)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !rec || typeof rec !== 'object') continue;
+    try { map.set(date, JSON.stringify(rec)); } catch {}
+  }
+  return map;
+}
+
+function readLocalDailyReportsMap() {
+  try {
+    if (typeof loadDailyReports === 'function') return loadDailyReports() || {};
+    const raw = JSON.parse(localStorage.getItem(PERSONAL_SYNC_REPORTS_STORAGE));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalDailyReportsMap(map) {
+  try {
+    localStorage.setItem(PERSONAL_SYNC_REPORTS_STORAGE, JSON.stringify(map && typeof map === 'object' ? map : {}));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function primePersonalSyncSnapshots() {
+  if (lastPersonalTaskSigs === null && typeof S !== 'undefined' && Array.isArray(S?.tasks)) {
+    lastPersonalTaskSigs = personalTaskSigMap(S.tasks);
+  }
+  if (lastPersonalProjectSigs === null && typeof S !== 'undefined' && Array.isArray(S?.projects)) {
+    lastPersonalProjectSigs = personalProjectSigMap(S.projects);
+  }
+  if (lastPersonalReportSigs === null) {
+    lastPersonalReportSigs = personalReportSigMap(readLocalDailyReportsMap());
+  }
+}
+
+function schedulePersonalSync(delayMs = 1200) {
+  if (isApplyingRemotePersonalSync || isFileProtocol() || !TEAM.token || typeof fetch !== 'function') return;
+  if (typeof setTimeout !== 'function') return;
+  if (personalSyncTimer) clearTimeout(personalSyncTimer);
+  personalSyncTimer = setTimeout(() => {
+    personalSyncTimer = null;
+    syncPersonalDataNow().catch(() => {});
+  }, delayMs);
+}
+
+function recordPersonalSyncChange(tasks, projects) {
+  if (isApplyingRemotePersonalSync) {
+    lastPersonalTaskSigs = personalTaskSigMap(tasks);
+    lastPersonalProjectSigs = personalProjectSigMap(projects);
+    return;
+  }
+  const now = new Date().toISOString();
+  const nextTasks = personalTaskSigMap(tasks);
+  const nextProjects = personalProjectSigMap(projects);
+  let changed = false;
+
+  if (lastPersonalTaskSigs) {
+    for (const [id, sig] of nextTasks.entries()) {
+      if (lastPersonalTaskSigs.get(id) !== sig) {
+        PERSONAL_SYNC.taskTimes[id] = now;
+        delete PERSONAL_SYNC.deletedTasks[id];
+        changed = true;
+      }
+    }
+    for (const id of lastPersonalTaskSigs.keys()) {
+      if (!nextTasks.has(id)) {
+        PERSONAL_SYNC.deletedTasks[id] = now;
+        delete PERSONAL_SYNC.taskTimes[id];
+        changed = true;
+      }
+    }
+  } else {
+    changed = true;
+  }
+
+  if (lastPersonalProjectSigs) {
+    for (const [id, sig] of nextProjects.entries()) {
+      if (lastPersonalProjectSigs.get(id) !== sig) {
+        PERSONAL_SYNC.projectTimes[id] = now;
+        delete PERSONAL_SYNC.deletedProjects[id];
+        changed = true;
+      }
+    }
+    for (const id of lastPersonalProjectSigs.keys()) {
+      if (!nextProjects.has(id)) {
+        PERSONAL_SYNC.deletedProjects[id] = now;
+        delete PERSONAL_SYNC.projectTimes[id];
+        changed = true;
+      }
+    }
+  }
+
+  lastPersonalTaskSigs = nextTasks;
+  lastPersonalProjectSigs = nextProjects;
+
+  if (changed) {
+    PERSONAL_SYNC.dirty = true;
+    savePersonalSyncState();
+    schedulePersonalSync();
+  }
+}
+
+function recordDailyReportSyncChange(reportsMap) {
+  if (isApplyingRemotePersonalSync) {
+    lastPersonalReportSigs = personalReportSigMap(reportsMap);
+    return;
+  }
+  const now = new Date().toISOString();
+  const nextReports = personalReportSigMap(reportsMap);
+  let changed = false;
+
+  if (lastPersonalReportSigs) {
+    for (const [date, sig] of nextReports.entries()) {
+      if (lastPersonalReportSigs.get(date) !== sig) {
+        const updatedAt = reportsMap[date]?.updatedAt;
+        PERSONAL_SYNC.reportTimes[date] = typeof updatedAt === 'string' && updatedAt ? updatedAt : now;
+        delete PERSONAL_SYNC.deletedReports[date];
+        changed = true;
+      }
+    }
+    for (const date of lastPersonalReportSigs.keys()) {
+      if (!nextReports.has(date)) {
+        PERSONAL_SYNC.deletedReports[date] = now;
+        delete PERSONAL_SYNC.reportTimes[date];
+        changed = true;
+      }
+    }
+  } else {
+    changed = true;
+  }
+
+  lastPersonalReportSigs = nextReports;
+
+  if (changed) {
+    PERSONAL_SYNC.dirty = true;
+    savePersonalSyncState();
+    schedulePersonalSync();
+  }
+}
+
+function buildLocalPersonalSyncPayload() {
+  const tasks = typeof S !== 'undefined' && Array.isArray(S?.tasks)
+    ? S.tasks.filter(t => t && typeof t === 'object' && t.id != null && !t.meta?.delegated)
+    : [];
+  const projects = typeof S !== 'undefined' && Array.isArray(S?.projects)
+    ? S.projects.filter(p => p && typeof p === 'object' && typeof p.id === 'string' && p.id)
+    : [];
+  const dailyReports = readLocalDailyReportsMap();
+  const nowMs = Date.now();
+  return {
+    tasks,
+    projects,
+    dailyReports,
+    meta: {
+      taskTimes: { ...PERSONAL_SYNC.taskTimes },
+      projectTimes: { ...PERSONAL_SYNC.projectTimes },
+      reportTimes: { ...PERSONAL_SYNC.reportTimes },
+      deletedTasks: prunePersonalTombstones(PERSONAL_SYNC.deletedTasks, nowMs),
+      deletedProjects: prunePersonalTombstones(PERSONAL_SYNC.deletedProjects, nowMs),
+      deletedReports: prunePersonalTombstones(PERSONAL_SYNC.deletedReports, nowMs),
+    },
+  };
+}
+
+function isoTimeMs(iso) {
+  const ms = Date.parse(iso || '');
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function mergeSyncCollection(localItems, remoteItems, keyFn, localTimes, remoteTimes, localDeleted, remoteDeleted, { preferRemoteOnTie = true } = {}) {
+  const localMap = new Map();
+  const remoteMap = new Map();
+  for (const it of localItems || []) {
+    const k = keyFn(it);
+    if (k) localMap.set(k, it);
+  }
+  for (const it of remoteItems || []) {
+    const k = keyFn(it);
+    if (k) remoteMap.set(k, it);
+  }
+  const allKeys = new Set([
+    ...localMap.keys(),
+    ...remoteMap.keys(),
+    ...Object.keys(localDeleted || {}),
+    ...Object.keys(remoteDeleted || {}),
+  ]);
+  const merged = [];
+  const times = {};
+  const deleted = {};
+  let changedLocal = false;
+  let needsUpload = false;
+
+  for (const k of allKeys) {
+    const lItem = localMap.get(k);
+    const rItem = remoteMap.get(k);
+    const lTime = lItem ? (localTimes?.[k] || lItem.updatedAt || PERSONAL_SYNC_EPOCH) : '';
+    const rTime = rItem ? (remoteTimes?.[k] || rItem.updatedAt || PERSONAL_SYNC_EPOCH) : '';
+    const lDel = localDeleted?.[k] || '';
+    const rDel = remoteDeleted?.[k] || '';
+    const maxDel = isoTimeMs(lDel) >= isoTimeMs(rDel) ? lDel : rDel;
+    const maxItemTime = isoTimeMs(lTime) >= isoTimeMs(rTime) ? lTime : rTime;
+
+    if (maxDel && (!maxItemTime || isoTimeMs(maxDel) > isoTimeMs(maxItemTime))) {
+      deleted[k] = maxDel;
+      if (lItem) changedLocal = true;
+      if (rItem || !rDel || isoTimeMs(maxDel) > isoTimeMs(rDel)) needsUpload = true;
+      continue;
+    }
+
+    if (lItem && !rItem) {
+      merged.push(lItem);
+      times[k] = lTime || PERSONAL_SYNC_EPOCH;
+      needsUpload = true;
+    } else if (!lItem && rItem) {
+      merged.push(rItem);
+      times[k] = rTime || PERSONAL_SYNC_EPOCH;
+      changedLocal = true;
+    } else if (lItem && rItem) {
+      const lMs = isoTimeMs(lTime);
+      const rMs = isoTimeMs(rTime);
+      let lJson = '';
+      let rJson = '';
+      try { lJson = JSON.stringify(lItem); } catch {}
+      try { rJson = JSON.stringify(rItem); } catch {}
+      const pickRemote = rMs > lMs || (rMs === lMs && preferRemoteOnTie);
+      if (pickRemote) {
+        merged.push(rItem);
+        times[k] = rTime || PERSONAL_SYNC_EPOCH;
+        if (lJson !== rJson) changedLocal = true;
+      } else {
+        merged.push(lItem);
+        times[k] = lTime || PERSONAL_SYNC_EPOCH;
+        if (lJson !== rJson) needsUpload = true;
+      }
+    }
+  }
+  return { merged, times, deleted, changedLocal, needsUpload };
+}
+
+function mergePersonalSyncPayload(local, remote) {
+  if (!remote || typeof remote !== 'object') {
+    const hasLocal = Boolean((local.tasks || []).length || (local.projects || []).length || Object.keys(local.dailyReports || {}).length);
+    return {
+      data: local,
+      changedLocal: false,
+      needsUpload: hasLocal || Boolean(PERSONAL_SYNC.dirty),
+    };
+  }
+  const rMeta = remote.meta && typeof remote.meta === 'object' ? remote.meta : {};
+  const lMeta = local.meta && typeof local.meta === 'object' ? local.meta : {};
+
+  const taskRes = mergeSyncCollection(
+    local.tasks,
+    remote.tasks,
+    t => (t && t.id != null ? String(t.id) : ''),
+    lMeta.taskTimes,
+    rMeta.taskTimes,
+    lMeta.deletedTasks,
+    rMeta.deletedTasks
+  );
+  const projectRes = mergeSyncCollection(
+    local.projects,
+    remote.projects,
+    p => (p && typeof p.id === 'string' ? p.id : ''),
+    lMeta.projectTimes,
+    rMeta.projectTimes,
+    lMeta.deletedProjects,
+    rMeta.deletedProjects
+  );
+  const lReportsArr = Object.entries(local.dailyReports || {})
+    .filter(([, rec]) => rec && typeof rec === 'object')
+    .map(([date, rec]) => ({ ...rec, date }));
+  const rReportsArr = Object.entries(remote.dailyReports || {})
+    .filter(([, rec]) => rec && typeof rec === 'object')
+    .map(([date, rec]) => ({ ...rec, date }));
+  const reportRes = mergeSyncCollection(
+    lReportsArr,
+    rReportsArr,
+    r => (/^\d{4}-\d{2}-\d{2}$/.test(r?.date || '') ? r.date : ''),
+    lMeta.reportTimes,
+    rMeta.reportTimes,
+    lMeta.deletedReports,
+    rMeta.deletedReports
+  );
+  const mergedReports = {};
+  for (const r of reportRes.merged) {
+    if (r && r.date) mergedReports[r.date] = r;
+  }
+
+  return {
+    data: {
+      tasks: taskRes.merged,
+      projects: projectRes.merged,
+      dailyReports: mergedReports,
+      meta: {
+        taskTimes: taskRes.times,
+        projectTimes: projectRes.times,
+        reportTimes: reportRes.times,
+        deletedTasks: taskRes.deleted,
+        deletedProjects: projectRes.deleted,
+        deletedReports: reportRes.deleted,
+      },
+    },
+    changedLocal: taskRes.changedLocal || projectRes.changedLocal || reportRes.changedLocal,
+    needsUpload: taskRes.needsUpload || projectRes.needsUpload || reportRes.needsUpload || Boolean(PERSONAL_SYNC.dirty),
+  };
+}
+
+function applyMergedPersonalSyncLocally(mergedData, { rerender = true } = {}) {
+  isApplyingRemotePersonalSync = true;
+  try {
+    if (typeof S !== 'undefined' && Array.isArray(S?.tasks)) {
+      const normalizedTasks = typeof normalizeStoredTasks === 'function'
+        ? normalizeStoredTasks(mergedData.tasks)
+        : mergedData.tasks;
+      S.tasks = normalizedTasks;
+      S.projects = typeof restoreProjects === 'function'
+        ? restoreProjects(mergedData.projects, S.tasks)
+        : mergedData.projects;
+      if (typeof save === 'function') save(S.tasks, S.projects);
+      else localStorage.setItem(typeof KEY === 'string' ? KEY : 'karnama.v1', JSON.stringify({ tasks: S.tasks, projects: S.projects }));
+    }
+    writeLocalDailyReportsMap(mergedData.dailyReports);
+    lastPersonalTaskSigs = personalTaskSigMap(mergedData.tasks);
+    lastPersonalProjectSigs = personalProjectSigMap(mergedData.projects);
+    lastPersonalReportSigs = personalReportSigMap(mergedData.dailyReports);
+  } finally {
+    isApplyingRemotePersonalSync = false;
+  }
+  if (rerender) rerenderTeam();
+}
+
+function syncPersonalDataNow() {
+  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);
+  if (personalSyncPromise) return personalSyncPromise;
+  primePersonalSyncSnapshots();
+
+  personalSyncPromise = (async () => {
+    try {
+      const remoteRes = await teamRequest('/team/sync');
+      let remoteVersion = Number(remoteRes?.version) || 0;
+      let remoteData = remoteRes?.data || null;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const localData = buildLocalPersonalSyncPayload();
+        const { data: mergedData, changedLocal, needsUpload } = mergePersonalSyncPayload(localData, remoteData);
+
+        PERSONAL_SYNC.taskTimes = mergedData.meta.taskTimes;
+        PERSONAL_SYNC.projectTimes = mergedData.meta.projectTimes;
+        PERSONAL_SYNC.reportTimes = mergedData.meta.reportTimes;
+        PERSONAL_SYNC.deletedTasks = mergedData.meta.deletedTasks;
+        PERSONAL_SYNC.deletedProjects = mergedData.meta.deletedProjects;
+        PERSONAL_SYNC.deletedReports = mergedData.meta.deletedReports;
+
+        if (changedLocal) {
+          applyMergedPersonalSyncLocally(mergedData, { rerender: true });
+        }
+
+        if (!needsUpload) {
+          PERSONAL_SYNC.version = remoteVersion;
+          PERSONAL_SYNC.dirty = false;
+          PERSONAL_SYNC.lastSyncAt = new Date().toISOString();
+          PERSONAL_SYNC.lastError = null;
+          savePersonalSyncState();
+          return { ok: true, version: remoteVersion, changedLocal, uploaded: false };
+        }
+
+        try {
+          const putRes = await teamRequest('/team/sync', {
+            method: 'PUT',
+            body: JSON.stringify({
+              baseVersion: remoteVersion,
+              data: mergedData,
+            }),
+          });
+          PERSONAL_SYNC.version = Number(putRes?.version) || (remoteVersion + 1);
+          PERSONAL_SYNC.dirty = false;
+          PERSONAL_SYNC.lastSyncAt = putRes?.updatedAt || new Date().toISOString();
+          PERSONAL_SYNC.lastError = null;
+          savePersonalSyncState();
+          return { ok: true, version: PERSONAL_SYNC.version, changedLocal, uploaded: true };
+        } catch (err) {
+          if (err?.status === 409 && attempt === 0) {
+            // Re-fetch latest state and merge again
+            const latest = await teamRequest('/team/sync');
+            remoteVersion = Number(latest?.version) || 0;
+            remoteData = latest?.data || null;
+            continue;
+          }
+          throw err;
+        }
+      }
+      return { ok: true, version: PERSONAL_SYNC.version };
+    } catch (err) {
+      PERSONAL_SYNC.lastError = err?.code || err?.message || 'sync_failed';
+      savePersonalSyncState();
+      if (err?.status === 401 && err?.code === 'unauthorized') {
+        resetLocalTeamSession({ stripTeamProjects: false });
+      }
+      throw err;
+    } finally {
+      personalSyncPromise = null;
+    }
+  })();
+
+  return personalSyncPromise;
+}
+
+function ensurePersonalSync(maxAgeMs = 10000) {
+  if (!TEAM.token || isFileProtocol() || typeof fetch !== 'function') return Promise.resolve(null);
+  const last = Date.parse(PERSONAL_SYNC.lastSyncAt || '');
+  if (!PERSONAL_SYNC.dirty && maxAgeMs > 0 && Number.isFinite(last) && Date.now() - last < maxAgeMs) {
+    return Promise.resolve({ ok: true, version: PERSONAL_SYNC.version, cached: true });
+  }
+  return syncPersonalDataNow();
+}
+
+primePersonalSyncSnapshots();
+
 if (!isFileProtocol()) {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
       syncTeamData().catch(() => {});
+      syncPersonalDataNow().catch(() => {});
       syncTeamPush().catch(() => {});
       if (TEAM.calendar?.connected && TEAM.calendar?.dirty) syncPersonalCalendarNow().catch(() => {});
     });
@@ -1177,18 +1707,23 @@ if (!isFileProtocol()) {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         syncTeamData().catch(() => {});
+        syncPersonalDataNow().catch(() => {});
         if (TEAM.calendar?.connected && TEAM.calendar?.dirty) syncPersonalCalendarNow().catch(() => {});
       }
     });
   }
   if (typeof navigator !== 'undefined' && navigator.serviceWorker?.addEventListener) {
     navigator.serviceWorker.addEventListener('message', event => {
-      if (event.data?.type === 'team-sync') syncTeamData().catch(() => {});
+      if (event.data?.type === 'team-sync') {
+        syncTeamData().catch(() => {});
+        syncPersonalDataNow().catch(() => {});
+      }
     });
   }
   if (TEAM.token && typeof window !== 'undefined') {
     Promise.resolve().then(() => {
       syncTeamData().catch(() => {});
+      syncPersonalDataNow().catch(() => {});
       syncTeamPush().catch(() => {});
       fetchCalendarStatus().then(st => {
         if (st?.connected && TEAM.calendar?.dirty) return syncPersonalCalendarNow();
