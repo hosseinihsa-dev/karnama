@@ -1,17 +1,17 @@
 {
-  "name": "chika · v141",
+  "name": "chika · v142",
   "short_name": "chika",
   "lang": "fa",
   "dir": "rtl",
-  "start_url": "./index.html?app=141",
+  "start_url": "./index.html?app=142",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#000000",
   "theme_color": "#101013",
   "icons": [
-    { "src": "icon-192.png?v=141", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png?v=141", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon-maskable.png?v=141", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icon-192.png?v=142", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png?v=142", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable.png?v=142", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

@@ -3656,3 +3656,58 @@ test('Phase 2 outbox UX: separate message-only vs reschedule proposal (accept/re
   assert.ok(h.requests.some(r => r.method === 'DELETE' && r.url.endsWith('/team/delegations/bm-1')));
   assert.equal(h.eval("TEAM.outbox.some(d => d.id === 'bm-2')"), true, 'other batch member must remain intact');
 });
+
+test('Phase 3 outbox management: smart sort, per-member overdue badge, filters/search, collapsible done archive, and menu attention badge', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [
+        { id: 't1', name: 'فنی', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }] },
+        { id: 't2', name: 'فروش', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u3', displayName: 'سارا' }] },
+      ],
+      outbox: [
+        { id: 'd-future', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'کار آینده', date: '2099-01-10', time: null, slot: 1, priority: 2, status: 'pending' },
+        { id: 'd-done', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'آرشیو قدیمی', date: '2026-12-01', time: null, slot: 1, priority: 2, status: 'done', completedAt: '2026-12-02T08:00:00.000Z' },
+        { id: 'd-late', teamId: 't2', teamName: 'فروش', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'سارا', title: 'پیگیری معوق', date: '2020-01-01', time: null, slot: 1, priority: 2, status: 'pending' },
+        { id: 'd-att', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'پیشنهاد جدید', date: '2099-01-20', time: null, slot: 1, priority: 2, status: 'pending', rescheduleDate: '2099-01-21', rescheduleNote: 'یک روز بعد' },
+        { id: 'd-today', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'کار امروز', date: new Date().toISOString().slice(0, 10), time: null, slot: 1, priority: 2, status: 'in_progress' },
+      ],
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+
+  // Smart sort order: attention -> overdue -> today -> future
+  const html = h.doc.getElementById('view').innerHTML;
+  const idxAtt = html.indexOf('پیشنهاد جدید');
+  const idxLate = html.indexOf('پیگیری معوق');
+  const idxToday = html.indexOf('کار امروز');
+  const idxFuture = html.indexOf('کار آینده');
+  assert.ok(idxAtt < idxLate && idxLate < idxToday && idxToday < idxFuture, 'smart sort order must be attention -> overdue -> today -> future');
+  assert.match(html, /عقب‌افتاده/);
+  assert.match(html, /outbox-done-archive/);
+  assert.match(html, /آرشیو قدیمی/, 'done item remains accessible in collapsible archive');
+
+  // Menu badge counts ONLY attention items (1), NOT total pending (4)
+  assert.equal(h.eval('outboxAttentionCount()'), 1);
+
+  // Filter chips: overdue shows only پیگیری معوق
+  h.doc.querySelector('[data-outbox-filter="overdue"]').click();
+  const overdueHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(overdueHtml, /پیگیری معوق/);
+  assert.doesNotMatch(overdueHtml, /کار آینده/);
+
+  // Team filter resets to all and filters by فروش
+  h.eval(`S.outboxFilter = 'all'; S.outboxTeam = 't2'; render();`);
+  const teamHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(teamHtml, /پیگیری معوق/);
+  assert.doesNotMatch(teamHtml, /پیشنهاد جدید/);
+
+  // Search auto-expands done archive and finds archived item
+  h.eval(`S.outboxTeam = ''; S.outboxQuery = 'آرشیو قدیمی'; render();`);
+  const searchHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(searchHtml, /outbox-done-archive"[^>]*open/);
+  assert.match(searchHtml, /آرشیو قدیمی/);
+});
