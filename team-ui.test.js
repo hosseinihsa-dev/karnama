@@ -3795,3 +3795,64 @@ test('assignee picker includes self checkbox so user can assign a task to themse
   assert.equal(h.eval('S.tasks.length'), 1, 'should also create 1 personal copy linked to the delegation');
   assert.equal(h.eval('S.tasks[0].meta.delegationLink.id'), 'd-self-1');
 });
+
+test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7, avoids duplicate mode bar, and syncs outbox badge', () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'یحیی' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'مدیریت', members: [{ userId: 'u1', displayName: 'یحیی' }, { userId: 'u2', displayName: 'رضا' }] }],
+      teammates: [{ userId: 'u2', displayName: 'رضا', teamId: 't1', teamName: 'مدیریت' }],
+      outbox: [
+        { id: 'att-1', teamId: 't1', teamName: 'مدیریت', fromUserId: 'u1', toUserId: 'u2', toName: 'رضا', title: 'بررسی', date: '2026-12-22', status: 'pending', rescheduleDate: '2026-12-23' },
+      ],
+    },
+  });
+
+  const navButtons = [...h.doc.querySelectorAll('nav button')];
+  assert.equal(navButtons.length, 5);
+  assert.deepEqual(
+    navButtons.map(b => b.id || b.dataset.tab),
+    ['0', '2', 'fab', '10', '12'],
+  );
+  assert.deepEqual(
+    navButtons.map(b => b.children.filter(c => c.tagName === 'SPAN').slice(-1)[0]?.textContent),
+    ['امروز', 'تقویم', 'کار تازه', 'ارجاع‌ها', 'گزارش روز'],
+  );
+
+  const navBadge = h.doc.getElementById('nav-outbox-badge');
+  const menuBadge = h.doc.getElementById('menu-outbox-badge');
+  assert.equal(navBadge.hidden, false);
+  assert.equal(navBadge.textContent, menuBadge.textContent);
+
+  // Calendar tab highlights for week (2), month (3), and all tasks (7)
+  const calBtn = h.doc.querySelector('nav button[data-tab="2"]');
+  calBtn.click();
+  assert.equal(h.eval('S.tab'), 2);
+  assert.ok(calBtn.classList.contains('on'));
+  assert.equal(h.doc.querySelectorAll('.cal-mode-bar').length, 1);
+
+  // Switch to Month via calModeBar
+  h.doc.querySelector('.cal-mode-bar [data-v="3"]').click();
+  assert.equal(h.eval('S.tab'), 3);
+  assert.ok(calBtn.classList.contains('on'));
+  assert.equal(h.doc.querySelectorAll('.cal-mode-bar').length, 1);
+
+  // Switch to All Tasks via calModeBar, including embedded monthView (taskMode=dates)
+  h.doc.querySelector('.cal-mode-bar [data-v="7"]').click();
+  assert.equal(h.eval('S.tab'), 7);
+  assert.ok(calBtn.classList.contains('on'));
+  assert.equal(h.doc.querySelectorAll('.cal-mode-bar').length, 1);
+  h.eval(`S.taskMode = 'dates'; render();`);
+  assert.equal(h.doc.querySelectorAll('.cal-mode-bar').length, 1, 'embedded monthView should not duplicate cal-mode-bar');
+
+  // plannerPage should not render cal-mode-bar
+  h.eval(`S.tab = 0; S.planPreview = true; render();`);
+  assert.equal(h.doc.querySelectorAll('.cal-mode-bar').length, 0);
+
+  // Daily report tab click
+  const reportBtn = h.doc.querySelector('nav button[data-tab="12"]');
+  reportBtn.click();
+  assert.equal(h.eval('S.tab'), 12);
+  assert.ok(reportBtn.classList.contains('on'));
+});

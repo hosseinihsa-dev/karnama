@@ -64,7 +64,10 @@ function render(){
   const doneN=list.filter(t=>t.done).length;
   document.body.classList.toggle('advisor-mode',S.tab===0);
   const greetEl=document.getElementById('greet'),subEl=document.getElementById('sub');if(greetEl)greetEl.textContent=S.tab===0?'chika':S.tab===7?'کارها':'سلام! امروز مال توست';if(subEl)subEl.textContent=S.tab===0?fa(`${WD[wdIndex(today)]} ${jdate(today)}`):fa(`${list.length} کار برای امروز · ${doneN} انجام شده`);
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',+b.dataset.tab===S.tab));
+  document.querySelectorAll('nav button[data-tab]').forEach(b=>{
+    const tab=+b.dataset.tab;
+    b.classList.toggle('on',tab===2?[2,3,7].includes(S.tab):tab===S.tab);
+  });
   const v=document.getElementById('view');
   const showSettings=S.tab===9;
   document.getElementById('settings-view').hidden=!showSettings;
@@ -92,6 +95,7 @@ function render(){
       else if(a==='day'){S.day=el.dataset.v;render()}
       else if(a==='mon'){S.month=el.dataset.v;render()}
       else if(a==='cat'){S.cat=el.dataset.v===''?null:el.dataset.v;render()}
+      else if(a==='goTab'){const next=+el.dataset.v;if(next===7&&!S.taskMode)S.taskMode='today';if(next===2||next===3){S.day=TODAY();S.month=TODAY()}S.tab=next;render()}
       else if(a==='backup')doBackup();
       else if(a==='graphImport')document.getElementById('graph-imp').click();
       else if(a==='graphResolve')resolveGraphWait(id);
@@ -431,9 +435,9 @@ function advisorHome(overdue,list,doneN,today){
 
 function tasksView(overdue,list,doneN,today){
   const modes=[['today','امروز'],['tomorrow','فردا'],['dates','تاریخ‌ها'],['done','انجام‌شده'],['all','همه']];
-  let h=`<div class="tasks-head"><div><span>مدیریت</span><h2>همه کارها</h2></div><button data-act="backup" data-id="0">پشتیبان</button></div><div class="task-modes">${modes.map(x=>`<button class="${S.taskMode===x[0]?'on':''}" data-act="taskMode" data-v="${x[0]}" data-id="0">${x[1]}</button>`).join('')}</div>`;
+  let h=calModeBar(7)+`<div class="tasks-head"><div><span>مدیریت</span><h2>همه کارها</h2></div><button data-act="backup" data-id="0">پشتیبان</button></div><div class="task-modes">${modes.map(x=>`<button class="${S.taskMode===x[0]?'on':''}" data-act="taskMode" data-v="${x[0]}" data-id="0">${x[1]}</button>`).join('')}</div>`;
   if(S.taskMode==='tomorrow')return h+tomorrowView();
-  if(S.taskMode==='dates')return h+monthView();
+  if(S.taskMode==='dates')return h+monthView(true);
   if(S.taskMode==='all'){
     const tasks=tasksInSpace().sort((a,b)=>Number(a.done)-Number(b.done)||a.date.localeCompare(b.date)||bySlot(a,b));
     return h+`<div class="list">${tasks.length?tasks.map((task,index)=>`<div class="tasks-overdue-note">${fa(jdate(task.date))}</div>${taskCard(task,index,{rank:index+1,ordered:false})}`).join(''):'<div class="empty">هنوز کاری در این فضا ثبت نشده است.</div>'}</div>`;
@@ -914,9 +918,14 @@ function dayList(d){
     <div class="m">${taskDomainLabel(t)}${t.time?' · '+fa(t.time):''} · ${PRI[t.p]}${t.rep?' · '+repLabel(t):''}</div></div></div>`).join('')+'</div>';
 }
 
+function calModeBar(activeTab){
+  const items=[[2,'هفته'],[3,'ماه'],[7,'همه کارها']];
+  return `<div class="task-modes cal-mode-bar">${items.map(([tab,label])=>`<button type="button" class="${activeTab===tab?'on':''}" data-act="goTab" data-v="${tab}" data-id="0">${label}</button>`).join('')}</div>`;
+}
+
 function weekView(){
   const today=TODAY(),ws=weekStart(today);
-  let h='<div class="days">';
+  let h=calModeBar(2)+'<div class="days">';
   for(let i=0;i<7;i++){
     const d=addDays(ws,i),n=spaceInstancesOn(d).length;
     h+=`<button class="day ${S.day===d?'on':''} ${d===today?'today':''}" data-act="day" data-v="${d}" data-id="0">
@@ -934,7 +943,7 @@ function monthHasTasks(anchor){
   return false;
 }
 
-function monthView(){
+function monthView(embedded=false){
   const today=TODAY(),base=S.month||today,jb=jparts(base);
   const first=addDays(base,-(jb.d-1));
   const days=[];let d=first;
@@ -945,7 +954,7 @@ function monthView(){
   const floor=(firstTask&&firstTask<today)?firstTask:today;
   const showPrev=prev>=addDays(floor,-(jparts(floor).d-1));
   const showNext=monthHasTasks(next);
-  let h=`<div class="mhead">
+  let h=(embedded===true?'':calModeBar(3))+`<div class="mhead">
       ${showPrev?`<button class="mnav" data-act="mon" data-v="${prev}" data-id="0">›</button>`:'<span style="width:34px;flex:none"></span>'}
       <b>${JM[jb.m-1]} ${fa(jb.y)}</b>
       ${showNext?`<button class="mnav" data-act="mon" data-v="${next}" data-id="0">‹</button>`:'<span style="width:34px;flex:none"></span>'}
@@ -3103,7 +3112,17 @@ document.getElementById('sh-del').onclick=()=>{
   const id=S.edit;S.edit=null;closeSheet();removeWithUndo(id);
 };
 
-document.querySelectorAll('nav button[data-tab]').forEach(b=>b.onclick=()=>{S.tab=+b.dataset.tab;if(S.tab===7&&!S.taskMode)S.taskMode='today';if(S.tab===3){S.month=TODAY();S.day=TODAY()}if(S.tab===4)S.cat=null;if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});render()});
+document.querySelectorAll('nav button[data-tab]').forEach(b=>b.onclick=()=>{
+  const next=+b.dataset.tab;
+  if(next===12&&typeof cancelTaskVoice==='function')cancelTaskVoice();
+  S.tab=next;
+  if(S.tab===7&&!S.taskMode)S.taskMode='today';
+  if(S.tab===2||S.tab===3){S.month=TODAY();S.day=TODAY()}
+  if(S.tab===4)S.cat=null;
+  if(S.tab===12&&typeof TODAY==='function'&&typeof REPORT_ACTIVE_DATE!=='undefined'&&!REPORT_ACTIVE_DATE)REPORT_ACTIVE_DATE=TODAY();
+  if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
+  render();
+});
 
 
 const sideMenu=document.getElementById('side-menu'),menuBtn=document.getElementById('menu-btn');
@@ -3421,11 +3440,13 @@ function outboxAttentionCount(){
 }
 
 function updateOutboxMenuBadge(){
-  const badge=document.getElementById('menu-outbox-badge');
-  if(!badge)return;
   const n=outboxAttentionCount();
-  badge.hidden=n<=0;
-  badge.textContent=n>0?fa(n):'';
+  for(const id of ['menu-outbox-badge','nav-outbox-badge']){
+    const badge=document.getElementById(id);
+    if(!badge)continue;
+    badge.hidden=n<=0;
+    badge.textContent=n>0?fa(n):'';
+  }
 }
 
 function outboxView(){

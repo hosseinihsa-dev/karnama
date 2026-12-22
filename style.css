@@ -154,16 +154,19 @@ main{flex:1;overflow-y:auto;padding:0 20px 150px;-webkit-overflow-scrolling:touc
 .cat .c{font:400 11.5px inherit;color:#7C7F87}
 
 /* ---------- fab + tabs ---------- */
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:10px 12px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(to top,#101114 60%,rgba(16,17,20,0));border-top:1px solid #1d1f25;z-index:2}
-nav button{flex:1;min-height:52px;padding:8px 0;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;align-items:flex-end;gap:2px;padding:10px 8px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(to top,#101114 68%,rgba(16,17,20,0));border-top:1px solid #1d1f25;z-index:2}
+nav button{position:relative;flex:1;min-width:0;min-height:52px;padding:7px 2px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
 nav i{width:16px;height:2.5px;border-radius:99px;background:#6E7179;display:block}
-nav span{font:600 11.5px inherit;color:#6E7179}
+nav span{font:600 10.5px inherit;color:#6E7179;white-space:nowrap}
+.nav-dot-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center}
+.nav-badge{position:absolute;top:-11px;inset-inline-start:-14px;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#E57373;color:#1A0B0B;font:700 10px/17px inherit;font-style:normal;text-align:center}
 nav button.on{background:rgba(181,218,50,.10)}
 nav button.on i{background:#B5DA32}
 nav button.on span{color:#B5DA32}
-#fab{position:relative;top:-13px;min-width:68px;min-height:68px;border-radius:22px;background:linear-gradient(150deg,#C8EE3F,#93BA18);color:#101408;box-shadow:0 10px 28px rgba(181,218,50,.3);gap:3px;z-index:3}
-#fab svg{width:28px;height:28px;stroke:#101408;stroke-width:2.4;stroke-linecap:round}
-#fab span{font:800 9.5px inherit;color:#101408}
+#fab{position:relative;top:-10px;flex:none;min-width:60px;min-height:60px;padding:6px;border-radius:20px;background:linear-gradient(150deg,#C8EE3F,#93BA18);color:#101408;box-shadow:0 10px 28px rgba(181,218,50,.3);gap:2px;z-index:3}
+#fab svg{width:26px;height:26px;stroke:#101408;stroke-width:2.4;stroke-linecap:round}
+#fab span{font:800 9px inherit;color:#101408}
+.cal-mode-bar{margin-bottom:12px}
 
 /* ---------- hamburger menu ---------- */
 #side-menu{position:fixed;inset:0;z-index:20;visibility:hidden;pointer-events:none}#side-menu.show{visibility:visible;pointer-events:auto}
@@ -276,7 +279,7 @@ nav button.on span{color:#B5DA32}
 .note,.study-book span,.study-meta,.planner-head span,.side-link small,.hint{font-size:var(--text-secondary);line-height:1.65}
 .chip,.decision-meta,.plan-time span,.side-brand small{font-size:var(--text-caption);line-height:1.55}
 #pick .op,.side-link,.study-actions button{min-height:44px}
-@media(max-width:390px){nav{gap:1px;padding-left:6px;padding-right:6px}nav span{font-size:10px}#fab{min-width:64px}.study-grid{grid-template-columns:1fr}.plan-row{grid-template-columns:47px 10px 1fr;gap:6px}.planner{padding:13px}}
+@media(max-width:390px){nav{gap:1px;padding-left:5px;padding-right:5px}nav span{font-size:9.8px}#fab{min-width:56px;min-height:56px}.study-grid{grid-template-columns:1fr}.plan-row{grid-template-columns:47px 10px 1fr;gap:6px}.planner{padding:13px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 /* ---------- toast ---------- */
