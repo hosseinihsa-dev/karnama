@@ -3705,6 +3705,16 @@ test('Phase 3 outbox management: smart sort, per-member overdue badge, filters/s
   assert.match(teamHtml, /پیگیری معوق/);
   assert.doesNotMatch(teamHtml, /پیشنهاد جدید/);
 
+  // Person filter (chips + select) filters by recipient across teams
+  h.eval(`S.outboxTeam = ''; render();`);
+  assert.match(h.doc.getElementById('view').innerHTML, /outbox-person-chips/);
+  assert.match(h.doc.getElementById('view').innerHTML, /outbox-person-filter/);
+  h.doc.querySelector('[data-outbox-person="u3"]').click();
+  const personHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(personHtml, /پیگیری معوق/);
+  assert.doesNotMatch(personHtml, /پیشنهاد جدید/);
+  h.eval(`S.outboxPerson = '';`);
+
   // Search auto-expands done archive and finds archived item
   h.eval(`S.outboxTeam = ''; S.outboxQuery = 'آرشیو قدیمی'; render();`);
   const searchHtml = h.doc.getElementById('view').innerHTML;

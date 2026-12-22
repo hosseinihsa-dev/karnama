@@ -3428,21 +3428,32 @@ function outboxView(){
     return 3;
   };
 
-  // Collect team/project filter options
+  // Collect person (highest priority), team, and project filter options
+  const personOpts=new Map();
   const teamOpts=new Map();
   const projOpts=new Map();
   for(const d of outbox){
+    if(d?.toUserId){
+      const pid=String(d.toUserId);
+      const prev=personOpts.get(pid)||{id:pid,name:d.toName||'هم‌تیمی',open:0,total:0};
+      prev.total++;
+      if(d.status!=='done')prev.open++;
+      personOpts.set(pid,prev);
+    }
     if(d?.teamId)teamOpts.set(String(d.teamId),teamTitleName(d.teamName||'تیم'));
     if(d?.projectId&&d?.projectName)projOpts.set(String(d.projectId),d.projectName);
   }
+  const sortedPersons=[...personOpts.values()].sort((a,b)=>(b.open-a.open)||a.name.localeCompare(b.name,'fa'));
   const activeFilter=S.outboxFilter||'all';
   const activeQuery=String(S.outboxQuery||'').trim();
   const qNorm=norm(activeQuery);
+  const activePerson=String(S.outboxPerson||'');
   const activeTeam=String(S.outboxTeam||'');
   const activeProj=String(S.outboxProject||'');
 
   const matchesFilters=e=>{
     const list=itemsOf(e);
+    if(activePerson&&!list.some(m=>String(m.toUserId||'')===activePerson))return false;
     if(activeTeam&&!list.some(m=>String(m.teamId||'')===activeTeam))return false;
     if(activeProj&&!list.some(m=>String(m.projectId||'')===activeProj))return false;
     if(qNorm){
@@ -3479,8 +3490,13 @@ function outboxView(){
     ['in_progress','در حال انجام',counts.in_progress],
   ];
   const filterChipsHtml=chips.map(([k,lbl,cnt])=>`<button type="button" class="outbox-filter-chip ${activeFilter===k?'on':''}" data-outbox-filter="${k}">${lbl}${cnt?` (${fa(cnt)})`:''}</button>`).join('');
-  const showSelects=teamOpts.size>1||projOpts.size>0;
+  const personChipsHtml=sortedPersons.length>1?`<div class="outbox-filter-chips outbox-person-chips" id="outbox-person-chips" role="group" aria-label="فیلتر بر اساس فرد">
+    <button type="button" class="outbox-filter-chip outbox-person-chip ${!activePerson?'on':''}" data-outbox-person="">همه افراد</button>
+    ${sortedPersons.map(p=>`<button type="button" class="outbox-filter-chip outbox-person-chip ${activePerson===p.id?'on':''}" data-outbox-person="${esc(p.id)}">${esc(p.name)}${p.open?` (${fa(p.open)})`:''}</button>`).join('')}
+  </div>`:'';
+  const showSelects=sortedPersons.length>0||teamOpts.size>1||projOpts.size>0;
   const selectsHtml=showSelects?`<div class="outbox-select-row">
+    ${sortedPersons.length>0?`<select id="outbox-person-filter" aria-label="فیلتر فرد"><option value="">همه افراد</option>${sortedPersons.map(p=>`<option value="${esc(p.id)}" ${activePerson===p.id?'selected':''}>${esc(p.name)}${p.open?` (${fa(p.open)})`:''}</option>`).join('')}</select>`:''}
     ${teamOpts.size>1?`<select id="outbox-team-filter" aria-label="فیلتر تیم"><option value="">همه تیم‌ها</option>${[...teamOpts.entries()].map(([id,name])=>`<option value="${esc(id)}" ${activeTeam===id?'selected':''}>${esc(name)}</option>`).join('')}</select>`:''}
     ${projOpts.size>0?`<select id="outbox-project-filter" aria-label="فیلتر پروژه"><option value="">همه پروژه‌ها</option>${[...projOpts.entries()].map(([id,name])=>`<option value="${esc(id)}" ${activeProj===id?'selected':''}>${esc(name)}</option>`).join('')}</select>`:''}
   </div>`:'';
@@ -3600,17 +3616,18 @@ function outboxView(){
   let h=header;
   h+=`<div class="outbox-controls">
     <input type="search" id="outbox-search" class="team-input" placeholder="جست‌وجو در عنوان، هم‌تیمی، تیم یا پروژه..." value="${esc(activeQuery)}" aria-label="جست‌وجوی ارجاع‌ها">
+    ${personChipsHtml}
     <div class="outbox-filter-chips">${filterChipsHtml}</div>
     ${selectsHtml}
   </div>`;
   h+=`<div class="ghead"><b>در انتظار</b><i></i><span>${fa(pending.length)} کار</span></div>`;
-  h+=pending.length?`<div class="list">${pending.map(renderEntry).join('')}</div>`:`<div class="empty">${activeFilter!=='all'||qNorm||activeTeam||activeProj?'موردی با این فیلتر پیدا نشد.':'همه ارجاع‌ها انجام شده‌اند.'}</div>`;
+  h+=pending.length?`<div class="list">${pending.map(renderEntry).join('')}</div>`:`<div class="empty">${activeFilter!=='all'||qNorm||activePerson||activeTeam||activeProj?'موردی با این فیلتر پیدا نشد.':'همه ارجاع‌ها انجام شده‌اند.'}</div>`;
   if(done.length){
     h+=`<details class="outbox-done-archive" id="outbox-done-archive" ${doneOpen?'open':''}>
       <summary class="ghead"><b>انجام‌شده</b><i></i><span>${fa(done.length)} کار ${doneOpen?'▾':'◂'}</span></summary>
       <div class="list">${done.map(renderEntry).join('')}</div>
     </details>`;
-  }else if(activeFilter==='all'&&!qNorm&&!activeTeam&&!activeProj){
+  }else if(activeFilter==='all'&&!qNorm&&!activePerson&&!activeTeam&&!activeProj){
     h+=`<div class="ghead"><b>انجام‌شده</b><i></i><span>۰ کار</span></div><div class="empty">هنوز کار انجام‌شده‌ای نیست.</div>`;
   }
   return h;
@@ -3637,6 +3654,17 @@ function bindOutboxFilterEvents(root){
       render();
     };
   });
+  root.querySelectorAll('[data-outbox-person]').forEach(btn=>{
+    btn.onclick=()=>{
+      const next=btn.dataset.outboxPerson||'';
+      S.outboxPerson=next&&S.outboxPerson===next?'':next;
+      render();
+    };
+  });
+  const personSel=root.querySelector('#outbox-person-filter');
+  if(personSel){
+    personSel.onchange=()=>{S.outboxPerson=personSel.value||'';render()};
+  }
   const teamSel=root.querySelector('#outbox-team-filter');
   if(teamSel){
     teamSel.onchange=()=>{S.outboxTeam=teamSel.value||'';render()};

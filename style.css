@@ -474,7 +474,8 @@ button.outbox-member-pill{cursor:pointer}
 .outbox-filter-chips::-webkit-scrollbar{display:none}
 .outbox-filter-chip{flex:none;min-height:34px;padding:6px 11px;border-radius:999px;background:#16171b;border:1px solid #282a33;color:#9A9DA5;font:650 11.5px inherit;white-space:nowrap}
 .outbox-filter-chip.on{background:rgba(181,218,50,.15);border-color:rgba(181,218,50,.55);color:#D7F56B}
-.outbox-select-row{display:flex;gap:8px}
+.outbox-person-chip.on{background:rgba(127,178,232,.18);border-color:rgba(127,178,232,.6);color:#BFD8F5}
+.outbox-select-row{display:flex;gap:8px;flex-wrap:wrap}
 .outbox-select-row select{flex:1;min-width:0;min-height:38px;border-radius:11px;background:#16171b;border:1px solid #282a33;color:#D9D6CF;padding:6px 9px;font:500 11.5px inherit;color-scheme:dark}
 .outbox-overdue-chip{background:rgba(229,115,115,.14);color:#EF9A9A;border:1px solid rgba(229,115,115,.36)}
 .outbox-member-late{font-size:10.5px}
