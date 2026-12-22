@@ -3037,30 +3037,22 @@ test('editing single delegation allows adding another teammate from the same tea
           },
         };
       }
-      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+      if (url.endsWith('/team/delegations/add-members') && opts.method === 'POST') {
         const body = opts.body ? JSON.parse(opts.body) : {};
         return {
           ok: true,
           status: 201,
           async json() {
-            return {
-              delegation: {
-                id: 'out-mohammad-2',
-                teamId: 't1',
-                teamName: 'مدیریت',
-                fromUserId: 'u1',
-                fromName: 'مدیر',
-                toUserId: body.toUserId,
-                toName: 'محمد',
-                title: body.title,
-                note: body.note || '',
-                date: body.date,
-                time: body.time,
-                slot: body.slot,
-                priority: body.priority,
-                status: 'pending',
-              },
+            const batchId = body.batchId || 'batch-upgraded-1';
+            const orig = {
+              id: 'out-reza-1', batchId, teamId: 't1', teamName: 'مدیریت', fromUserId: 'u1', fromName: 'مدیر',
+              toUserId: 'u2', toName: 'رضا اسدی', title: 'جلسه هفتگی', note: '', date: '2026-12-20', time: '11:00', slot: 0, priority: 2, status: 'pending',
             };
+            const added = (body.userIds || []).map(uid => ({
+              id: 'out-mohammad-2', batchId, teamId: 't1', teamName: 'مدیریت', fromUserId: 'u1', fromName: 'مدیر',
+              toUserId: uid, toName: 'محمد', title: 'جلسه هفتگی', note: '', date: body.date, time: body.time, slot: body.slot, priority: 2, status: 'pending',
+            }));
+            return { batchId, added, delegations: [orig, ...added] };
           },
         };
       }
@@ -3084,12 +3076,14 @@ test('editing single delegation allows adding another teammate from the same tea
   h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 25));
 
-  const postReq = h.requests.find(r => r.url.endsWith('/team/delegations') && r.method === 'POST');
-  assert.ok(postReq, 'should POST new delegation for محمد');
-  assert.equal(postReq.body.toUserId, 'u3');
-  assert.equal(postReq.body.title, 'جلسه هفتگی');
+  const addReq = h.requests.find(r => r.url.endsWith('/team/delegations/add-members') && r.method === 'POST');
+  assert.ok(addReq, 'should upgrade single delegation to batch via /team/delegations/add-members');
+  assert.equal(addReq.body.delegationId, 'out-reza-1');
+  assert.deepEqual(addReq.body.userIds, ['u3']);
   assert.equal(h.eval('TEAM.outbox.length'), 2);
-  assert.ok(h.doc.getElementById('toast').textContent.includes('ارسال شد'));
+  assert.equal(h.eval('TEAM.outbox[0].batchId'), 'batch-upgraded-1');
+  assert.equal(h.eval('TEAM.outbox[1].batchId'), 'batch-upgraded-1');
+  assert.ok(h.doc.getElementById('toast').textContent.includes('اضافه شد'));
 });
 
 test('editing personal task allows delegating to teammate (move or keep self)', async () => {
@@ -3519,4 +3513,84 @@ test('cross-team meeting delegation selects teammates across multiple teams, ded
   assert.equal(mgmtPost.body.projectId, undefined, 'AI projectId must not leak to مدیریت team');
   assert.equal(h.eval('S.tasks.length'), 1, 'includeSelf should create exactly 1 personal copy');
   assert.ok(h.doc.getElementById('toast').textContent.includes('۲ تیم'));
+});
+
+test('Phase 1 outbox safety: delegationLink removes only linked undone copy, preserves done/unrelated tasks, dirty batch patch, no-op guard, and partial-failure toast', async () => {
+  let failAddMembers = false;
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }, { userId: 'u3', displayName: 'علی' }, { userId: 'u4', displayName: 'محمد' }] }],
+      teammates: [
+        { userId: 'u2', displayName: 'رضا', teamId: 't1', teamName: 'فنی' },
+        { userId: 'u3', displayName: 'علی', teamId: 't1', teamName: 'فنی' },
+        { userId: 'u4', displayName: 'محمد', teamId: 't1', teamName: 'فنی' },
+      ],
+      outbox: [
+        { id: 'b-1', batchId: 'batch-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'بررسی باگ', note: '', date: '2026-12-22', time: '10:00', slot: 0, priority: 2, status: 'pending' },
+        { id: 'b-2', batchId: 'batch-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'علی', title: 'بررسی باگ', note: '', date: '2026-12-22', time: '14:00', slot: 1, priority: 2, status: 'pending' },
+      ],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations/batch/batch-1') && opts.method === 'PATCH') {
+        const body = JSON.parse(opts.body || '{}');
+        return { ok: true, status: 200, async json() { return { batchId: 'batch-1', delegations: [
+          { id: 'b-1', batchId: 'batch-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: body.title || 'بررسی باگ', note: '', date: '2026-12-22', time: '10:00', slot: 0, priority: 2, status: 'pending' },
+          { id: 'b-2', batchId: 'batch-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'علی', title: body.title || 'بررسی باگ', note: '', date: '2026-12-22', time: '14:00', slot: 1, priority: 2, status: 'pending' },
+        ] }; } };
+      }
+      if (url.endsWith('/team/delegations/add-members') && opts.method === 'POST') {
+        if (failAddMembers) return { ok: false, status: 500, async json() { return { error: 'server_error' }; } };
+        return { ok: true, status: 201, async json() { return { batchId: 'batch-1', added: [], delegations: [] }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  // Add an UNRELATED task with the SAME title/date/time + a LINKED undone task
+  h.eval(`
+    S.tasks = [
+      { id: 10, title: 'بررسی باگ', c: 4, p: 1, s: 0, date: '2026-12-22', time: '10:00', done: false, meta: {} },
+      { id: 20, title: 'بررسی باگ', c: 4, p: 1, s: 0, date: '2026-12-22', time: '10:00', done: false, meta: { delegationLink: { kind: 'batch', id: null, batchId: 'batch-1', teamId: 't1' } } }
+    ];
+    S.tab = 10; render();
+  `);
+
+  // 1. No-op save sends ZERO PATCH requests
+  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.requests.filter(r => r.method === 'PATCH').length, 0, 'no-op edit must not PATCH');
+  assert.ok(h.doc.getElementById('toast').textContent.includes('تغییری ثبت نشد'));
+
+  // 2. Title-only edit sends ONLY { title } (must NOT send date/time/slot!) + unchecking self removes ONLY linked #20 and keeps unrelated #10!
+  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  assert.equal(h.eval('S.editOutbox.selfTaskId'), 20, 'must match linked task #20, not unrelated #10');
+  h.doc.getElementById('draft').value = 'بررسی باگ اصلی';
+  h.eval(`S.pv.title = 'بررسی باگ اصلی'; S.sheetIncludeSelf = false;`);
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+
+  const patchReq = h.requests.find(r => r.url.endsWith('/team/delegations/batch/batch-1') && r.method === 'PATCH');
+  assert.deepEqual(patchReq.body, { title: 'بررسی باگ اصلی' }, 'must send dirty-only patch without date/time/slot');
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(S.tasks.map(t => t.id))')), [10], 'must keep unrelated task #10 and delete linked undone task #20');
+
+  // 3. Partial-success failure toast must NOT be overwritten by success toast
+  failAddMembers = true;
+  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.eval(`S.editOutbox.extraRecipients = [{ userId: 'u4', displayName: 'محمد', teamId: 't1', teamName: 'فنی' }];`);
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(h.doc.getElementById('toast').textContent.includes('انجام نشد'), 'partial failure toast must stay visible, got: ' + h.doc.getElementById('toast').textContent + ' | reqs: ' + JSON.stringify(h.requests.map(r => [r.method, r.url])));
+
+  // 4. Done linked self task must NEVER be auto-deleted on uncheck
+  h.eval(`S.tasks.push({ id: 30, title: 'بررسی باگ اصلی', c: 4, p: 1, s: 0, date: '2026-12-22', time: '10:00', done: true, meta: { delegationLink: { kind: 'batch', id: null, batchId: 'batch-1', teamId: 't1' } } });`);
+  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.eval(`S.sheetIncludeSelf = false;`);
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(S.tasks.map(t => t.id))')), [10, 30], 'completed linked personal task #30 must be preserved');
+  assert.ok(h.doc.getElementById('toast').textContent.includes('حفظ شد'));
 });

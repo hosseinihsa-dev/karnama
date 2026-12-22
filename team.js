@@ -628,6 +628,17 @@ function buildLocalTeamTask(payload, team, project) {
       color: project.color || '#b8d5fa',
     };
   }
+  if (payload?.delegationLink && typeof payload.delegationLink === 'object') {
+    const dl = payload.delegationLink;
+    if (dl.batchId || dl.id) {
+      meta.delegationLink = {
+        kind: dl.batchId ? 'batch' : 'single',
+        id: dl.batchId ? null : String(dl.id),
+        batchId: dl.batchId ? String(dl.batchId) : null,
+        teamId: String(dl.teamId || team?.id || payload?.teamId || ''),
+      };
+    }
+  }
   return {
     id,
     title,
@@ -717,7 +728,15 @@ async function createTeamDelegation(payload) {
 
   let localTask = null;
   if (includeSelf && typeof S !== 'undefined' && Array.isArray(S.tasks)) {
-    localTask = buildLocalTeamTask(payload, team, project);
+    const delegationLink = created.length
+      ? {
+          kind: data.batchId ? 'batch' : 'single',
+          id: data.batchId ? null : String(created[0].id),
+          batchId: data.batchId ? String(data.batchId) : null,
+          teamId,
+        }
+      : null;
+    localTask = buildLocalTeamTask({ ...payload, delegationLink }, team, project);
     S.tasks = [...S.tasks, localTask];
     if (typeof save === 'function') save();
   }
@@ -834,6 +853,38 @@ async function deleteDelegation(delegationId) {
   if (typeof checkUnlockedPrerequisites === 'function') checkUnlockedPrerequisites({ notify: false });
   rerenderTeam();
   return data;
+}
+
+async function addMembersToDelegation({ delegationId = null, batchId = null, userIds = [], date, time, slot }) {
+  const cleanIds = [...new Set((Array.isArray(userIds) ? userIds : []).map(id => String(id || '').trim()).filter(Boolean))];
+  if (!cleanIds.length) return { batchId: batchId || null, added: [], delegations: [] };
+  const body = { userIds: cleanIds };
+  if (batchId) body.batchId = String(batchId).trim();
+  else if (delegationId) body.delegationId = String(delegationId).replace(/^del-/, '').trim();
+  if (date !== undefined) body.date = date;
+  if (time !== undefined) body.time = time;
+  if (slot !== undefined) body.slot = slot;
+  const data = await teamRequest('/team/delegations/add-members', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  const updated = Array.isArray(data.delegations) ? data.delegations : [];
+  if (updated.length) {
+    const byId = new Map(updated.map(d => [String(d.id), d]));
+    TEAM.outbox = (TEAM.outbox || []).map(item => byId.get(String(item.id)) || item);
+    for (const d of updated) {
+      if (!TEAM.outbox.some(item => String(item.id) === String(d.id))) TEAM.outbox.unshift(d);
+    }
+    saveTeam();
+    rerenderTeam();
+  }
+  return data;
+}
+
+function batchHasCustomSchedules(items) {
+  if (!Array.isArray(items) || items.length < 2) return false;
+  const keys = new Set(items.map(d => `${d?.date || ''}\0${normalizedStoredTime ? normalizedStoredTime(d?.time) || '' : (d?.time || '')}\0${Number.isInteger(d?.slot) ? d.slot : ''}`));
+  return keys.size > 1;
 }
 
 async function updateDelegationBatch(batchId, patch) {

@@ -1809,3 +1809,64 @@ test('GET/PUT /team/sync persists personal data, enforces optimistic version con
   assert.equal(left, 0);
 });
 
+test('Phase 1 worker: add-members upgrades single->batch preserving status, scoped batch PATCH keeps custom times, recipient reschedule validates date/time, and single DELETE pushes', async () => {
+  const {api, pushed} = loadWorker();
+  const lead = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر فاز۱'}})).data;
+  const reza = (await api('/team/auth', {method: 'POST', body: {displayName: 'رضا فاز۱'}})).data;
+  const ali = (await api('/team/auth', {method: 'POST', body: {displayName: 'علی فاز۱'}})).data;
+  const team = (await api('/team/teams', {method: 'POST', token: lead.token, body: {name: 'محصول'}})).data.team;
+  await api('/team/join', {method: 'POST', token: reza.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: ali.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/push', {method: 'POST', token: reza.token, body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/reza-p1', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}}});
+
+  // Create single delegation to Reza and mark in_progress
+  const single = (await api('/team/delegations', {
+    method: 'POST', token: lead.token,
+    body: {teamId: team.id, toUserId: reza.user.id, title: 'تحویل طرح', date: '2026-12-22', time: '10:00', slot: 0},
+  })).data.delegation;
+  await api(`/team/delegations/${single.id}`, {method: 'PATCH', token: reza.token, body: {status: 'in_progress'}});
+
+  // Recipient reschedule rejects malformed date/time
+  const badDate = await api(`/team/delegations/${single.id}`, {method: 'PATCH', token: reza.token, body: {rescheduleDate: 'invalid-date'}});
+  assert.equal(badDate.status, 400);
+  const badTime = await api(`/team/delegations/${single.id}`, {method: 'PATCH', token: reza.token, body: {rescheduleTime: '25:99'}});
+  assert.equal(badTime.status, 400);
+
+  // Upgrade single -> batch by adding Ali (+ duplicate Reza ignored); Reza keeps in_progress!
+  const addRes = await api('/team/delegations/add-members', {
+    method: 'POST', token: lead.token,
+    body: {delegationId: single.id, userIds: [reza.user.id, ali.user.id], date: '2026-12-22', time: '14:00', slot: 1},
+  });
+  assert.equal(addRes.status, 201);
+  assert.ok(addRes.data.batchId);
+  assert.equal(addRes.data.added.length, 1);
+  assert.equal(addRes.data.delegations.length, 2);
+  const rezaRow = addRes.data.delegations.find(d => d.toUserId === reza.user.id);
+  const aliRow = addRes.data.delegations.find(d => d.toUserId === ali.user.id);
+  assert.equal(rezaRow.status, 'in_progress', 'existing member status must be preserved');
+  assert.equal(rezaRow.time, '10:00', 'existing member time must be preserved');
+  assert.equal(aliRow.time, '14:00');
+
+  // Scoped batch PATCH: update title for all, time ONLY for Ali (Reza stays 10:00)
+  const scoped = await api(`/team/delegations/batch/${addRes.data.batchId}`, {
+    method: 'PATCH', token: lead.token,
+    body: {title: 'تحویل نهایی', date: '2026-12-23', time: '16:00', slot: 1, scheduleTargetIds: [aliRow.id]},
+  });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.data.delegations.find(d => d.id === rezaRow.id).title, 'تحویل نهایی');
+  assert.equal(scoped.data.delegations.find(d => d.id === rezaRow.id).time, '10:00');
+  assert.equal(scoped.data.delegations.find(d => d.id === aliRow.id).time, '16:00');
+
+  // Empty batch PATCH is a noop and sends no extra update push
+  const pushBefore = pushed.length;
+  const noopRes = await api(`/team/delegations/batch/${addRes.data.batchId}`, {method: 'PATCH', token: lead.token, body: {}});
+  assert.equal(noopRes.status, 200);
+  assert.equal(noopRes.data.noop, true);
+  assert.equal(pushed.length, pushBefore);
+
+  // Single DELETE sends delegation-deleted push to recipient
+  const delRes = await api(`/team/delegations/${rezaRow.id}`, {method: 'DELETE', token: lead.token});
+  assert.equal(delRes.status, 200);
+  assert.ok(pushed.some(p => p.payload.type === 'delegation-deleted' && p.payload.id === rezaRow.id));
+});
+

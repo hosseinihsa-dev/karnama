@@ -2594,80 +2594,187 @@ function saveTaskFromSheet(){
   const clearSheetDraft=()=>{dr.value='';setNoteBoxValue('',false);S.sheetRawInput='';S.sheetNoteManual=false;S.sheetTitleEdited=false;S.sheetVoiceSplitDone=false;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('')};
   if(S.editOutbox){
     const edit=S.editOutbox;
+    const init=edit.initialSnapshot||{};
     const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))
       ? TEAM.teamProjects.filter(p=>p.teamId===edit.teamId)
       : [];
     const scopedTp=teamProject&&teamProject.teamId===edit.teamId?teamProject:null;
-    const patch={
-      title:ttl,
-      note:finalNote,
-      date:g.date,
-      time:g.time||null,
-      slot:g.time&&typeof slotOfTime==='function'?slotOfTime(g.time):(Number.isInteger(g.s)?g.s:1),
-      priority:g.p,
-    };
-    if(teamProjects.length||edit.hadProject||scopedTp){
-      patch.projectId=scopedTp?.id||null;
+    const nextTime=g.time||null;
+    const nextSlot=nextTime&&typeof slotOfTime==='function'?slotOfTime(nextTime):(Number.isInteger(g.s)?g.s:1);
+    const nextProjectId=scopedTp?.id||null;
+
+    // Build dirty-only patch so unchanged fields never overwrite custom per-member schedules
+    const patch={};
+    if(ttl!==(init.title??''))patch.title=ttl;
+    if(finalNote!==(init.note??''))patch.note=finalNote;
+    const scheduleChanged=g.date!==(init.date??null)||nextTime!==(init.time??null);
+    if(g.date!==(init.date??null))patch.date=g.date;
+    if(nextTime!==(init.time??null)){
+      patch.time=nextTime;
+      patch.slot=nextSlot;
+    }else if(nextSlot!==(init.slot??nextSlot)&&g.date!==(init.date??null)){
+      patch.slot=nextSlot;
     }
+    if(g.p!==(init.priority??g.p))patch.priority=g.p;
+    if((teamProjects.length||edit.hadProject||scopedTp)&&nextProjectId!==(init.projectId??null)){
+      patch.projectId=nextProjectId;
+    }
+    const hasPatchChanges=Object.keys(patch).length>0;
     const wantSelf=Boolean(S.sheetIncludeSelf);
+    const selfChanged=wantSelf!==Boolean(edit.hadSelf);
     const extraRecipients=Array.isArray(edit.extraRecipients)?edit.extraRecipients.filter(r=>r?.userId&&r?.teamId):[];
-    const saveOp=edit.kind==='batch'
-      ? (typeof updateDelegationBatch==='function'?updateDelegationBatch(edit.batchId,patch):null)
-      : (typeof updateDelegation==='function'?updateDelegation(edit.id,patch):null);
-    if(!saveOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
+
+    // Guard against no-op edits (no request, no push notifications)
+    if(!hasPatchChanges&&!extraRecipients.length&&!selfChanged){
+      S.editOutbox=null;
+      resetSheetAssigneeState(false);
+      closeSheet();S.pv=null;S.sheetTeamProject=null;clearSheetDraft();render();
+      toast('تغییری ثبت نشد.',2400);
+      return;
+    }
+
+    // If editing a batch schedule where members diverge, ask whether to keep custom times
+    if(edit.kind==='batch'&&scheduleChanged&&!edit.scheduleScope&&typeof batchHasCustomSchedules==='function'&&batchHasCustomSchedules(edit.batchItems)){
+      const commonKey=edit.commonScheduleKey||'';
+      const commonIds=(edit.batchItems||[]).filter(m=>m.scheduleKey===commonKey).map(m=>String(m.id));
+      pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+      pkbx.innerHTML=`<div class="clarify-kicker">زمان‌بندی اختصاصی</div>
+        <h4>زمان بعضی اعضا متفاوت است</h4>
+        <div class="clarify-note">تغییر زمان روی چه کسانی اعمال شود؟</div>
+        <div class="delegated-actions">
+          <button type="button" class="op on" id="batch-scope-common">فقط اعضای با زمان مشترک (${fa(commonIds.length)} نفر)</button>
+          <button type="button" class="op" id="batch-scope-all">همه اعضا حتی زمان اختصاصی (${fa((edit.batchItems||[]).length)} نفر)</button>
+        </div>`;
+      pkbx.querySelector('#batch-scope-common').onclick=()=>{
+        edit.scheduleScope='common';
+        edit.scheduleTargetIds=commonIds;
+        pk.classList.remove('show');
+        sb.click();
+      };
+      pkbx.querySelector('#batch-scope-all').onclick=()=>{
+        edit.scheduleScope='all';
+        edit.scheduleTargetIds=null;
+        pk.classList.remove('show');
+        sb.click();
+      };
+      pk.classList.add('show');
+      return;
+    }
+
+    if(edit.kind==='batch'&&scheduleChanged&&Array.isArray(edit.scheduleTargetIds)){
+      patch.scheduleTargetIds=edit.scheduleTargetIds;
+    }
+
+    const saveOp=hasPatchChanges
+      ? (edit.kind==='batch'
+          ? (typeof updateDelegationBatch==='function'?updateDelegationBatch(edit.batchId,patch):null)
+          : (typeof updateDelegation==='function'?updateDelegation(edit.id,patch):null))
+      : Promise.resolve(null);
+    if(hasPatchChanges&&!saveOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
     sb.disabled=true;
     return Promise.resolve(saveOp).then(async()=>{
       let addedCount=0;
-      if(extraRecipients.length&&typeof createTeamDelegation==='function'){
+      let addFailed=false;
+      let upgradedBatchId=edit.kind==='batch'?edit.batchId:null;
+      const sameTeamExtras=extraRecipients.filter(r=>String(r.teamId)===String(edit.teamId));
+      const otherTeamExtras=extraRecipients.filter(r=>String(r.teamId)!==String(edit.teamId));
+
+      if(sameTeamExtras.length){
         try{
-          const multiRes=await sendDelegationsAcrossTeams(extraRecipients,{
-            includeSelf:false,
-            teamProject:scopedTp,
-            title:ttl,
-            note:finalNote,
-            date:g.date,
-            time:g.time||null,
-            slot:patch.slot,
-            priority:g.p,
-          });
-          addedCount=multiRes.userCount;
+          if(typeof addMembersToDelegation==='function'){
+            const res=await addMembersToDelegation({
+              delegationId:edit.id,
+              batchId:edit.batchId,
+              userIds:sameTeamExtras.map(r=>r.userId),
+              date:g.date,
+              time:nextTime,
+              slot:nextSlot,
+            });
+            addedCount+=Array.isArray(res?.added)?res.added.length:0;
+            if(res?.batchId)upgradedBatchId=res.batchId;
+          }else if(typeof createTeamDelegation==='function'){
+            const multiRes=await sendDelegationsAcrossTeams(sameTeamExtras,{
+              includeSelf:false,teamProject:scopedTp,title:ttl,note:finalNote,date:g.date,time:nextTime,slot:nextSlot,priority:g.p,
+            });
+            addedCount+=multiRes.userCount;
+          }
         }catch{
-          toast('ویرایش ذخیره شد، اما ارسال برای هم‌تیمی‌های جدید انجام نشد.',4500);
+          addFailed=true;
         }
       }
+      if(otherTeamExtras.length&&typeof createTeamDelegation==='function'){
+        try{
+          const multiRes=await sendDelegationsAcrossTeams(otherTeamExtras,{
+            includeSelf:false,teamProject:scopedTp,title:ttl,note:finalNote,date:g.date,time:nextTime,slot:nextSlot,priority:g.p,
+          });
+          addedCount+=multiRes.userCount;
+        }catch{
+          addFailed=true;
+        }
+      }
+
       let addedSelf=false;
-      if(wantSelf&&Array.isArray(S.tasks)){
+      let removedSelf=false;
+      let keptDoneSelf=false;
+      const delegationLink={
+        kind:upgradedBatchId?'batch':'single',
+        id:upgradedBatchId?null:String(edit.id||''),
+        batchId:upgradedBatchId?String(upgradedBatchId):null,
+        teamId:String(edit.teamId||''),
+      };
+      if(Array.isArray(S.tasks)){
         const existingSelf=edit.selfTaskId!=null?S.tasks.find(t=>String(t.id)===String(edit.selfTaskId)):null;
-        if(existingSelf){
-          existingSelf.title=ttl;
-          existingSelf.note=finalNote;
-          existingSelf.date=g.date;
-          existingSelf.time=g.time||null;
-          existingSelf.s=patch.slot;
-          existingSelf.p=g.p;
-          existingSelf.meta=Object.assign({},existingSelf.meta||{},{domain:'work'});
-          if(scopedTp)existingSelf.meta.teamProject=scopedTp;
-          else delete existingSelf.meta.teamProject;
-          if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(existingSelf.id);
-          if(typeof save==='function')save();
-        }else if(typeof buildLocalTeamTask==='function'){
-          const teamObj=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams)?TEAM.teams.find(tm=>tm.id===edit.teamId):null)||{id:edit.teamId,name:edit.teamName||'تیم'};
-          const localTask=buildLocalTeamTask({teamId:edit.teamId,title:ttl,note:finalNote,date:g.date,time:g.time||null,slot:patch.slot,priority:g.p},teamObj,scopedTp);
-          if(!duplicateOf(localTask)){
-            S.tasks=[...S.tasks,localTask];
+        if(wantSelf){
+          if(existingSelf){
+            existingSelf.title=ttl;
+            existingSelf.note=finalNote;
+            existingSelf.date=g.date;
+            existingSelf.time=nextTime;
+            existingSelf.s=nextSlot;
+            existingSelf.p=g.p;
+            existingSelf.meta=Object.assign({},existingSelf.meta||{},{domain:'work',delegationLink});
+            if(scopedTp)existingSelf.meta.teamProject=scopedTp;
+            else delete existingSelf.meta.teamProject;
+            if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(existingSelf.id);
             if(typeof save==='function')save();
-            addedSelf=true;
+          }else if(typeof buildLocalTeamTask==='function'){
+            const teamObj=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teams)?TEAM.teams.find(tm=>tm.id===edit.teamId):null)||{id:edit.teamId,name:edit.teamName||'تیم'};
+            const localTask=buildLocalTeamTask({teamId:edit.teamId,title:ttl,note:finalNote,date:g.date,time:nextTime,slot:nextSlot,priority:g.p,delegationLink},teamObj,scopedTp);
+            if(!duplicateOf(localTask)){
+              S.tasks=[...S.tasks,localTask];
+              if(typeof save==='function')save();
+              addedSelf=true;
+            }
+          }
+        }else if(existingSelf&&edit.selfTaskLinked){
+          // Safe removal ONLY when linked by stable delegationLink ID and never delete completed records
+          if(existingSelf.done){
+            keptDoneSelf=true;
+          }else{
+            S.tasks=S.tasks.filter(t=>String(t.id)!==String(existingSelf.id));
+            if(typeof schedulePersonalCalendarSync==='function')schedulePersonalCalendarSync(existingSelf.id);
+            if(typeof save==='function')save();
+            removedSelf=true;
           }
         }
       }
+
       sb.disabled=false;
       S.editOutbox=null;
       resetSheetAssigneeState(false);
       closeSheet();S.pv=null;S.sheetTeamProject=null;clearSheetDraft();render();
-      if(addedCount&&addedSelf){
+
+      if(addFailed){
+        const baseMsg=hasPatchChanges?'تغییرات اصلی ذخیره شد، ':'';
+        toast(baseMsg+'اما افزودن هم‌تیمی جدید انجام نشد؛ اتصال را بررسی کن و دوباره تلاش کن.',5000);
+      }else if(keptDoneSelf){
+        toast('ارجاع به‌روزرسانی شد؛ کپی شخصی انجام‌شده شما حفظ شد.',4200);
+      }else if(removedSelf){
+        toast('ارجاع به‌روزرسانی شد و کپی شخصی شما حذف شد.',3600);
+      }else if(addedCount&&addedSelf){
         toast(`ارجاع به‌روزرسانی شد و برای ${fa(addedCount)} نفر جدید و خودت هم ثبت شد.`,3600);
       }else if(addedCount){
-        toast(`ارجاع به‌روزرسانی شد و برای ${fa(addedCount)} هم‌تیمی جدید هم ارسال شد.`,3600);
+        toast(hasPatchChanges?`ارجاع به‌روزرسانی شد و ${fa(addedCount)} هم‌تیمی جدید اضافه شد.`:`${fa(addedCount)} هم‌تیمی جدید به ارجاع اضافه شد.`,3600);
       }else if(addedSelf){
         toast((edit.kind==='batch'?'ارجاع گروهی به‌روزرسانی شد':'ارجاع به‌روزرسانی شد')+' و به کارهای خودت هم اضافه شد.',3400);
       }else{
@@ -3478,21 +3585,30 @@ function openOutboxTargetPicker(){
   pk.classList.add('show');
 }
 
-function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,existingRecipientIds=null}){
+function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,existingRecipientIds=null,batchItems=null}){
   if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   S.edit=null;
   const sampleTime=sample.time||null;
   const sampleDate=sample.date||TODAY();
-  const sampleNormTitle=norm(sample.title||'');
-  const matchingSelfTask=(Array.isArray(S.tasks)?S.tasks:[]).find(t=>
-    t&&!t.rep&&taskSpace(t)==='work'
-    &&norm(t.title)===sampleNormTitle
-    &&t.date===sampleDate
-    &&normalizedStoredTime(t.time)===normalizedStoredTime(sampleTime)
-  )||null;
+  const sampleSlot=Number.isInteger(sample.slot)?sample.slot:(sampleTime&&typeof slotOfTime==='function'?slotOfTime(sampleTime):1);
+  const existingNote=(sample.note&&sample.note!==sample.title)?sample.note:'';
+  const samplePri=toClientPriority(sample.priority);
+  const allTasks=Array.isArray(S.tasks)?S.tasks:[];
+  // Match personal copy strictly by stable delegationLink ID first (never auto-delete unlinked legacy tasks!)
+  const linkedSelfTask=allTasks.find(t=>{
+    const dl=t?.meta?.delegationLink;
+    if(!dl||typeof dl!=='object')return false;
+    if(kind==='batch'&&batchId)return dl.batchId&&String(dl.batchId)===String(batchId);
+    if(kind==='single'&&id)return dl.id&&String(dl.id)===String(id);
+    return false;
+  })||null;
   const initExisting=Array.isArray(existingRecipientIds)&&existingRecipientIds.length
     ? existingRecipientIds.map(String)
     : (sample.toUserId?[String(sample.toUserId)]:[]);
+  const normSchedKey=d=>`${d?.date||''}\0${normalizedStoredTime(d?.time)||''}\0${Number.isInteger(d?.slot)?d.slot:''}`;
+  const mappedBatchItems=Array.isArray(batchItems)
+    ? batchItems.map(m=>({id:String(m.id),date:m.date||null,time:m.time||null,slot:Number.isInteger(m.slot)?m.slot:null,scheduleKey:normSchedKey(m)}))
+    : [];
   S.editOutbox={
     kind,
     id:id?String(id):null,
@@ -3502,9 +3618,24 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,e
     toName:sample.toName||'',
     count,
     hadProject:Boolean(sample.projectId),
-    selfTaskId:matchingSelfTask?matchingSelfTask.id:null,
+    hadSelf:Boolean(linkedSelfTask),
+    selfTaskId:linkedSelfTask?linkedSelfTask.id:null,
+    selfTaskLinked:Boolean(linkedSelfTask),
     existingRecipientIds:initExisting,
     extraRecipients:[],
+    batchItems:mappedBatchItems,
+    commonScheduleKey:normSchedKey({date:sampleDate,time:sampleTime,slot:sampleSlot}),
+    scheduleScope:null,
+    scheduleTargetIds:null,
+    initialSnapshot:{
+      title:sample.title||'',
+      note:existingNote,
+      date:sampleDate,
+      time:sampleTime,
+      slot:sampleSlot,
+      priority:samplePri,
+      projectId:sample.projectId||null,
+    },
   };
   S.sheetProject='';
   const teamProjects=(typeof TEAM!=='undefined'&&Array.isArray(TEAM.teamProjects))?TEAM.teamProjects:[];
@@ -3514,10 +3645,9 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,e
   S.sheetTeamProject=matchedTp;
   S.sheetProjectManual=true;
   resetSheetAssigneeState(true);
-  S.sheetIncludeSelf=Boolean(matchingSelfTask);
-  S.sheetIncludeSelfManual=Boolean(matchingSelfTask);
+  S.sheetIncludeSelf=Boolean(linkedSelfTask);
+  S.sheetIncludeSelfManual=Boolean(linkedSelfTask);
   S.sheetRawInput='';
-  const existingNote=(sample.note&&sample.note!==sample.title)?sample.note:'';
   S.sheetNoteManual=Boolean(existingNote);
   S.sheetTitleEdited=false;
   S.sheetVoiceSplitDone=true;
@@ -3531,17 +3661,15 @@ function openOutboxEditSheet({kind,id=null,batchId=null,heading,sample,count=0,e
   shDel.style.display='block';
   dr.value=sample.title||'';
   setNoteBoxValue(existingNote,false);
-  const time=sample.time||null;
-  const slot=Number.isInteger(sample.slot)?sample.slot:(time&&typeof slotOfTime==='function'?slotOfTime(time):1);
   S.pv={
     c:4,
-    s:slot,
-    p:toClientPriority(sample.priority),
+    s:sampleSlot,
+    p:samplePri,
     rep:null,
     every:null,
     until:null,
-    date:sample.date||TODAY(),
-    time,
+    date:sampleDate,
+    time:sampleTime,
     title:sample.title||'',
     titleManual:true,
     touched:true,
@@ -3575,6 +3703,7 @@ function openOutboxBatchEditPicker(batchId){
     sample:{...items[0],date:common.date,time:common.time,slot:common.slot},
     count:items.length,
     existingRecipientIds:items.map(i=>i.toUserId).filter(Boolean),
+    batchItems:items,
   });
 }
 

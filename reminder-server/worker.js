@@ -1075,11 +1075,49 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
     }
   }
 
-  patch.sets.push('updated_at = ?');
-  patch.binds.push(now, batchId);
-
-  await db.prepare(`UPDATE delegated_tasks SET ${patch.sets.join(', ')} WHERE batch_id = ?`)
-    .bind(...patch.binds).run();
+  // Optional scheduleTargetIds: apply date/time/slot changes ONLY to matching members
+  const hasScheduleScope = Array.isArray(body.scheduleTargetIds);
+  if (!hasScheduleScope) {
+    if (!patch.sets.length) {
+      return json({batchId, delegations: rows.map(formatDelegation), noop: true});
+    }
+    patch.sets.push('updated_at = ?');
+    patch.binds.push(now, batchId);
+    await db.prepare(`UPDATE delegated_tasks SET ${patch.sets.join(', ')} WHERE batch_id = ?`)
+      .bind(...patch.binds).run();
+  } else {
+    const allowedIds = new Set(rows.map(r => String(r.id)));
+    const targetIds = [...new Set(body.scheduleTargetIds.map(String).filter(id => allowedIds.has(id)))];
+    const commonSets = [];
+    const commonBinds = [];
+    const schedSets = [];
+    const schedBinds = [];
+    for (let i = 0; i < patch.sets.length; i++) {
+      const s = patch.sets[i];
+      if (/^(?:date|time|slot)\s*=/.test(s)) {
+        schedSets.push(s);
+        schedBinds.push(patch.binds[i]);
+      } else {
+        commonSets.push(s);
+        commonBinds.push(patch.binds[i]);
+      }
+    }
+    if (!commonSets.length && (!schedSets.length || !targetIds.length)) {
+      return json({batchId, delegations: rows.map(formatDelegation), noop: true});
+    }
+    if (commonSets.length) {
+      commonSets.push('updated_at = ?');
+      commonBinds.push(now, batchId);
+      await db.prepare(`UPDATE delegated_tasks SET ${commonSets.join(', ')} WHERE batch_id = ?`)
+        .bind(...commonBinds).run();
+    }
+    if (schedSets.length && targetIds.length) {
+      const placeholders = targetIds.map(() => '?').join(', ');
+      schedSets.push('updated_at = ?');
+      await db.prepare(`UPDATE delegated_tasks SET ${schedSets.join(', ')} WHERE batch_id = ? AND id IN (${placeholders})`)
+        .bind(...schedBinds, now, batchId, ...targetIds).run();
+    }
+  }
 
   const delegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
   await Promise.allSettled(delegations.map(d => pushToUserDevices(db, env, [d.toUserId], {
@@ -1095,6 +1133,93 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
   return json({batchId, delegations});
 }
 
+async function handleDelegationAddMembers(request, db, env, user) {
+  if (request.method !== 'POST') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const rawBatchId = typeof body.batchId === 'string' && body.batchId.trim() ? body.batchId.trim() : null;
+  const rawDelId = typeof body.delegationId === 'string' && body.delegationId.trim() ? body.delegationId.trim() : null;
+  if (!rawBatchId && !rawDelId) return json({error: 'missing_target'}, 400);
+
+  let rows = rawBatchId ? await getDelegationsByBatchId(db, rawBatchId) : [];
+  if (!rows.length && rawDelId) {
+    const single = await getDelegationById(db, rawDelId);
+    if (single) {
+      rows = single.batch_id ? await getDelegationsByBatchId(db, single.batch_id) : [single];
+    }
+  }
+  if (!rows.length) return json({error: 'not_found'}, 404);
+  if (!rows.every(r => r.from_user_id === user.id)) return json({error: 'forbidden'}, 403);
+
+  const lead = rows[0];
+  const teamId = lead.team_id;
+  const memberCheck = await db.prepare('SELECT user_id FROM team_members WHERE team_id = ?').bind(teamId).all();
+  const teamMemberIds = new Set((memberCheck.results || []).map(r => String(r.user_id)));
+  if (!teamMemberIds.has(String(user.id))) return json({error: 'forbidden'}, 403);
+
+  const existingRecipientIds = new Set(rows.map(r => String(r.to_user_id)));
+  const requestedIds = Array.isArray(body.userIds)
+    ? [...new Set(body.userIds.map(id => String(id || '').trim()).filter(Boolean))]
+    : [];
+  if (!requestedIds.length) return json({error: 'invalid_recipients'}, 400);
+
+  const toAdd = [];
+  for (const uid of requestedIds) {
+    if (uid === String(user.id)) continue;
+    if (!teamMemberIds.has(uid)) return json({error: 'recipient_not_in_team'}, 400);
+    if (!existingRecipientIds.has(uid)) toAdd.push(uid);
+  }
+  if (!toAdd.length) {
+    return json({
+      batchId: lead.batch_id || null,
+      added: [],
+      delegations: rows.map(formatDelegation),
+    });
+  }
+
+  const now = new Date().toISOString();
+  const batchId = lead.batch_id || crypto.randomUUID();
+  if (!lead.batch_id) {
+    // Upgrade single delegation into batch without altering its status/history/schedule
+    await db.prepare('UPDATE delegated_tasks SET batch_id = ?, updated_at = ? WHERE id = ?')
+      .bind(batchId, now, lead.id).run();
+  }
+
+  const schedDate = body.date !== undefined ? (parseValidDate(body.date).value ?? null) : lead.date;
+  const schedTime = body.time !== undefined ? (parseValidTime(body.time).value ?? null) : lead.time;
+  const schedSlot = Number.isInteger(body.slot) ? body.slot : lead.slot;
+  const addedIds = [];
+  for (const recipientId of toAdd) {
+    const id = crypto.randomUUID();
+    addedIds.push(id);
+    await db.prepare(
+      `INSERT INTO delegated_tasks
+       (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).bind(
+      id, teamId, batchId, user.id, recipientId,
+      lead.project_id, lead.project_name, lead.project_color,
+      lead.title, lead.note, schedDate, schedTime, schedSlot, lead.priority, now, now
+    ).run();
+  }
+
+  const allDelegations = (await getDelegationsByBatchId(db, batchId)).map(formatDelegation);
+  const addedSet = new Set(addedIds);
+  const addedDelegations = allDelegations.filter(d => addedSet.has(String(d.id)));
+  await Promise.allSettled(addedDelegations.map(d => pushToUserDevices(db, env, [d.toUserId], {
+    type: 'delegation',
+    id: d.id,
+    batchId,
+    fromName: d.fromName,
+    toName: d.toName,
+    title: d.title,
+    teamName: d.teamName,
+  })));
+  await syncDelegationsToGoogleCalendar(db, env, addedDelegations);
+  return json({batchId, added: addedDelegations, delegations: allDelegations}, 201);
+}
+
 async function handleDelegationItem(request, db, env, user, delegationId) {
   const existing = await getDelegationById(db, delegationId);
   if (!existing) return json({error: 'not_found'}, 404);
@@ -1106,6 +1231,15 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   if (request.method === 'DELETE') {
     if (!isSender) return json({error: 'forbidden'}, 403);
     await db.prepare('DELETE FROM delegated_tasks WHERE id = ?').bind(delegationId).run();
+    await pushToUserDevices(db, env, [existing.to_user_id], {
+      type: 'delegation-deleted',
+      id: existing.id,
+      batchId: existing.batch_id || null,
+      fromName: existing.from_name,
+      toName: existing.to_name,
+      title: existing.title,
+      teamName: existing.team_name,
+    }).catch(() => {});
     await deleteDelegationCalendarEvent(db, env, existing.to_user_id, delegationId);
     return json({ok: true, id: delegationId});
   }
@@ -1152,10 +1286,18 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     let nextReschedAt = existing.reschedule_at;
     let rescheduleSubmitted = false;
     if (hasReschedule) {
-      const candDate = typeof body.rescheduleDate === 'string' && body.rescheduleDate.trim()
-        ? body.rescheduleDate.trim().slice(0, 32) : null;
-      const candTime = typeof body.rescheduleTime === 'string' && body.rescheduleTime.trim()
-        ? body.rescheduleTime.trim().slice(0, 16) : null;
+      let candDate = null;
+      if (body.rescheduleDate !== undefined && body.rescheduleDate !== null && String(body.rescheduleDate).trim() !== '') {
+        const pd = parseValidDate(body.rescheduleDate);
+        if (!pd.ok) return json({error: 'invalid_date'}, 400);
+        candDate = pd.value;
+      }
+      let candTime = null;
+      if (body.rescheduleTime !== undefined && body.rescheduleTime !== null && String(body.rescheduleTime).trim() !== '') {
+        const pt = parseValidTime(body.rescheduleTime);
+        if (!pt.ok) return json({error: 'invalid_time'}, 400);
+        candTime = pt.value;
+      }
       const candNote = typeof body.rescheduleNote === 'string' && body.rescheduleNote.trim()
         ? body.rescheduleNote.trim().slice(0, 500) : null;
       if (!candDate && !candTime && !candNote) {
@@ -1411,6 +1553,7 @@ async function handleTeamRequest(request, env, path) {
   if (path === '/team/join') return handleTeamJoin(request, db, env, user);
   if (path === '/team/push') return handleTeamPush(request, db, user, tokenHash);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
+  if (path === '/team/delegations/add-members') return handleDelegationAddMembers(request, db, env, user);
 
   const batchMatch = /^\/team\/delegations\/batch\/([^/]+)$/.exec(path);
   if (batchMatch) {
