@@ -1334,7 +1334,7 @@ function updatePv(){
               : 'برای خودم';
     const assigneeClass=(selectedAssignees.length||S.sheetAssigneeTeam)?'c-inf sheet-assignee-on':((ambNames.length||ambTeams.length)?'c-rem sheet-assignee-ambiguous':'c-nu');
     assigneeChip=`<button type="button" class="chip ${assigneeClass}" data-f="assignee">${scheduleIcon('M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8')}<span>${assigneeLabel}</span></button>`;
-    if(S.sheetAssigneeTeam||selectedAssignees.length>1||(S.edit&&selectedAssignees.length===1)){
+    if(S.sheetAssigneeTeam||selectedAssignees.length>=1){
       includeSelfChip=`<button type="button" class="chip ${S.sheetIncludeSelf?'c-inf sheet-assignee-on':'c-nu'}" data-f="includeSelf" aria-pressed="${Boolean(S.sheetIncludeSelf)}"><span>${S.sheetIncludeSelf?'✓ خودم هم هستم':'خودم هم هستم'}</span></button>`;
     }
   }else if(isEditingOutbox){
@@ -2165,15 +2165,16 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
   const list=ambList||teammates;
   const showFullPicker=!ambList;
   let draft=showFullPicker?[...selectedSheetAssignees()]:[];
+  let draftSelf=Boolean(S.sheetIncludeSelf);
+  const myName=String((typeof TEAM!=='undefined'&&TEAM?.user?.displayName)||'').trim();
   const isChecked=c=>draft.some(d=>String(d.userId)===String(c.userId));
   const draftTeamCount=()=>new Set(draft.map(d=>String(d.teamId||'')).filter(Boolean)).size;
-  const confirmLabel=()=>!draft.length
-    ? 'تأیید (برای خودم)'
-    : draft.length===1
-      ? `تأیید (${esc(draft[0].displayName)})`
-      : draftTeamCount()>1
-        ? `تأیید (${fa(draft.length)} نفر · ${fa(draftTeamCount())} تیم)`
-        : `تأیید (${fa(draft.length)} نفر)`;
+  const confirmLabel=()=>{
+    if(!draft.length)return 'تأیید (برای خودم)';
+    if(draft.length===1)return draftSelf?`تأیید (${esc(draft[0].displayName)} و خودم)`:`تأیید (${esc(draft[0].displayName)})`;
+    const teamSuffix=draftTeamCount()>1?` · ${fa(draftTeamCount())} تیم`:'';
+    return draftSelf?`تأیید (${fa(draft.length)} نفر و خودم${teamSuffix})`:`تأیید (${fa(draft.length)} نفر${teamSuffix})`;
+  };
   const title=ambList?'کدام هم‌تیمی؟':'سپردن کار به چه کسی؟';
   let h=`<h4>${title}</h4>`;
   if(showFullPicker){
@@ -2190,7 +2191,11 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     h+='<p class="clarify-note">هنوز هم‌تیمی‌ای در تیم‌های شما نیست. برای ساخت تیم یا پیوستن به تیم، بخش «تیم‌ها» را باز کن.</p>';
     h+='<button class="op" id="assignee-go-teams">باز کردن بخش تیم‌ها</button>';
   }else if(list.length){
-    if(showFullPicker)h+=`<div class="assignee-group-label">هم‌تیمی‌ها (برای چند نفر علامت بزن)</div>`;
+    if(showFullPicker){
+      h+=`<div class="assignee-group-label">هم‌تیمی‌ها (برای چند نفر علامت بزن)</div>`;
+      const selfLabel=myName?`خودم (${esc(myName)})`:'خودم';
+      h+=`<button type="button" class="op ${draftSelf?'on':''}" id="assignee-self-check" aria-pressed="${draftSelf}"><span class="assignee-check" aria-hidden="true">${draftSelf?'✓':''}</span><span>${selfLabel}</span><small style="color:#858891;margin-inline-start:auto">من</small></button>`;
+    }
     h+=list.map((c,i)=>{
       const active=showFullPicker?isChecked(c):(S.sheetAssignee&&S.sheetAssignee.userId===c.userId&&S.sheetAssignee.teamId===c.teamId);
       const checkMark=showFullPicker?`<span class="assignee-check" aria-hidden="true">${active?'✓':''}</span>`:'';
@@ -2204,6 +2209,13 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
   }
   pkbx.innerHTML=h;
   const syncFullPickerRows=()=>{
+    const selfChk=pkbx.querySelector('#assignee-self-check');
+    if(selfChk){
+      selfChk.classList.toggle('on',draftSelf);
+      selfChk.setAttribute('aria-pressed',String(draftSelf));
+      const sBox=selfChk.querySelector('.assignee-check');
+      if(sBox)sBox.textContent=draftSelf?'✓':'';
+    }
     pkbx.querySelectorAll('[data-assignee-idx]').forEach(b=>{
       const item=list[+b.dataset.assigneeIdx];
       const on=Boolean(item&&isChecked(item));
@@ -2214,6 +2226,11 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     });
     const confirmBtn=pkbx.querySelector('#assignee-confirm');
     if(confirmBtn)confirmBtn.innerHTML=confirmLabel();
+  };
+  const selfChkBtn=pkbx.querySelector('#assignee-self-check');
+  if(selfChkBtn)selfChkBtn.onclick=()=>{
+    draftSelf=!draftSelf;
+    syncFullPickerRows();
   };
   pkbx.querySelectorAll('[data-assignee-team-idx]').forEach(b=>b.onclick=()=>{
     const picked=teams[+b.dataset.assigneeTeamIdx];
@@ -2280,12 +2297,12 @@ function chooseSheetAssignee(candidates=null,onPicked=null){
     if(draft.length===1){
       S.sheetAssignee=draft[0];
       S.sheetAssignees=[draft[0]];
-      S.sheetIncludeSelf=false;
-      S.sheetIncludeSelfManual=false;
     }else{
       S.sheetAssignee=null;
       S.sheetAssignees=[...draft];
     }
+    S.sheetIncludeSelf=draftSelf;
+    S.sheetIncludeSelfManual=draftSelf;
     pk.classList.remove('show');
     updatePv();
     if(typeof onPicked==='function')onPicked(draft.length===1?draft[0]:draft);
@@ -2980,9 +2997,46 @@ function saveTaskFromSheet(){
     });
   }
   if(selectedAssignees.length===1){
-    if(typeof createDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
     const assignee=selectedAssignees[0];
+    const includeSelf=Boolean(S.sheetIncludeSelf);
     const scopedTp=teamProject&&teamProject.teamId===assignee.teamId?teamProject:null;
+    if(includeSelf&&typeof createTeamDelegation==='function'){
+      sb.disabled=true;
+      return Promise.resolve(createTeamDelegation({
+        teamId:assignee.teamId,
+        userIds:[assignee.userId],
+        projectId:scopedTp?.id||null,
+        teamProject:scopedTp,
+        includeSelf:true,
+        title:ttl,
+        note:finalNote,
+        date:g.date,
+        time:g.time||null,
+        slot:g.s,
+        priority:g.p,
+        c:g.c,
+      })).then(res=>{
+        sb.disabled=false;
+        S.onboardingGuide=null;
+        const del=res?.delegation||null;
+        if(parentForPrereq&&del?.id&&typeof addTaskPrerequisite==='function'){
+          addTaskPrerequisite(parentForPrereq,{kind:'outbox',id:del.id,title:ttl,toName:del.toName||assignee.displayName});
+        }
+        if(parentForPrereq&&res?.localTask?.id&&typeof addTaskPrerequisite==='function'){
+          setExplicitTaskPriority(res.localTask,'پیش‌نیاز کار «'+(parentTaskObj?.title||'')+'»');
+          addTaskPrerequisite(parentForPrereq,{kind:'task',id:res.localTask.id,title:ttl});
+        }
+        closeSheet();S.day=g.date;S.pv=null;resetSheetAssigneeState(false);S.sheetTeamProject=null;clearSheetDraft();render();
+        toast(`کار برای ${assignee.displayName} و خودت ثبت شد.`,3500);
+      }).catch(err=>{
+        sb.disabled=false;
+        const msg=err?.message==='team_unavailable_file_protocol'
+          ?'ارجاع تیمی روی فایل محلی در دسترس نیست؛ از نسخه وب استفاده کن.'
+          :'ارسال کار به هم‌تیمی انجام نشد؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن.';
+        toast(msg,4500);
+      });
+    }
+    if(typeof createDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
     sb.disabled=true;
     return Promise.resolve(createDelegation({
       teamId:assignee.teamId,

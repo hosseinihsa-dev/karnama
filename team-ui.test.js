@@ -3756,3 +3756,42 @@ test('Phase 4 outbox UX: nudge single/batch, cooldown state, lastNudgedAt displa
   assert.deepEqual(nudgeReq.body, { delegationId: 'n-1' });
   assert.ok(h.eval("TEAM.outbox.find(d => d.id === 'n-1').lastNudgedAt"));
 });
+
+test('assignee picker includes self checkbox so user can assign a task to themselves + 1 teammate', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'یحیی' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'مدیریت', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'یحیی' }, { userId: 'u2', displayName: 'رضا' }] }],
+      teammates: [{ userId: 'u2', displayName: 'رضا', teamId: 't1', teamName: 'مدیریت' }],
+      outbox: [],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body || '{}');
+        return { ok: true, status: 201, async json() { return { delegation: { id: 'd-self-1', teamId: 't1', teamName: 'مدیریت', fromUserId: 'u1', fromName: 'یحیی', toUserId: body.toUserId, toName: 'رضا', title: body.title, date: body.date, priority: 2, status: 'pending' } }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.space = 'work'; openSheet();`);
+  h.doc.getElementById('draft').value = 'جلسه برنامه ریزی';
+  h.eval(`S.pv.title = 'جلسه برنامه ریزی'; S.pv.titleManual = true; updatePv();`);
+  h.doc.querySelector('#pvchips [data-f="assignee"]').click();
+  const pick = h.doc.getElementById('pick');
+  assert.match(pick.querySelector('.bx').innerHTML, /خودم \(یحیی\)/);
+  pick.querySelector('#assignee-self-check').click();
+  pick.querySelector('[data-assignee-idx="0"]').click();
+  assert.match(pick.querySelector('#assignee-confirm').textContent, /رضا و خودم/);
+  pick.querySelector('#assignee-confirm').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  assert.equal(h.eval('S.sheetAssignee.userId'), 'u2');
+
+  h.doc.getElementById('submit').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(h.requests.some(r => r.url.endsWith('/team/delegations') && r.method === 'POST' && r.body.toUserId === 'u2'));
+  assert.equal(h.eval('S.tasks.length'), 1, 'should also create 1 personal copy linked to the delegation');
+  assert.equal(h.eval('S.tasks[0].meta.delegationLink.id'), 'd-self-1');
+});
