@@ -459,11 +459,16 @@ body.advisor-mode main{padding-bottom:38px}
 .outbox-meta,.team-members{font:400 11.5px/1.6 inherit;color:#8A8D95}
 .outbox-note{font:400 12px/1.65 inherit;color:#C8C6C0;padding:8px 10px;border-radius:11px;background:#1b1d23}
 .outbox-reschedule{padding:11px 12px;border-radius:14px;background:rgba(181,218,50,.09);border:1px solid rgba(181,218,50,.36);display:flex;flex-direction:column;gap:8px}
+.outbox-reschedule.outbox-msg-only{background:rgba(127,178,232,.08);border-color:rgba(127,178,232,.36)}
+.outbox-reschedule.outbox-msg-only .outbox-reschedule-title{color:#BFD8F5}
 .outbox-reschedule-title{font:700 12px/1.6 inherit;color:#D7F56B}
 .outbox-reschedule-note{font:400 11.5px/1.6 inherit;color:#D9D6CF}
-.outbox-reschedule button{min-height:42px;padding:8px 12px;border-radius:11px;font:700 12px inherit;align-self:flex-start}
+.outbox-reschedule-actions{display:flex;gap:7px;flex-wrap:wrap}
+.outbox-reschedule-actions button{min-height:40px;padding:7px 12px;border-radius:11px;font:700 11.5px inherit}
 .outbox-actions{display:flex;gap:8px}
 .outbox-actions button{min-height:42px;padding:8px 12px;border-radius:11px;font:650 11.5px inherit;flex:1}
+.outbox-actions-done button{opacity:.72}
+button.outbox-member-pill{cursor:pointer}
 
 .team-note{margin:0;font:400 12.5px/1.7 inherit;color:#9A9DA5}
 .team-card h3{margin:0;font:700 13.5px inherit;color:#F2F0EB}

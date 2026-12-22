@@ -1372,6 +1372,10 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     }
   }
 
+  if (!patch.sets.length) {
+    return json({delegation: formatDelegation(existing), noop: true});
+  }
+
   patch.sets.push('updated_at = ?');
   patch.binds.push(now, delegationId);
 
@@ -1379,6 +1383,17 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     .bind(...patch.binds).run();
 
   const updated = formatDelegation(await getDelegationById(db, delegationId));
+  const decision = ['accepted', 'rejected', 'seen'].includes(body.rescheduleDecision) ? body.rescheduleDecision : null;
+  await pushToUserDevices(db, env, [updated.toUserId], {
+    type: 'delegation-updated',
+    id: updated.id,
+    batchId: updated.batchId || null,
+    fromName: updated.fromName,
+    toName: updated.toName,
+    title: updated.title,
+    teamName: updated.teamName,
+    ...(decision ? {rescheduleDecision: decision} : {}),
+  }).catch(() => {});
   await syncDelegationsToGoogleCalendar(db, env, [updated]);
   return json({delegation: updated});
 }

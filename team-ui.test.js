@@ -3594,3 +3594,65 @@ test('Phase 1 outbox safety: delegationLink removes only linked undone copy, pre
   assert.deepEqual(JSON.parse(h.eval('JSON.stringify(S.tasks.map(t => t.id))')), [10, 30], 'completed linked personal task #30 must be preserved');
   assert.ok(h.doc.getElementById('toast').textContent.includes('حفظ شد'));
 });
+
+test('Phase 2 outbox UX: separate message-only vs reschedule proposal (accept/reject/other), no TODAY() overwrite, per-member menu, and done completedAt', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }, { userId: 'u3', displayName: 'علی' }] }],
+      outbox: [
+        // 1. Note-only message on dateless task (must show دیده شد, NOT overwrite date with TODAY())
+        { id: 'm-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'بررسی سرور', note: '', date: null, time: null, slot: 1, priority: 2, status: 'pending', rescheduleDate: null, rescheduleTime: null, rescheduleNote: 'منتظر دسترسی هستم' },
+        // 2. Real reschedule proposal
+        { id: 'r-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'جلسه بررسی', note: '', date: '2026-12-22', time: '10:00', slot: 0, priority: 2, status: 'pending', rescheduleDate: '2026-12-24', rescheduleTime: '15:00', rescheduleNote: 'فردا نیستم' },
+        // 3. Batch where member is in_progress
+        { id: 'bm-1', batchId: 'bg-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'تست نهایی', note: '', date: '2026-12-22', time: '11:00', slot: 0, priority: 2, status: 'in_progress' },
+        { id: 'bm-2', batchId: 'bg-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'علی', title: 'تست نهایی', note: '', date: '2026-12-22', time: '11:00', slot: 0, priority: 2, status: 'done', completedAt: '2026-12-22T09:30:00.000Z' },
+      ],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (opts.method === 'PATCH' && url.includes('/team/delegations/')) {
+        const body = JSON.parse(opts.body || '{}');
+        const id = url.split('/').pop();
+        return { ok: true, status: 200, async json() { return { delegation: { id, teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'ok', date: body.date ?? null, time: body.time ?? null, slot: body.slot ?? 1, priority: 2, status: 'pending' } }; } };
+      }
+      if (opts.method === 'DELETE' && url.endsWith('/team/delegations/bm-1')) {
+        return { ok: true, status: 200, async json() { return { ok: true, id: 'bm-1' }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+  const viewHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(viewHtml, /پیام از رضا/);
+  assert.match(viewHtml, /دیده شد/);
+  assert.match(viewHtml, /پذیرش/);
+  assert.match(viewHtml, /رد/);
+  assert.match(viewHtml, /زمان دیگر/);
+  assert.match(viewHtml, /انجام:/);
+
+  // Dismiss note-only message -> must NOT send date/TODAY()
+  h.doc.querySelector('[data-act="outboxDismissNote"][data-id="m-1"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  const dismissPatch = h.requests.find(r => r.url.endsWith('/team/delegations/m-1') && r.method === 'PATCH');
+  assert.deepEqual(dismissPatch.body, { clearReschedule: true, rescheduleDecision: 'seen' });
+
+  // Reject reschedule proposal -> clears reschedule with rejected decision without changing date
+  h.doc.querySelector('[data-act="outboxRejectReschedule"][data-id="r-1"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  const rejectPatch = h.requests.find(r => r.url.endsWith('/team/delegations/r-1') && r.method === 'PATCH');
+  assert.deepEqual(rejectPatch.body, { clearReschedule: true, rescheduleDecision: 'rejected' });
+
+  // Per-member menu on in_progress member shows warning before deleting only that member
+  h.doc.querySelector('[data-act="outboxMemberMenu"][data-id="bm-1"]').click();
+  const pick = h.doc.getElementById('pick');
+  pick.querySelector('#outbox-member-del').click();
+  assert.match(pick.querySelector('.bx').innerHTML, /شروع کرده است/);
+  pick.querySelector('#outbox-delete-confirm').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(h.requests.some(r => r.method === 'DELETE' && r.url.endsWith('/team/delegations/bm-1')));
+  assert.equal(h.eval("TEAM.outbox.some(d => d.id === 'bm-2')"), true, 'other batch member must remain intact');
+});

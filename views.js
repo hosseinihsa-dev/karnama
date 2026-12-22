@@ -143,6 +143,9 @@ function render(){
       else if(a==='copyText'){copyTeamText(el.dataset.copy||'','کپی شد.')}
       else if(a==='copyInviteLink'){const code=el.dataset.copy||'';const url=(typeof location!=='undefined'&&location.origin&&location.protocol!=='file:')?`${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`:`?invite=${encodeURIComponent(code)}`;copyTeamText(url,'لینک دعوت کپی شد.')}
       else if(a==='outboxApplyReschedule'){applyOutboxReschedule(rawId,el)}
+      else if(a==='outboxRejectReschedule'){resolveOutboxReschedule(rawId,'rejected',el)}
+      else if(a==='outboxDismissNote'){resolveOutboxReschedule(rawId,'seen',el)}
+      else if(a==='outboxMemberMenu'){openOutboxMemberMenu(rawId)}
       else if(a==='outboxEdit'){openOutboxEditPicker(rawId)}
       else if(a==='outboxDelete'){openOutboxDeletePicker(rawId)}
       else if(a==='outboxBatchEdit'){openOutboxBatchEditPicker(rawId)}
@@ -3375,39 +3378,58 @@ function outboxView(){
   const pending=entries.filter(e=>!isEntryDone(e));
   const done=entries.filter(isEntryDone);
   const whenText=d=>`${d.date?dlabel(d.date):'بدون تاریخ'}${d.time?' · ساعت '+fa(d.time):''}`;
-  const startedLabel=d=>{
-    if(!d?.startedAt)return '';
-    const dt=new Date(d.startedAt);
+  const formatIsoFa=iso=>{
+    if(!iso)return '';
+    const dt=new Date(iso);
     if(!Number.isFinite(dt.getTime()))return '';
     try{return dt.toLocaleString('fa-IR',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
-    catch{return String(d.startedAt).slice(0,16).replace('T',' ')}
+    catch{return String(iso).slice(0,16).replace('T',' ')}
   };
+  const startedLabel=d=>formatIsoFa(d?.startedAt);
+  const completedLabel=d=>formatIsoFa(d?.completedAt);
   const projectPill=d=>d.projectName?`<span class="chip c-nu project-chip"><i class="project-color-dot" style="--project-color:${projectColor(d.projectColor)}" aria-hidden="true"></i><span>${esc(d.projectName)}</span></span>`:'';
   const renderRescheduleBox=d=>{
-    const hasRes=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
+    const hasProposedTime=Boolean(d.rescheduleDate||d.rescheduleTime);
+    const hasRes=Boolean(hasProposedTime||d.rescheduleAt||d.rescheduleNote);
     if(!hasRes)return '';
+    const senderLabel=esc(d.toName||'گیرنده');
+    if(!hasProposedTime){
+      return `<div class="outbox-reschedule outbox-msg-only">
+        <div class="outbox-reschedule-title">پیام از ${senderLabel}</div>
+        ${d.rescheduleNote?`<div class="outbox-reschedule-note">${esc(d.rescheduleNote)}</div>`:''}
+        <div class="outbox-reschedule-actions">
+          <button type="button" class="b-gold" data-act="outboxDismissNote" data-id="${esc(d.id)}">دیده شد</button>
+        </div>
+      </div>`;
+    }
     const resWhen=[d.rescheduleDate?dlabel(d.rescheduleDate):'',d.rescheduleTime?'ساعت '+fa(d.rescheduleTime):''].filter(Boolean).join(' · ');
     return `<div class="outbox-reschedule">
-      <div class="outbox-reschedule-title">پیشنهاد تغییر زمان از ${esc(d.toName||'گیرنده')}${resWhen?': '+resWhen:''}</div>
+      <div class="outbox-reschedule-title">پیشنهاد تغییر زمان از ${senderLabel}${resWhen?': '+resWhen:''}</div>
       ${d.rescheduleNote?`<div class="outbox-reschedule-note">${esc(d.rescheduleNote)}</div>`:''}
-      <button class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">اعمال زمان پیشنهادی</button>
+      <div class="outbox-reschedule-actions">
+        <button type="button" class="b-gold" data-act="outboxApplyReschedule" data-id="${esc(d.id)}">پذیرش</button>
+        <button type="button" class="b-nu" data-act="outboxRejectReschedule" data-id="${esc(d.id)}">رد</button>
+        <button type="button" class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">زمان دیگر</button>
+      </div>
     </div>`;
   };
   const renderSingle=d=>{
     const isProg=d.status==='in_progress';
-    const statusClass=d.status==='done'?'c-rem':(isProg?'c-prog':'c-inf');
-    const statusText=d.status==='done'?'انجام‌شده':(isProg?'در حال انجام':'در انتظار');
+    const isDoneRow=d.status==='done';
+    const statusClass=isDoneRow?'c-rem':(isProg?'c-prog':'c-inf');
+    const statusText=isDoneRow?'انجام‌شده':(isProg?'در حال انجام':'در انتظار');
     const startText=isProg&&startedLabel(d)?` · شروع: ${esc(startedLabel(d))}`:'';
-    return `<div class="outbox-card ${d.status==='done'?'done':''}">
+    const doneText=isDoneRow&&completedLabel(d)?` · انجام: ${esc(completedLabel(d))}`:'';
+    return `<div class="outbox-card ${isDoneRow?'done':''}">
     <div class="outbox-top">
       <b>${esc(d.title)}</b>
       <span class="chip ${statusClass}">${statusText}</span>
     </div>
-    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)}${startText} ${projectPill(d)}</div>
+    <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)}${startText}${doneText} ${projectPill(d)}</div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
     ${renderRescheduleBox(d)}
-    <div class="outbox-actions">
-      <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">ویرایش</button>
+    <div class="outbox-actions ${isDoneRow?'outbox-actions-done':''}">
+      <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">${isDoneRow?'مشاهده / ویرایش':'ویرایش'}</button>
       <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
     </div>
   </div>`;
@@ -3431,8 +3453,9 @@ function outboxView(){
       const pillClass=m.status==='done'?'done':(m.status==='in_progress'?'in-progress':'pending');
       const pillMark=m.status==='done'?'✓':(m.status==='in_progress'?'· در حال انجام':'⏳');
       const startBadge=m.status==='in_progress'&&startedLabel(m)?`<span class="chip c-prog outbox-member-when">شروع: ${esc(startedLabel(m))}</span>`:'';
+      const doneBadge=m.status==='done'&&completedLabel(m)?`<span class="chip c-rem outbox-member-when">انجام: ${esc(completedLabel(m))}</span>`:'';
       return `<div class="outbox-member-row">
-        <div class="outbox-member-top"><span class="outbox-member-pill ${pillClass}">${esc(m.toName||'هم‌تیمی')} ${pillMark}</span>${startBadge}${diffWhen}</div>
+        <div class="outbox-member-top"><button type="button" class="outbox-member-pill ${pillClass}" data-act="outboxMemberMenu" data-id="${esc(m.id)}">${esc(m.toName||'هم‌تیمی')} ${pillMark}</button>${startBadge}${doneBadge}${diffWhen}</div>
         ${renderRescheduleBox(m)}
       </div>`;
     }).join('');
@@ -3444,8 +3467,8 @@ function outboxView(){
       <div class="outbox-meta">تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
       ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
       <div class="outbox-batch-members">${memberRows}</div>
-      <div class="outbox-actions">
-        <button class="b-nu" data-act="outboxBatchEdit" data-id="${esc(group.batchId)}">ویرایش گروهی</button>
+      <div class="outbox-actions ${allDone?'outbox-actions-done':''}">
+        <button class="b-nu" data-act="outboxBatchEdit" data-id="${esc(group.batchId)}">${allDone?'مشاهده / ویرایش گروهی':'ویرایش گروهی'}</button>
         <button class="b-drop" data-act="outboxBatchDelete" data-id="${esc(group.batchId)}">حذف گروهی</button>
       </div>
     </div>`;
@@ -3464,17 +3487,69 @@ function applyOutboxReschedule(rawId,btn){
   const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
   if(!d||typeof updateDelegation!=='function')return;
   if(btn)btn.disabled=true;
-  const nextDate=d.rescheduleDate||d.date||TODAY();
-  const nextTime=d.rescheduleTime??d.time??null;
-  const patch={date:nextDate,time:nextTime,clearReschedule:true};
-  if(nextTime&&typeof slotOfTime==='function')patch.slot=slotOfTime(nextTime);
+  // Never invent TODAY() when recipient proposed no date
+  const patch={clearReschedule:true,rescheduleDecision:'accepted'};
+  if(d.rescheduleDate)patch.date=d.rescheduleDate;
+  if(d.rescheduleTime){
+    patch.time=d.rescheduleTime;
+    if(typeof slotOfTime==='function')patch.slot=slotOfTime(d.rescheduleTime);
+  }
   return Promise.resolve(updateDelegation(d.id,patch)).then(()=>{
     if(btn)btn.disabled=false;
-    toast('زمان پیشنهادی اعمال شد.',3000);
+    toast('زمان پیشنهادی پذیرفته و اعمال شد.',3000);
   }).catch(()=>{
     if(btn)btn.disabled=false;
     toast('اعمال زمان انجام نشد؛ اتصال را بررسی کن.',4000);
   });
+}
+
+function resolveOutboxReschedule(rawId,decision,btn){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d||typeof updateDelegation!=='function')return;
+  if(btn)btn.disabled=true;
+  const patch={clearReschedule:true,rescheduleDecision:decision==='rejected'?'rejected':'seen'};
+  return Promise.resolve(updateDelegation(d.id,patch)).then(()=>{
+    if(btn)btn.disabled=false;
+    toast(decision==='rejected'?'پیشنهاد تغییر زمان رد شد و زمان قبلی حفظ شد.':'پیام دیده شد.',3000);
+  }).catch(()=>{
+    if(btn)btn.disabled=false;
+    toast('ثبت پاسخ انجام نشد؛ اتصال را بررسی کن.',4000);
+  });
+}
+
+function openOutboxMemberMenu(rawId){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const m=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!m)return;
+  const statusLabel=m.status==='done'?'انجام‌شده':(m.status==='in_progress'?'در حال انجام':'در انتظار');
+  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  pkbx.innerHTML=`<div class="clarify-kicker">عضو ارجاع گروهی · ${esc(statusLabel)}</div>
+    <h4>${esc(m.toName||'هم‌تیمی')}</h4>
+    <div class="clarify-note">«${esc(m.title)}» · ${m.date?dlabel(m.date):'بدون تاریخ'}${m.time?' · ساعت '+fa(m.time):''}</div>
+    <div class="delegated-actions">
+      <button type="button" class="op on" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
+      <button type="button" class="op" id="outbox-member-del">حذف ارجاع این عضو</button>
+    </div>`;
+  pkbx.querySelector('#outbox-member-edit').onclick=()=>{
+    pk.classList.remove('show');
+    openOutboxEditPicker(m.id);
+  };
+  pkbx.querySelector('#outbox-member-del').onclick=()=>{
+    const warn=m.status==='in_progress'
+      ?'توجه: این هم‌تیمی کار را شروع کرده است! آیا مطمئن هستی که ارجاع فقط برای او حذف شود؟'
+      :(m.status==='done'
+          ?'توجه: این هم‌تیمی کار را انجام داده است. حذف آن سابقه او را پاک می‌کند.'
+          :`«${esc(m.title)}» فقط از فهرست ${esc(m.toName||'این عضو')} حذف می‌شود و سایر اعضا دست‌نخورده می‌مانند.`);
+    openOutboxDeleteModal({
+      heading:`حذف ارجاع ${esc(m.toName||'این عضو')}؟`,
+      note:warn,
+      confirmLabel:'حذف برای این عضو',
+      onConfirm:()=>deleteDelegation(m.id),
+      successMsg:`ارجاع ${m.toName||'عضو'} حذف شد.`,
+    });
+  };
+  pk.classList.add('show');
 }
 
 function groupAssigneesByTeam(assignees){
