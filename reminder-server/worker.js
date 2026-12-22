@@ -133,6 +133,7 @@ function formatDelegation(row) {
     updatedAt: row.updated_at,
     startedAt: row.started_at || null,
     completedAt: row.completed_at || null,
+    lastNudgedAt: row.last_nudged_at || null,
   };
 }
 
@@ -1496,6 +1497,82 @@ async function handleTeamSync(request, db, user) {
   return json({ok: true, version: nextVersion, updatedAt: now});
 }
 
+const NUDGE_COOLDOWN_MS = 20 * 3600_000;
+let delegatedNudgeColChecked = false;
+
+async function ensureDelegationsNudgedCol(db) {
+  if (!db || delegatedNudgeColChecked) return;
+  try {
+    const {results} = await db.prepare('PRAGMA table_info(delegated_tasks)').all();
+    const hasCol = (results || []).some(col => col?.name === 'last_nudged_at');
+    if (!hasCol) {
+      await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN last_nudged_at TEXT').run();
+    }
+    delegatedNudgeColChecked = true;
+  } catch {}
+}
+
+async function handleDelegationNudge(request, db, env, user) {
+  if (request.method !== 'POST') return json({}, 405);
+  await ensureDelegationsNudgedCol(db);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const rawBatchId = typeof body.batchId === 'string' && body.batchId.trim() ? body.batchId.trim() : null;
+  const rawDelId = typeof body.delegationId === 'string' && body.delegationId.trim() ? body.delegationId.trim() : null;
+  if (!rawBatchId && !rawDelId) return json({error: 'missing_target'}, 400);
+
+  let rows = rawBatchId ? await getDelegationsByBatchId(db, rawBatchId) : [];
+  if (!rows.length && rawDelId) {
+    const single = await getDelegationById(db, rawDelId);
+    if (single) rows = [single];
+  }
+  if (!rows.length) return json({error: 'not_found'}, 404);
+  if (!rows.every(r => r.from_user_id === user.id)) return json({error: 'forbidden'}, 403);
+
+  const openRows = rows.filter(r => r.status !== 'done');
+  if (!openRows.length) return json({error: 'already_done'}, 400);
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const eligible = openRows.filter(r => {
+    const lastMs = Date.parse(r.last_nudged_at || '');
+    return !Number.isFinite(lastMs) || nowMs - lastMs >= NUDGE_COOLDOWN_MS;
+  });
+  if (!eligible.length) {
+    const lastNudgedAt = openRows.map(r => r.last_nudged_at).filter(Boolean).sort().pop() || null;
+    const nextAllowedAt = lastNudgedAt ? new Date(Date.parse(lastNudgedAt) + NUDGE_COOLDOWN_MS).toISOString() : null;
+    return json({error: 'nudge_rate_limited', lastNudgedAt, nextAllowedAt}, 429);
+  }
+
+  for (const r of eligible) {
+    await db.prepare('UPDATE delegated_tasks SET last_nudged_at = ?, updated_at = ? WHERE id = ?')
+      .bind(nowIso, nowIso, r.id).run();
+  }
+
+  const updatedRows = rawBatchId
+    ? await getDelegationsByBatchId(db, rawBatchId)
+    : [await getDelegationById(db, rawDelId)];
+  const delegations = updatedRows.filter(Boolean).map(formatDelegation);
+  const eligibleIds = new Set(eligible.map(r => String(r.id)));
+  const nudged = delegations.filter(d => eligibleIds.has(String(d.id)));
+  await Promise.allSettled(nudged.map(d => pushToUserDevices(db, env, [d.toUserId], {
+    type: 'delegation-nudge',
+    id: d.id,
+    batchId: d.batchId || null,
+    fromName: d.fromName,
+    toName: d.toName,
+    title: d.title,
+    teamName: d.teamName,
+  })));
+  return json({
+    ok: true,
+    nudged,
+    skippedCount: openRows.length - eligible.length,
+    delegations,
+  });
+}
+
 async function handleTeamRequest(request, env, path) {
   const db = env.DB;
   if (!db) return json({error: 'db_unavailable'}, 503);
@@ -1569,6 +1646,7 @@ async function handleTeamRequest(request, env, path) {
   if (path === '/team/push') return handleTeamPush(request, db, user, tokenHash);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
   if (path === '/team/delegations/add-members') return handleDelegationAddMembers(request, db, env, user);
+  if (path === '/team/delegations/nudge') return handleDelegationNudge(request, db, env, user);
 
   const batchMatch = /^\/team\/delegations\/batch\/([^/]+)$/.exec(path);
   if (batchMatch) {

@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS delegated_tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   started_at TEXT,
-  completed_at TEXT
+  completed_at TEXT,
+  last_nudged_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_delegated_tasks_to_user ON delegated_tasks(to_user_id);

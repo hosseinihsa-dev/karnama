@@ -147,6 +147,8 @@ function render(){
       else if(a==='outboxRejectReschedule'){resolveOutboxReschedule(rawId,'rejected',el)}
       else if(a==='outboxDismissNote'){resolveOutboxReschedule(rawId,'seen',el)}
       else if(a==='outboxMemberMenu'){openOutboxMemberMenu(rawId)}
+      else if(a==='outboxNudge'){sendOutboxNudge({delegationId:rawId},el)}
+      else if(a==='outboxBatchNudge'){sendOutboxNudge({batchId:rawId},el)}
       else if(a==='outboxEdit'){openOutboxEditPicker(rawId)}
       else if(a==='outboxDelete'){openOutboxDeletePicker(rawId)}
       else if(a==='outboxBatchEdit'){openOutboxBatchEditPicker(rawId)}
@@ -3527,6 +3529,8 @@ function outboxView(){
     const statusText=isDoneRow?'انجام‌شده':(isProg?'در حال انجام':'در انتظار');
     const startText=isProg&&startedLabel(d)?` · شروع: ${esc(startedLabel(d))}`:'';
     const doneText=isDoneRow&&completedLabel(d)?` · انجام: ${esc(completedLabel(d))}`:'';
+    const onCool=typeof isNudgeOnCooldown==='function'&&isNudgeOnCooldown(d);
+    const nudgeMeta=!isDoneRow&&d.lastNudgedAt&&formatIsoFa(d.lastNudgedAt)?`<div class="outbox-nudge-meta">آخرین یادآوری: ${esc(formatIsoFa(d.lastNudgedAt))}</div>`:'';
     return `<div class="outbox-card ${isDoneRow?'done':''}">
     <div class="outbox-top">
       <b>${esc(d.title)}</b>
@@ -3534,10 +3538,12 @@ function outboxView(){
     </div>
     <div class="outbox-meta">به ${esc(d.toName||'هم‌تیمی')}${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''} · ${whenText(d)}${startText}${doneText} ${projectPill(d)}</div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
+    ${nudgeMeta}
     ${renderRescheduleBox(d)}
     <div class="outbox-actions ${isDoneRow?'outbox-actions-done':''}">
+      ${!isDoneRow?`<button type="button" class="outbox-nudge-btn" data-act="outboxNudge" data-id="${esc(d.id)}" ${onCool?'disabled':''}>${onCool?'یادآوری شد':'یادآوری'}</button>`:''}
       <button class="b-nu" data-act="outboxEdit" data-id="${esc(d.id)}">${isDoneRow?'مشاهده / ویرایش':'ویرایش'}</button>
-      <button class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button>
+      <details class="outbox-more"><summary aria-label="سایر گزینه‌ها">⋯</summary><div class="outbox-more-menu"><button type="button" class="b-drop" data-act="outboxDelete" data-id="${esc(d.id)}">حذف ارجاع</button></div></details>
     </div>
   </div>`;
   };
@@ -3550,6 +3556,10 @@ function outboxView(){
     const progCount=items.filter(m=>m.status==='in_progress').length;
     const overdueCount=items.filter(isOverdueItem).length;
     const allDone=doneCount===items.length;
+    const openItems=items.filter(m=>m.status!=='done');
+    const canBatchNudge=openItems.some(m=>!(typeof isNudgeOnCooldown==='function'&&isNudgeOnCooldown(m)));
+    const latestNudge=openItems.map(m=>m.lastNudgedAt).filter(Boolean).sort().pop()||'';
+    const nudgeMeta=!allDone&&latestNudge&&formatIsoFa(latestNudge)?`<div class="outbox-nudge-meta">آخرین یادآوری: ${esc(formatIsoFa(latestNudge))}</div>`:'';
     const badgeParts=[];
     if(progCount>0)badgeParts.push(`${fa(progCount)} در حال انجام`);
     if(doneCount>0)badgeParts.push(`${fa(doneCount)} از ${fa(items.length)} انجام‌شده`);
@@ -3576,10 +3586,12 @@ function outboxView(){
       </div>
       <div class="outbox-meta">تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر · ${whenText(common)} ${projectPill(lead)}</div>
       ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
+      ${nudgeMeta}
       <div class="outbox-batch-members">${memberRows}</div>
       <div class="outbox-actions ${allDone?'outbox-actions-done':''}">
+        ${!allDone?`<button type="button" class="outbox-nudge-btn" data-act="outboxBatchNudge" data-id="${esc(group.batchId)}" ${canBatchNudge?'':'disabled'}>${canBatchNudge?'یادآوری گروهی':'یادآوری شد'}</button>`:''}
         <button class="b-nu" data-act="outboxBatchEdit" data-id="${esc(group.batchId)}">${allDone?'مشاهده / ویرایش گروهی':'ویرایش گروهی'}</button>
-        <button class="b-drop" data-act="outboxBatchDelete" data-id="${esc(group.batchId)}">حذف گروهی</button>
+        <details class="outbox-more"><summary aria-label="سایر گزینه‌ها">⋯</summary><div class="outbox-more-menu"><button type="button" class="b-drop" data-act="outboxBatchDelete" data-id="${esc(group.batchId)}">حذف گروهی</button></div></details>
       </div>
     </div>`;
   };
@@ -3675,19 +3687,44 @@ function resolveOutboxReschedule(rawId,decision,btn){
   });
 }
 
+function sendOutboxNudge({delegationId=null,batchId=null},btn){
+  if(typeof nudgeDelegation!=='function')return;
+  if(btn)btn.disabled=true;
+  return Promise.resolve(nudgeDelegation({delegationId,batchId})).then(res=>{
+    const n=Array.isArray(res?.nudged)?res.nudged.length:0;
+    toast(batchId?(n>0?`یادآوری برای ${fa(n)} هم‌تیمی ارسال شد.`:'امروز قبلاً یادآوری ارسال شده است.'):'یادآوری ارسال شد.',3200);
+  }).catch(err=>{
+    if(btn)btn.disabled=false;
+    if(err?.status===429||err?.code==='nudge_rate_limited'){
+      toast('در ۲۰ ساعت گذشته یادآوری ارسال شده است.',3500);
+    }else if(err?.code==='already_done'){
+      toast('این ارجاع قبلاً انجام شده است.',2800);
+    }else{
+      toast('ارسال یادآوری انجام نشد؛ اتصال را بررسی کن.',3800);
+    }
+  });
+}
+
 function openOutboxMemberMenu(rawId){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const m=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
   if(!m)return;
   const statusLabel=m.status==='done'?'انجام‌شده':(m.status==='in_progress'?'در حال انجام':'در انتظار');
+  const isDoneRow=m.status==='done';
+  const onCool=typeof isNudgeOnCooldown==='function'&&isNudgeOnCooldown(m);
   pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
   pkbx.innerHTML=`<div class="clarify-kicker">عضو ارجاع گروهی · ${esc(statusLabel)}</div>
     <h4>${esc(m.toName||'هم‌تیمی')}</h4>
     <div class="clarify-note">«${esc(m.title)}» · ${m.date?dlabel(m.date):'بدون تاریخ'}${m.time?' · ساعت '+fa(m.time):''}</div>
     <div class="delegated-actions">
-      <button type="button" class="op on" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
+      ${!isDoneRow?`<button type="button" class="op ${onCool?'':'on'}" id="outbox-member-nudge" ${onCool?'disabled':''}>${onCool?'یادآوری ارسال شده':'یادآوری به '+esc(m.toName||'عضو')}</button>`:''}
+      <button type="button" class="op ${isDoneRow?'on':''}" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
       <button type="button" class="op" id="outbox-member-del">حذف ارجاع این عضو</button>
     </div>`;
+  const nBtn=pkbx.querySelector('#outbox-member-nudge');
+  if(nBtn)nBtn.onclick=()=>{
+    sendOutboxNudge({delegationId:m.id},nBtn).finally(()=>pk.classList.remove('show'));
+  };
   pkbx.querySelector('#outbox-member-edit').onclick=()=>{
     pk.classList.remove('show');
     openOutboxEditPicker(m.id);

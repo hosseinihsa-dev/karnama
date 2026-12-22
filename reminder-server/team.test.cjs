@@ -1870,3 +1870,38 @@ test('Phase 1 worker: add-members upgrades single->batch preserving status, scop
   assert.ok(pushed.some(p => p.payload.type === 'delegation-deleted' && p.payload.id === rezaRow.id));
 });
 
+test('Phase 4 worker: POST /team/delegations/nudge enforces sender-only, skips done items, enforces cooldown (429), and sends delegation-nudge push', async () => {
+  const {api, pushed} = loadWorker();
+  const lead = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر فاز۴'}})).data;
+  const reza = (await api('/team/auth', {method: 'POST', body: {displayName: 'رضا فاز۴'}})).data;
+  const team = (await api('/team/teams', {method: 'POST', token: lead.token, body: {name: 'پشتیبانی'}})).data.team;
+  await api('/team/join', {method: 'POST', token: reza.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/push', {method: 'POST', token: reza.token, body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/reza-p4', keys: {p256dh: 'c'.repeat(87), auth: 'd'.repeat(22)}}}});
+
+  const d = (await api('/team/delegations', {
+    method: 'POST', token: lead.token,
+    body: {teamId: team.id, toUserId: reza.user.id, title: 'پاسخ به مشتری', date: '2026-12-22'},
+  })).data.delegation;
+
+  // Non-sender cannot nudge
+  assert.equal((await api('/team/delegations/nudge', {method: 'POST', token: reza.token, body: {delegationId: d.id}})).status, 403);
+
+  // First nudge succeeds and sends push
+  const n1 = await api('/team/delegations/nudge', {method: 'POST', token: lead.token, body: {delegationId: d.id}});
+  assert.equal(n1.status, 200);
+  assert.equal(n1.data.nudged.length, 1);
+  assert.ok(n1.data.nudged[0].lastNudgedAt);
+  assert.ok(pushed.some(p => p.payload.type === 'delegation-nudge' && p.payload.id === d.id));
+
+  // Second immediate nudge is rate-limited (429)
+  const n2 = await api('/team/delegations/nudge', {method: 'POST', token: lead.token, body: {delegationId: d.id}});
+  assert.equal(n2.status, 429);
+  assert.equal(n2.data.error, 'nudge_rate_limited');
+
+  // Completed delegation cannot be nudged (400)
+  await api(`/team/delegations/${d.id}`, {method: 'PATCH', token: reza.token, body: {status: 'done'}});
+  const n3 = await api('/team/delegations/nudge', {method: 'POST', token: lead.token, body: {delegationId: d.id}});
+  assert.equal(n3.status, 400);
+  assert.equal(n3.data.error, 'already_done');
+});
+

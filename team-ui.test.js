@@ -3711,3 +3711,38 @@ test('Phase 3 outbox management: smart sort, per-member overdue badge, filters/s
   assert.match(searchHtml, /outbox-done-archive"[^>]*open/);
   assert.match(searchHtml, /آرشیو قدیمی/);
 });
+
+test('Phase 4 outbox UX: nudge single/batch, cooldown state, lastNudgedAt display, and overflow delete menu', async () => {
+  const recentIso = new Date().toISOString();
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }] }],
+      outbox: [
+        { id: 'n-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'ارسال گزارش', date: '2026-12-22', priority: 2, status: 'pending', lastNudgedAt: null },
+        { id: 'n-2', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'بررسی سرور', date: '2026-12-22', priority: 2, status: 'pending', lastNudgedAt: recentIso },
+      ],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url.endsWith('/team/delegations/nudge') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body || '{}');
+        return { ok: true, status: 200, async json() { return { ok: true, skippedCount: 0, nudged: [{ id: body.delegationId }], delegations: [{ id: body.delegationId, teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'ارسال گزارش', date: '2026-12-22', priority: 2, status: 'pending', lastNudgedAt: recentIso }] }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+  const html = h.doc.getElementById('view').innerHTML;
+  assert.match(html, /outbox-more/, 'delete should be tucked inside overflow menu');
+  assert.match(html, /یادآوری شد/, 'recently nudged card should show cooldown label');
+  assert.match(html, /آخرین یادآوری:/, 'recently nudged card should display timestamp');
+
+  h.doc.querySelector('[data-act="outboxNudge"][data-id="n-1"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  const nudgeReq = h.requests.find(r => r.url.endsWith('/team/delegations/nudge') && r.method === 'POST');
+  assert.deepEqual(nudgeReq.body, { delegationId: 'n-1' });
+  assert.ok(h.eval("TEAM.outbox.find(d => d.id === 'n-1').lastNudgedAt"));
+});

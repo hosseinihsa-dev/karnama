@@ -887,6 +887,32 @@ function batchHasCustomSchedules(items) {
   return keys.size > 1;
 }
 
+const NUDGE_COOLDOWN_MS = 20 * 3600_000;
+
+function isNudgeOnCooldown(delegation, nowMs = Date.now()) {
+  const lastMs = Date.parse(delegation?.lastNudgedAt || '');
+  return Number.isFinite(lastMs) && nowMs - lastMs < NUDGE_COOLDOWN_MS;
+}
+
+async function nudgeDelegation({ delegationId = null, batchId = null } = {}) {
+  const body = {};
+  if (batchId) body.batchId = String(batchId).trim();
+  else if (delegationId) body.delegationId = String(delegationId).replace(/^del-/, '').trim();
+  else throw new Error('missing_target');
+  const data = await teamRequest('/team/delegations/nudge', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  const updated = Array.isArray(data.delegations) ? data.delegations : [];
+  if (updated.length) {
+    const byId = new Map(updated.map(d => [String(d.id), d]));
+    TEAM.outbox = (TEAM.outbox || []).map(item => byId.get(String(item.id)) || item);
+    saveTeam();
+    rerenderTeam();
+  }
+  return data;
+}
+
 async function updateDelegationBatch(batchId, patch) {
   const bid = String(batchId || '').trim();
   if (!bid) throw new Error('invalid_batch_id');

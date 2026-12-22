@@ -483,6 +483,14 @@ button.outbox-member-pill{cursor:pointer}
 .outbox-done-archive>summary::-webkit-scrollbar{display:none}
 .outbox-done-archive>summary::-webkit-details-marker{display:none}
 .menu-badge{flex:none;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#E57373;color:#1A0B0B;font:700 11px/20px inherit;font-style:normal;text-align:center}
+.outbox-nudge-btn{color:#F4B860;background:rgba(244,184,96,.12);border:1px solid rgba(244,184,96,.32)}
+.outbox-nudge-btn:disabled{opacity:.52;cursor:default}
+.outbox-nudge-meta{font:400 10.5px/1.5 inherit;color:#7C7F87}
+.outbox-more{position:relative;flex:none}
+.outbox-more>summary{list-style:none;cursor:pointer;min-width:42px;min-height:42px;display:flex;align-items:center;justify-content:center;border-radius:11px;background:#1e2027;color:#9A9DA5;font:700 16px/1 inherit;user-select:none}
+.outbox-more>summary::-webkit-details-marker{display:none}
+.outbox-more-menu{position:absolute;inset-inline-end:0;bottom:48px;min-width:138px;padding:6px;border-radius:12px;background:#1f2128;border:1px solid #30323a;box-shadow:0 10px 26px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:4px;z-index:20}
+.outbox-more-menu button{width:100%;min-height:36px;padding:6px 10px;border-radius:8px;font:650 11.5px inherit;text-align:right;color:#EF9A9A;background:rgba(229,115,115,.08)}
 
 .team-note{margin:0;font:400 12.5px/1.7 inherit;color:#9A9DA5}
 .team-card h3{margin:0;font:700 13.5px inherit;color:#F2F0EB}
