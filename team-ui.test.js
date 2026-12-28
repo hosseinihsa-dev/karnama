@@ -3819,6 +3819,7 @@ test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7
     navButtons.map(b => b.children.filter(c => c.tagName === 'SPAN').slice(-1)[0]?.textContent),
     ['امروز', 'تقویم', 'کار تازه', 'ارجاع‌ها', 'گزارش روز'],
   );
+  assert.equal(h.doc.querySelectorAll('nav svg.nav-ico').length, 4, 'all 4 non-FAB nav tabs must render Chika line SVG icons');
 
   const navBadge = h.doc.getElementById('nav-outbox-badge');
   const menuBadge = h.doc.getElementById('menu-outbox-badge');
