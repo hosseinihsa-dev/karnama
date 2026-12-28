@@ -4197,8 +4197,9 @@ function outboxView(){
         <div class="outbox-top"><b>${esc(lead.title)}</b><span class="outbox-done-meta">${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر</span></div>
       </div>`;
     }
+    const common=batchCommonSchedule(items)||lead;
     const badge=outboxPrimaryBadge(items,false);
-    const meta=`تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${fa(items.length)} نفر · ${fa(doneCount)}/${fa(items.length)} انجام`;
+    const meta=`تیم ${esc(teamTitleName(lead.teamName||'تیم'))} · ${outboxWhenText(common)}`;
     const miniPills=items.map(m=>{
       const isLate=isOverdueItem(m);
       const cls=m.status==='done'?'done':(isLate?'late':(m.status==='in_progress'?'in-progress':'pending'));

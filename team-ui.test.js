@@ -1576,8 +1576,8 @@ test('outboxView groups batchId into one team card with per-member status, resch
   const cards = h.doc.querySelectorAll('.outbox-batch-card');
   assert.equal(cards.length, 1, '3-member batch must render as one grouped card');
   const text = cards[0].textContent;
-  assert.match(text, /تیم AI/);
-  assert.match(text, /۳ نفر/);
+  assert.match(text, /تیم AI · /);
+  assert.doesNotMatch(text, /انجام\s*$/);
   assert.match(text, /عباسی\s*✓/);
   assert.match(text, /کریمی\s*[·●!]/);
   assert.match(text, /رضایی\s*[·●!]/);
@@ -2176,7 +2176,7 @@ test('multi-assignee picker marks subset of teammates without self and submits b
   h.eval('S.tab = 10; render();');
   const card = h.doc.querySelector('.outbox-batch-card');
   assert.ok(card);
-  assert.match(card.textContent, /۲ نفر/);
+  assert.match(card.textContent, /تیم هوش مصنوعی · فردا · ساعت ۱۱:۰۰/);
   assert.match(card.textContent, /عباسی/);
   assert.match(card.textContent, /فاضلی/);
   assert.doesNotMatch(card.textContent, /کریمی/);
