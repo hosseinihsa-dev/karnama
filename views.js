@@ -3676,6 +3676,60 @@ function openOutboxFilterSheet(){
   if(applyBtn)applyBtn.onclick=()=>{closeOutboxSheet();render()};
 }
 
+function setOutboxItemStatus(rawId,nextStatus,btn,{closeSheet=true}={}){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
+  if(!d||typeof updateDelegation!=='function')return;
+  const prevStatus=d.status||'pending';
+  if(prevStatus===nextStatus)return;
+  if(btn)btn.disabled=true;
+  return Promise.resolve(updateDelegation(d.id,{status:nextStatus})).then(()=>{
+    if(nextStatus==='done'&&typeof checkUnlockedPrerequisites==='function')checkUnlockedPrerequisites({notify:false});
+    else if(nextStatus!=='done'&&typeof rearmPrerequisiteWaiters==='function')rearmPrerequisiteWaiters({kind:'outbox',id:String(d.id)});
+    if(closeSheet)closeOutboxSheet();
+    const msg=nextStatus==='done'
+      ?'به‌عنوان انجام‌شده ثبت و آرشیو شد.'
+      :'ارجاع به لیست در انتظار بازگردانده شد.';
+    toast(msg,5000,'واگرد',()=>{
+      Promise.resolve(updateDelegation(d.id,{status:prevStatus})).then(()=>{
+        if(prevStatus==='done'&&typeof checkUnlockedPrerequisites==='function')checkUnlockedPrerequisites({notify:false});
+        else if(typeof rearmPrerequisiteWaiters==='function')rearmPrerequisiteWaiters({kind:'outbox',id:String(d.id)});
+      }).catch(()=>toast('واگرد انجام نشد؛ اتصال را بررسی کن.',3500));
+    });
+  }).catch(()=>{
+    if(btn)btn.disabled=false;
+    toast('ثبت وضعیت انجام نشد؛ اتصال را بررسی کن.',3800);
+  });
+}
+
+function setOutboxBatchStatus(batchId,nextStatus,btn){
+  const teamState=typeof TEAM!=='undefined'?TEAM:null;
+  const items=(teamState?.outbox||[]).filter(item=>String(item.batchId||'')===String(batchId));
+  if(!items.length||typeof updateDelegationBatch!=='function')return;
+  const prevList=items.map(m=>({id:m.id,status:m.status||'pending'}));
+  if(btn)btn.disabled=true;
+  return Promise.resolve(updateDelegationBatch(batchId,{status:nextStatus})).then(()=>{
+    if(nextStatus==='done'&&typeof checkUnlockedPrerequisites==='function')checkUnlockedPrerequisites({notify:false});
+    else if(nextStatus!=='done'&&typeof rearmPrerequisiteWaiters==='function')rearmPrerequisiteWaiters({kind:'outbox-batch',batchId:String(batchId)});
+    closeOutboxSheet();
+    const msg=nextStatus==='done'
+      ?'همه‌ی اعضای ارجاع گروهی انجام‌شده ثبت شدند.'
+      :'ارجاع گروهی به لیست در انتظار بازگردانده شد.';
+    toast(msg,5000,'واگرد',()=>{
+      const uniquePrev=[...new Set(prevList.map(x=>x.status))];
+      const restorePromise=(uniquePrev.length===1)
+        ? updateDelegationBatch(batchId,{status:uniquePrev[0]})
+        : Promise.all(prevList.map(x=>updateDelegation(x.id,{status:x.status})));
+      Promise.resolve(restorePromise).then(()=>{
+        if(typeof checkUnlockedPrerequisites==='function')checkUnlockedPrerequisites({notify:false});
+      }).catch(()=>toast('واگرد انجام نشد؛ اتصال را بررسی کن.',3500));
+    });
+  }).catch(()=>{
+    if(btn)btn.disabled=false;
+    toast('ثبت وضعیت گروهی انجام نشد؛ اتصال را بررسی کن.',3800);
+  });
+}
+
 function openOutboxDetailSheet(rawId){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const d=(teamState?.outbox||[]).find(item=>String(item.id)===String(rawId));
@@ -3705,12 +3759,15 @@ function openOutboxDetailSheet(rawId){
     </div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
     ${!isDoneRow?renderOutboxProposalBar(d):''}
+    <button type="button" class="${isDoneRow?'outbox-reopen-btn':'outbox-done-btn'}" id="obs-toggle-done">${isDoneRow?'بازگردانی به در انتظار':'✓ انجام شد (بستن ارجاع)'}</button>
     <div class="outbox-sheet-actions">
       ${!isDoneRow?`<button type="button" class="outbox-nudge-btn" id="obs-nudge" ${onCool?'disabled':''}>${onCool?'یادآوری شد':'یادآوری'}</button>`:''}
       <button type="button" class="b-nu" id="obs-edit">${isDoneRow?'مشاهده / ویرایش':'ویرایش'}</button>
       <button type="button" class="outbox-sheet-del" id="obs-del" aria-label="حذف ارجاع">حذف</button>
     </div>
   `);
+  const doneBtn=pkbx.querySelector('#obs-toggle-done');
+  if(doneBtn)doneBtn.onclick=()=>setOutboxItemStatus(d.id,isDoneRow?'pending':'done',doneBtn);
   const nBtn=pkbx.querySelector('#obs-nudge');
   if(nBtn)nBtn.onclick=()=>{sendOutboxNudge({delegationId:d.id},nBtn).finally(()=>openOutboxDetailSheet(d.id))};
   const eBtn=pkbx.querySelector('#obs-edit');
@@ -3774,12 +3831,15 @@ function openOutboxBatchDetailSheet(batchId){
       <div class="outbox-sheet-label">وضعیت اعضا (برای مدیریت روی هر عضو بزن)</div>
       <div class="outbox-sheet-members">${memberRows}</div>
     </div>
+    <button type="button" class="${allDone?'outbox-reopen-btn':'outbox-done-btn'}" id="obs-batch-toggle-done">${allDone?'بازگردانی گروهی به در انتظار':'✓ همه انجام شد (بستن ارجاع گروهی)'}</button>
     <div class="outbox-sheet-actions">
       ${!allDone?`<button type="button" class="outbox-nudge-btn" id="obs-batch-nudge" ${canBatchNudge?'':'disabled'}>${canBatchNudge?'یادآوری گروهی':'یادآوری شد'}</button>`:''}
       <button type="button" class="b-nu" id="obs-batch-edit">${allDone?'مشاهده / ویرایش گروهی':'ویرایش گروهی'}</button>
       <button type="button" class="outbox-sheet-del" id="obs-batch-del" aria-label="حذف گروهی">حذف</button>
     </div>
   `);
+  const bDoneBtn=pkbx.querySelector('#obs-batch-toggle-done');
+  if(bDoneBtn)bDoneBtn.onclick=()=>setOutboxBatchStatus(batchId,allDone?'pending':'done',bDoneBtn);
   pkbx.querySelectorAll('[data-obs-member]').forEach(btn=>{
     btn.onclick=()=>{closeOutboxSheet();openOutboxMemberMenu(btn.dataset.obsMember)};
   });
@@ -4100,10 +4160,13 @@ function openOutboxMemberMenu(rawId){
     <h4>${esc(m.toName||'هم‌تیمی')}</h4>
     <div class="clarify-note">«${esc(m.title)}» · ${m.date?dlabel(m.date):'بدون تاریخ'}${m.time?' · ساعت '+fa(m.time):''}</div>
     <div class="delegated-actions">
-      ${!isDoneRow?`<button type="button" class="op ${onCool?'':'on'}" id="outbox-member-nudge" ${onCool?'disabled':''}>${onCool?'یادآوری ارسال شده':'یادآوری به '+esc(m.toName||'عضو')}</button>`:''}
-      <button type="button" class="op ${isDoneRow?'on':''}" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
+      <button type="button" class="op ${isDoneRow?'':'on'}" id="outbox-member-done">${isDoneRow?'بازگردانی به در انتظار':'✓ ثبت انجام برای '+esc(m.toName||'عضو')}</button>
+      ${!isDoneRow?`<button type="button" class="op" id="outbox-member-nudge" ${onCool?'disabled':''}>${onCool?'یادآوری ارسال شده':'یادآوری به '+esc(m.toName||'عضو')}</button>`:''}
+      <button type="button" class="op" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
       <button type="button" class="op" id="outbox-member-del">حذف ارجاع این عضو</button>
     </div>`;
+  const mDoneBtn=pkbx.querySelector('#outbox-member-done');
+  if(mDoneBtn)mDoneBtn.onclick=()=>setOutboxItemStatus(m.id,isDoneRow?'pending':'done',mDoneBtn,{closeSheet:true});
   const nBtn=pkbx.querySelector('#outbox-member-nudge');
   if(nBtn)nBtn.onclick=()=>{
     sendOutboxNudge({delegationId:m.id},nBtn).finally(()=>pk.classList.remove('show'));

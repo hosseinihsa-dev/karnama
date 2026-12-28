@@ -3966,3 +3966,80 @@ test('press-and-hold on #fab records voice and opens Add Task sheet populated on
   fab.click();
   assert.match(h.doc.getElementById('draft').value, /جلسه با مشتری/);
 });
+
+test('sender can mark single, batch, and per-member outbox delegations done or pending with Undo', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }, { userId: 'u3', displayName: 'علی' }] }],
+      outbox: [
+        { id: 's-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'گزارش', date: '2026-12-28', status: 'in_progress' },
+        { id: 'b-1', batchId: 'bg-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u2', toName: 'رضا', title: 'اسکرام', date: '2026-12-28', status: 'in_progress' },
+        { id: 'b-2', batchId: 'bg-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', fromName: 'مدیر', toUserId: 'u3', toName: 'علی', title: 'اسکرام', date: '2026-12-28', status: 'pending' },
+      ],
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (opts.method === 'PATCH' && url.includes('/team/delegations/batch/')) {
+        const bid = url.split('/').pop();
+        const body = JSON.parse(opts.body || '{}');
+        const list = JSON.parse(h.eval(`JSON.stringify(TEAM.outbox.filter(d => d.batchId === ${JSON.stringify(bid)}))`))
+          .map(d => ({ ...d, status: body.status }));
+        return { ok: true, status: 200, async json() { return { delegations: list }; } };
+      }
+      if (opts.method === 'PATCH' && url.includes('/team/delegations/')) {
+        const id = url.split('/').pop();
+        const body = JSON.parse(opts.body || '{}');
+        const cur = JSON.parse(h.eval(`JSON.stringify(TEAM.outbox.find(d => d.id === ${JSON.stringify(id)}))`));
+        return { ok: true, status: 200, async json() { return { delegation: { ...cur, status: body.status } }; } };
+      }
+      return null;
+    },
+  });
+
+  await new Promise(r => setTimeout(r, 15));
+  h.eval(`S.tab = 10; render();`);
+  const pick = h.doc.getElementById('pick');
+
+  // 1. Single mark done from detail sheet
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="s-1"]').click();
+  assert.match(pick.querySelector('#obs-toggle-done').textContent, /انجام شد/);
+  pick.querySelector('#obs-toggle-done').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 's-1').status"), 'done');
+  assert.equal(pick.classList.contains('show'), false);
+
+  // Undo restores exact previous status (in_progress)
+  const undoBtn1 = h.doc.getElementById('toast').querySelector('button');
+  assert.ok(undoBtn1 && undoBtn1.textContent.includes('واگرد'));
+  undoBtn1.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 's-1').status"), 'in_progress');
+
+  // 2. Batch mark all done from batch detail sheet -> Undo restores mixed statuses (in_progress + pending)
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="bg-1"]').click();
+  pick.querySelector('#obs-batch-toggle-done').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-1').status"), 'done');
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-2').status"), 'done');
+  h.doc.getElementById('toast').querySelector('button').click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-1').status"), 'in_progress');
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-2').status"), 'pending');
+
+  // 3. Per-member mark done inside member menu
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="bg-1"]').click();
+  pick.querySelector('[data-obs-member="b-2"]').click();
+  pick.querySelector('#outbox-member-done').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-2').status"), 'done');
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-1').status"), 'in_progress');
+
+  // 4. Reopen done member
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="bg-1"]').click();
+  pick.querySelector('[data-obs-member="b-2"]').click();
+  assert.match(pick.querySelector('#outbox-member-done').textContent, /بازگردانی/);
+  pick.querySelector('#outbox-member-done').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-2').status"), 'pending');
+});
