@@ -1,6 +1,6 @@
-const C = 'karnama-v155';
+const C = 'karnama-v156';
 const PUSH_CACHE = 'karnama-push-meta';
-const FILES = ['./', './index.html', './core.js?v=155', './memory.js?v=155', './behavior.js?v=155', './study.js?v=155', './graph.js?v=155', './decision.js?v=155', './clarify.js?v=155', './team.js?v=155', './report.js?v=155', './views.js?v=155', './style.css?v=155', './manifest.json?v=155', './icon-192.png?v=155', './icon-512.png?v=155', './icon-maskable.png?v=155', './logo-karnama.png?v=155'];
+const FILES = ['./', './index.html', './core.js?v=156', './memory.js?v=156', './behavior.js?v=156', './study.js?v=156', './graph.js?v=156', './decision.js?v=156', './clarify.js?v=156', './team.js?v=156', './report.js?v=156', './views.js?v=156', './style.css?v=156', './manifest.json?v=156', './icon-192.png?v=156', './icon-512.png?v=156', './icon-maskable.png?v=156', './logo-karnama.png?v=156'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -97,8 +97,15 @@ async function showReminder(event) {
   }
   const {due, minutes:stage} = data;
   if (!Number.isSafeInteger(due) || due <= Date.now()) return;
-  const minutes = stage === 5 || stage === 15 ? stage : Math.ceil((due - Date.now()) / 60_000);
-  const label = new Intl.NumberFormat('fa-IR').format(minutes);
+  const minutes = Number.isInteger(stage) && stage >= 0 ? stage : Math.ceil((due - Date.now()) / 60_000);
+  const faFmt = new Intl.NumberFormat('fa-IR');
+  const bodyText = minutes <= 0
+    ? 'وقت انجام کار رسیده است'
+    : (minutes >= 1440 && minutes % 1440 === 0
+      ? `${faFmt.format(minutes / 1440)} روز تا زمان انجام کار`
+      : (minutes >= 60 && minutes % 60 === 0
+        ? `${faFmt.format(minutes / 60)} ساعت تا زمان انجام کار`
+        : `${faFmt.format(minutes)} دقیقه تا زمان انجام کار`));
   const receipt = {due, minutes:stage, at:Date.now(), displayed:false};
   const pushCache = await caches.open(PUSH_CACHE);
   let titles;
@@ -109,15 +116,16 @@ async function showReminder(event) {
       const legacyCache = await caches.open(C);
       cached = await legacyCache.match(titleUrl);
     }
-    titles = cached && (await cached.json())[due];
+    const rawEntry = cached && (await cached.json())[due];
+    titles = Array.isArray(rawEntry) ? rawEntry : (Array.isArray(rawEntry?.titles) ? rawEntry.titles : null);
   } catch {}
   // A rescheduled, completed or deleted task can still have a push in flight.
   if (!Array.isArray(titles) || !titles.length) return;
   try {
     await Promise.all(titles.map((title, index) => self.registration.showNotification(title, {
-      body: `${label} دقیقه تا زمان انجام کار`,
+      body: bodyText,
       icon: new URL('./icon-192.png', self.registration.scope).href,
-      tag: `karnama-upcoming-${due}-${stage || 'legacy'}-${index}`,
+      tag: `karnama-upcoming-${due}-${stage ?? 'legacy'}-${index}`,
       data: {page: new URL('./index.html', self.registration.scope).href},
     })));
     receipt.displayed = true;

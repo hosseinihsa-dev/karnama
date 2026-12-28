@@ -10,6 +10,17 @@ const json = (data, status = 200) => Response.json(data, {status});
 
 function nextReminder(schedule, now = Date.now()) {
   let next;
+  if (Array.isArray(schedule?.custom)) {
+    const sentSet = new Set(schedule.sentCustom || []);
+    for (const entry of schedule.custom) {
+      if (!entry || (entry.due <= now && !(entry.leadMinutes === 0 && now - entry.due <= 120_000))) continue;
+      const key = `${entry.due}:${entry.leadMinutes}`;
+      if (sentSet.has(key)) continue;
+      const at = entry.due - entry.leadMinutes * 60_000;
+      if (!next || at < next.at) next = {due: entry.due, minutes: entry.leadMinutes, at, custom: true, key};
+    }
+    return next;
+  }
   for (const due of schedule.pending) {
     if (due <= now) continue;
     const minutes = !schedule.sent.includes(due) && due - now > shortLeadMs ? 15 : 5;
@@ -21,7 +32,8 @@ function nextReminder(schedule, now = Date.now()) {
 
 function scheduleStatus(schedule, diagnostic) {
   const next = schedule && nextReminder(schedule);
-  return {next:next?.due ?? null, nextAt:next?.at ?? null, pending:schedule?.pending.length ?? 0, diagnostic};
+  const pendingCount = Array.isArray(schedule?.custom) ? schedule.custom.length : (schedule?.pending.length ?? 0);
+  return {next:next?.due ?? null, nextAt:next?.at ?? null, pending:pendingCount, diagnostic};
 }
 
 function validPushSubscription(subscription) {
@@ -2687,12 +2699,36 @@ export class ReminderDevice extends DurableObject {
     }
     const parsed = await readJsonBody(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({}, parsed.status);
-    const {subscription, times} = parsed.data || {};
-    if (!validSubscription(subscription) || !Array.isArray(times) || times.length > 256
-      || !times.every(Number.isSafeInteger)) return json({}, 400);
+    const {subscription, times, reminders} = parsed.data || {};
+    if (!validSubscription(subscription)) return json({}, 400);
     const now = Date.now();
     const previous = await storage.get('schedule');
-    const sent = previous?.sent.filter(due => due > now) || [];
+    if (Array.isArray(reminders)) {
+      if (reminders.length > 256 || !reminders.every(r =>
+        r && Number.isSafeInteger(r.due) && Number.isInteger(r.leadMinutes) && r.leadMinutes >= 0 && r.leadMinutes <= 10080
+      )) return json({}, 400);
+      const sentCustom = (previous?.sentCustom || []).filter(k => {
+        const due = Number(String(k).split(':')[0]);
+        return Number.isSafeInteger(due) && due > now;
+      });
+      const sentSet = new Set(sentCustom);
+      const seen = new Set();
+      const custom = [];
+      for (const r of reminders) {
+        if (r.due <= now || r.due >= now + 31 * dayMs) continue;
+        const key = `${r.due}:${r.leadMinutes}`;
+        if (seen.has(key) || sentSet.has(key)) continue;
+        seen.add(key);
+        custom.push({due: r.due, leadMinutes: r.leadMinutes});
+      }
+      custom.sort((a, b) => (a.due - a.leadMinutes * 60_000) - (b.due - b.leadMinutes * 60_000));
+      const schedule = {subscription, pending: [], sent: [], sentFive: [], custom, sentCustom};
+      await this.store(schedule);
+      return json(scheduleStatus(schedule, await storage.get('diagnostic')));
+    }
+    if (!Array.isArray(times) || times.length > 256
+      || !times.every(Number.isSafeInteger)) return json({}, 400);
+    const sent = previous?.sent?.filter(due => due > now) || [];
     const sentFive = previous?.sentFive?.filter(due => due > now) || [];
     const pending = [...new Set(times)].filter(due => due > now && due < now + 31 * dayMs && !sentFive.includes(due))
       .sort((a,b) => a-b);
@@ -2703,8 +2739,12 @@ export class ReminderDevice extends DurableObject {
 
   async store(schedule, retryAt = 0) {
     const storage = this.ctx.storage;
-    const expiry = [...schedule.sent, ...(schedule.sentFive || [])];
-    if (!schedule.pending.length && !expiry.length) {
+    const isCustom = Array.isArray(schedule.custom);
+    const expiry = isCustom
+      ? (schedule.sentCustom || []).map(k => Number(String(k).split(':')[0])).filter(Number.isFinite)
+      : [...(schedule.sent || []), ...(schedule.sentFive || [])];
+    const hasPending = isCustom ? schedule.custom.length > 0 : schedule.pending.length > 0;
+    if (!hasPending && !expiry.length) {
       await storage.deleteAlarm();
       await storage.delete('schedule');
       return;
@@ -2719,16 +2759,24 @@ export class ReminderDevice extends DurableObject {
     const schedule = await storage.get('schedule');
     if (!schedule) return;
     const now = Date.now();
-    schedule.pending = schedule.pending.filter(due => due > now);
-    schedule.sent = schedule.sent.filter(due => due > now);
-    schedule.sentFive = (schedule.sentFive || []).filter(due => due > now);
+    if (Array.isArray(schedule.custom)) {
+      schedule.custom = schedule.custom.filter(e => e && (e.due > now || (e.leadMinutes === 0 && now - e.due <= 120_000)));
+      schedule.sentCustom = (schedule.sentCustom || []).filter(k => Number(String(k).split(':')[0]) > now);
+    } else {
+      schedule.pending = schedule.pending.filter(due => due > now);
+      schedule.sent = schedule.sent.filter(due => due > now);
+      schedule.sentFive = (schedule.sentFive || []).filter(due => due > now);
+    }
     const next = nextReminder(schedule, now);
     if (!next || next.at > now) return this.store(schedule);
-    const {due, minutes} = next;
+    const {due, minutes, custom, key} = next;
     let response;
     try {
+      const ttl = custom
+        ? Math.max(60, Math.ceil((due - now) / 1000))
+        : Math.ceil((due - now - (minutes === 15 ? shortLeadMs : 0)) / 1000);
       response = await sendPushNotification(schedule.subscription, {due, minutes}, this.env, {
-        TTL: Math.ceil((due - now - (minutes === 15 ? shortLeadMs : 0)) / 1000),
+        TTL: ttl,
         urgency: 'high',
       });
       console.log('push response', response.status);
@@ -2742,7 +2790,10 @@ export class ReminderDevice extends DurableObject {
     if (!latest || latest.subscription.endpoint !== schedule.subscription.endpoint) return;
     if (response && [404,410].includes(response.status)) return this.store({pending:[], sent:[]});
     if (response?.ok) {
-      if (minutes === 15) latest.sent.push(due);
+      if (custom && Array.isArray(latest.custom)) {
+        latest.custom = latest.custom.filter(e => `${e.due}:${e.leadMinutes}` !== key);
+        latest.sentCustom = [...(latest.sentCustom || []), key];
+      } else if (minutes === 15) latest.sent.push(due);
       else {
         latest.pending = latest.pending.filter(time => time !== due);
         latest.sentFive = [...(latest.sentFive || []), due];

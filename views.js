@@ -72,7 +72,7 @@ function render(){
   const showSettings=S.tab===9;
   document.getElementById('settings-view').hidden=!showSettings;
   v.hidden=showSettings;
-  if(showSettings){if(typeof renderCalendarSettings==='function')renderCalendarSettings();v.replaceChildren();return}
+  if(showSettings){if(typeof renderCalendarSettings==='function')renderCalendarSettings();if(typeof renderDefaultReminderSetting==='function')renderDefaultReminderSetting();v.replaceChildren();return}
   const pages={0:advisorHome,1:tomorrowView,2:weekView,3:monthView,4:catView,5:studyView,6:plannerPage,7:tasksView,8:graphView,10:outboxView,11:teamManageView,12:(typeof dailyReportView==='function'?dailyReportView:advisorHome)};
   v.innerHTML=(pages[S.tab]||advisorHome)(overdue,list,doneN,today);
   const upcomingDetails=v.querySelector('#advisor-next-tasks');
@@ -1099,6 +1099,136 @@ function setAiSplitStatus(msg=''){
   aiSplitStatus.textContent=msg;
   aiSplitStatus.hidden=!msg;
 }
+const DEFAULT_REMINDER_KEY='karnama.default-reminder-min';
+const DELEGATED_REMINDER_KEY='karnama.delegated-reminders.v1';
+const REMINDER_PRESETS=[[null,'بدون یادآور'],[0,'سر وقت'],[5,'۵ دقیقه قبل'],[10,'۱۰ دقیقه قبل'],[15,'۱۵ دقیقه قبل'],[30,'۳۰ دقیقه قبل'],[60,'۱ ساعت قبل'],[1440,'۱ روز قبل']];
+
+function normalizeReminderMinutes(value){
+  if(value===null||value==='none'||value==='off')return null;
+  if(value===undefined||value==='')return undefined;
+  const n=Number(value);
+  if(!Number.isInteger(n)||n<0||n>10080)return undefined;
+  return n;
+}
+
+function defaultReminderMinutes(){
+  try{
+    const raw=localStorage.getItem(DEFAULT_REMINDER_KEY);
+    if(raw===null||raw==='')return 15;
+    if(raw==='none'||raw==='off')return null;
+    const n=normalizeReminderMinutes(raw);
+    return n===undefined?15:n;
+  }catch{return 15}
+}
+
+function setDefaultReminderMinutes(value){
+  const normVal=normalizeReminderMinutes(value);
+  try{
+    if(normVal===null)localStorage.setItem(DEFAULT_REMINDER_KEY,'none');
+    else localStorage.setItem(DEFAULT_REMINDER_KEY,String(normVal===undefined?15:normVal));
+  }catch{}
+  if(typeof scheduleBackgroundReminderSync==='function')scheduleBackgroundReminderSync();
+}
+
+function loadDelegatedReminders(){
+  try{
+    const parsed=JSON.parse(localStorage.getItem(DELEGATED_REMINDER_KEY)||'{}');
+    return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};
+  }catch{return {}}
+}
+
+function getDelegatedReminder(delegationId){
+  const rawId=String(delegationId||'').replace(/^del-/,'');
+  if(!rawId)return undefined;
+  const map=loadDelegatedReminders();
+  if(!Object.prototype.hasOwnProperty.call(map,rawId))return undefined;
+  return normalizeReminderMinutes(map[rawId]);
+}
+
+function setDelegatedReminder(delegationId,value){
+  const rawId=String(delegationId||'').replace(/^del-/,'');
+  if(!rawId)return;
+  const map=loadDelegatedReminders();
+  const normVal=normalizeReminderMinutes(value);
+  if(normVal===undefined)delete map[rawId];
+  else map[rawId]=normVal;
+  try{localStorage.setItem(DELEGATED_REMINDER_KEY,JSON.stringify(map))}catch{}
+  if(typeof scheduleBackgroundReminderSync==='function')scheduleBackgroundReminderSync();
+}
+
+function effectiveTaskReminderMinutes(task){
+  const d=task?.meta?.delegated;
+  if(d&&d.id!==undefined){
+    const override=getDelegatedReminder(d.id);
+    if(override!==undefined)return override;
+  }
+  if(task?.meta&&Object.prototype.hasOwnProperty.call(task.meta,'reminderMinutes')){
+    const m=normalizeReminderMinutes(task.meta.reminderMinutes);
+    if(m!==undefined)return m;
+  }
+  return defaultReminderMinutes();
+}
+
+function formatReminderLead(val){
+  const v=val===undefined?defaultReminderMinutes():normalizeReminderMinutes(val);
+  if(v===null)return 'بدون یادآور';
+  if(v===0)return 'سر وقت';
+  if(v>=1440&&v%1440===0)return `${fa(v/1440)} روز قبل`;
+  if(v>=60&&v%60===0)return `${fa(v/60)} ساعت قبل`;
+  return `${fa(v)} دقیقه قبل`;
+}
+
+function openReminderMinutesPicker({title='زمان یادآور',current=undefined,onPick}){
+  const effective=current===undefined?defaultReminderMinutes():normalizeReminderMinutes(current);
+  pk._onDismiss=null;
+  pk.classList.remove('cat-mode','outbox-sheet-mode');
+  pkbx.classList.remove('cat-mode','memory-box','outbox-sheet-box');
+  const presetsHtml=REMINDER_PRESETS.map(([val,lbl])=>{
+    const isOn=val===effective;
+    const raw=val===null?'none':String(val);
+    return `<button type="button" class="op ${isOn?'on':''}" data-rem-preset="${raw}">${lbl}</button>`;
+  }).join('');
+  const customVal=typeof effective==='number'&&!REMINDER_PRESETS.some(([v])=>v===effective)?String(effective):'';
+  pkbx.innerHTML=`<h4>${esc(title)}</h4>
+    <div class="reminder-picker-grid">${presetsHtml}</div>
+    <div class="reminder-picker-custom">
+      <input type="number" id="rem-custom-min" min="0" max="10080" inputmode="numeric" placeholder="دقیقه دلخواه (مثلاً ۴۵)" value="${esc(customVal)}" aria-label="دقیقه دلخواه یادآور">
+      <button type="button" id="rem-custom-save">تأیید</button>
+    </div>`;
+  pkbx.querySelectorAll('[data-rem-preset]').forEach(btn=>{
+    btn.onclick=()=>{
+      const next=btn.dataset.remPreset==='none'?null:Number(btn.dataset.remPreset);
+      pk.classList.remove('show');
+      if(typeof onPick==='function')onPick(next);
+    };
+  });
+  const saveBtn=pkbx.querySelector('#rem-custom-save');
+  if(saveBtn)saveBtn.onclick=()=>{
+    const input=pkbx.querySelector('#rem-custom-min');
+    const raw=String(input?.value||'').trim();
+    const num=Number(raw);
+    if(raw===''||!Number.isInteger(num)||num<0||num>10080){
+      toast('یک عدد صحیح بین ۰ تا ۱۰۰۸۰ دقیقه وارد کن.',3200);
+      return;
+    }
+    pk.classList.remove('show');
+    if(typeof onPick==='function')onPick(num);
+  };
+  pk.classList.add('show');
+}
+
+function renderDefaultReminderSetting(){
+  const sel=document.getElementById('default-reminder-select');
+  if(!sel)return;
+  const cur=defaultReminderMinutes();
+  sel.value=cur===null?'off':String(cur);
+  sel.onchange=()=>{
+    setDefaultReminderMinutes(sel.value);
+    toast(`یادآور پیش‌فرض روی «${formatReminderLead(defaultReminderMinutes())}» تنظیم شد.`,2800);
+  };
+}
+renderDefaultReminderSetting();
+
 function openSheet(id,options={}){
   if(typeof ensureTeamSync==='function')ensureTeamSync().catch(()=>{});
   const t=id?byId(id):null;
@@ -1112,6 +1242,9 @@ function openSheet(id,options={}){
   const hasSyncedTp=typeof TEAM!=='undefined'&&TEAM?.token&&Array.isArray(TEAM.teamProjects);
   S.sheetTeamProject=(existingTp&&existingTp.id&&(!hasSyncedTp||TEAM.teamProjects.some(p=>p.id===existingTp.id)))?existingTp:null;
   S.sheetProjectManual=Boolean(t||S.sheetProject||S.sheetTeamProject);
+  S.sheetReminderMinutes=(t&&t.meta&&Object.prototype.hasOwnProperty.call(t.meta,'reminderMinutes'))
+    ? normalizeReminderMinutes(t.meta.reminderMinutes)
+    : undefined;
   resetSheetAssigneeState(Boolean(t));
   S.sheetRawInput='';
   S.sheetNoteManual=false;
@@ -1429,8 +1562,12 @@ function updatePv(){
     const pClass=!pItems.length?'c-nu':openCount?'c-prog':'c-rem';
     prerequisiteChip=`<button type="button" class="chip ${pClass}" data-f="prerequisite">${scheduleIcon('M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71')}<span>${pLabel}</span></button>`;
   }
+  const remChip=(!isDelegating&&g.time)
+    ? `<button type="button" class="chip ${S.sheetReminderMinutes===null?'c-nu':'c-rem'}" data-f="reminder">${scheduleIcon('M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0')}<span>${formatReminderLead(S.sheetReminderMinutes)}</span></button>`
+    : '';
   pc.innerHTML=
     `<button class="chip c-nu" data-f="date">${scheduleIcon('M5 5h14v16H5zM8 3v4m8-4v4M5 10h14')}<span>${dl}</span></button>`+
+    remChip+
     (showProjectChip?`<button type="button" class="chip c-nu sheet-project" data-f="project" aria-haspopup="dialog">${projectIcon}<span>${shownProject?esc(shownProject.name):'بدون پروژه'}</span></button>`:'')+
     (isDelegating?'':`<button class="chip c-inf" data-f="rep">${scheduleIcon('M20 7H8a5 5 0 0 0-5 5m17-9v4h-4M4 17h12a5 5 0 0 0 5-5M4 21v-4h4')}<span>${g.rep?repLabel(g):'بدون تکرار'}</span></button>`)+
     assigneeChip+includeSelfChip+prerequisiteChip;
@@ -1923,6 +2060,14 @@ function picker(f){
   if(f==='assignee'){chooseSheetAssignee();return}
   if(f==='includeSelf'){S.sheetIncludeSelf=!S.sheetIncludeSelf;S.sheetIncludeSelfManual=true;updatePv();return}
   if(f==='outboxTarget'){openOutboxTargetPicker();return}
+  if(f==='reminder'){
+    openReminderMinutesPicker({
+      title:'زمان یادآور این کار',
+      current:S.sheetReminderMinutes,
+      onPick:val=>{S.sheetReminderMinutes=val;if(S.pv)S.pv.touched=true;updatePv()},
+    });
+    return;
+  }
   if(f==='prerequisite'){if(S.edit)openPrerequisitePicker(S.edit,{fromSheet:true});return}
   pk._onDismiss=null;
   pkbx.classList.remove('memory-box');
@@ -2589,6 +2734,9 @@ function delegatedTaskPicker(t){
   const forwardBtnHtml=t.done
     ? ''
     : `<button class="op" id="delegated-forward">ارجاع به هم‌تیمی دیگر</button>`;
+  const remBtnHtml=t.time&&!t.done
+    ? `<button class="op" id="delegated-reminder">یادآور من: ${esc(formatReminderLead(effectiveTaskReminderMinutes(t)))}</button>`
+    : '';
   pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
     <h4>${esc(t.title)}</h4>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
@@ -2597,11 +2745,24 @@ function delegatedTaskPicker(t){
     <div class="delegated-actions">
       ${progressBtnHtml}
       <button class="op ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
+      ${remBtnHtml}
       ${forwardBtnHtml}
       ${prereqBtnHtml}
       <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
       <button class="op" id="delegated-close">بستن</button>
     </div>`;
+  const remBtn=pkbx.querySelector('#delegated-reminder');
+  if(remBtn)remBtn.onclick=()=>{
+    openReminderMinutesPicker({
+      title:'یادآور من برای این کار',
+      current:getDelegatedReminder(d.id),
+      onPick:val=>{
+        setDelegatedReminder(d.id,val);
+        toast(`یادآور این کار روی «${formatReminderLead(val)}» تنظیم شد.`,2800);
+        delegatedTaskPicker(t);
+      },
+    });
+  };
   const progressBtn=pkbx.querySelector('#delegated-progress');
   if(progressBtn){
     progressBtn.onclick=()=>{
@@ -2917,6 +3078,8 @@ function saveTaskFromSheet(){
       const keepSelf=Boolean(S.sheetIncludeSelf);
       const t=JSON.parse(JSON.stringify(original));
       const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
+    if(S.sheetReminderMinutes!==undefined)changes.meta.reminderMinutes=S.sheetReminderMinutes;
+    else delete changes.meta.reminderMinutes;
       changes.meta.domain='work';
       const targetTeam=S.sheetAssigneeTeam||(teams.find(tm=>tm.id===selectedAssignees[0].teamId)||{id:selectedAssignees[0].teamId,name:selectedAssignees[0].teamName||'تیم'});
       const scopedTp=teamProject&&teamProject.teamId===targetTeam.id?teamProject:null;
@@ -2992,6 +3155,8 @@ function saveTaskFromSheet(){
     }
     const t=JSON.parse(JSON.stringify(original));
     const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
+    if(S.sheetReminderMinutes!==undefined)changes.meta.reminderMinutes=S.sheetReminderMinutes;
+    else delete changes.meta.reminderMinutes;
     changes.meta.domain=S.space;
     if(project){changes.meta.project=project;delete changes.meta.teamProject}
     else if(teamProject){changes.meta.teamProject=teamProject;delete changes.meta.project}
@@ -3170,6 +3335,7 @@ function saveTaskFromSheet(){
     });
   }
   const newTask={id:Date.now(),title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
+  if(S.sheetReminderMinutes!==undefined)newTask.meta.reminderMinutes=S.sheetReminderMinutes;
   newTask.meta.domain=S.space;
   if(project)newTask.meta.project=project;
   else if(teamProject)newTask.meta.teamProject=teamProject;
@@ -5211,8 +5377,8 @@ function scheduleBackgroundReminderSync() {
   reminderDebounceTimer = setTimeout(() => { syncAndroidReminders().catch(() => {}); }, 400);
 }
 
-function reminderTasks(now = Date.now()) {
-  const dates = new Map();
+function reminderEntries(now = Date.now()) {
+  const byDue = new Map();
   const allTasks = typeof instOn === 'function'
     ? (date => instOn(date, [...(typeof S !== 'undefined' && Array.isArray(S?.tasks) ? S.tasks : []), ...(typeof delegatedInboxTasks === 'function' ? delegatedInboxTasks() : [])]))
     : (date => spaceInstancesOn(date));
@@ -5221,12 +5387,26 @@ function reminderTasks(now = Date.now()) {
     for (const task of allTasks(date)) {
       const time = String(task.time || '').match(/^(\d{1,2}):([0-5]\d)$/);
       if (!time || +time[1] > 23 || task.done || graphReadiness(task, date).blocked) continue;
+      const lead = typeof effectiveTaskReminderMinutes === 'function' ? effectiveTaskReminderMinutes(task) : 15;
+      if (lead === null) continue;
       const due = fromIso(date);
       due.setHours(+time[1], +time[2], 0, 0);
       if (+due <= now) continue;
-      if (!dates.has(+due)) dates.set(+due, []);
-      dates.get(+due).push(String(task.title || 'کار زمان‌دار'));
+      const key = `${+due}:${lead}`;
+      if (!byDue.has(key)) byDue.set(key, { due: +due, leadMinutes: lead, titles: [] });
+      byDue.get(key).titles.push(String(task.title || 'کار زمان‌دار'));
     }
+  }
+  return [...byDue.values()]
+    .sort((a, b) => (a.due - a.leadMinutes * 60_000) - (b.due - b.leadMinutes * 60_000))
+    .slice(0, 256);
+}
+
+function reminderTasks(now = Date.now()) {
+  const dates = new Map();
+  for (const e of reminderEntries(now)) {
+    if (!dates.has(e.due)) dates.set(e.due, []);
+    dates.get(e.due).push(...e.titles);
   }
   return new Map([...dates].sort(([a], [b]) => a - b).slice(0, 256));
 }
@@ -5256,20 +5436,32 @@ function syncAndroidReminders() {
     const subscription = await ensurePushSubscription(registration);
     if (!subscription) throw new Error('Push subscription unavailable');
     const testDue = Number(localStorage.getItem(reminderTestKey));
-    const tasks = reminderTasks();
+    const entries = reminderEntries();
+    const tasks = new Map();
+    for (const e of entries) {
+      if (!tasks.has(e.due)) tasks.set(e.due, []);
+      tasks.get(e.due).push(...e.titles);
+    }
+    const reminders = entries.map(e => ({ due: e.due, leadMinutes: e.leadMinutes }));
     const times = [...tasks.keys()];
-    if (testDue > Date.now() && !times.includes(testDue)) {
-      tasks.set(testDue,['آزمون یادآور chika']);
-      times.push(testDue);
-      times.sort((a,b) => a-b);
-      times.length = Math.min(times.length, 256);
+    if (testDue > Date.now()) {
+      if (!times.includes(testDue)) {
+        tasks.set(testDue, ['آزمون یادآور chika']);
+        times.push(testDue);
+        times.sort((a,b) => a-b);
+        times.length = Math.min(times.length, 256);
+      }
+      if (!reminders.some(r => r.due === testDue && r.leadMinutes === 15)) {
+        reminders.unshift({ due: testDue, leadMinutes: 15 });
+        reminders.length = Math.min(reminders.length, 256);
+      }
     }
     const cache = await caches.open(PUSH_META_CACHE);
     await cache.put(new URL('./__push-titles', registration.scope), Response.json(Object.fromEntries(tasks)));
     const result = await reminderRequest('/schedule', {
       method: 'PUT',
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
-      body: JSON.stringify({subscription: subscription.toJSON(), times}),
+      body: JSON.stringify({subscription: subscription.toJSON(), times, reminders}),
     });
     if (typeof ensureTeamPushSynced === 'function') ensureTeamPushSynced().catch(() => {});
     const next = result.next && new Date(Math.max(Date.now(), result.nextAt ?? result.next - reminderLeadMs))

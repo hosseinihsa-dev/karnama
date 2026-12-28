@@ -1,9 +1,9 @@
 {
-  "name": "chika · v155",
+  "name": "chika · v156",
   "short_name": "chika",
   "lang": "fa",
   "dir": "rtl",
-  "start_url": "./index.html?app=155",
+  "start_url": "./index.html?app=156",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

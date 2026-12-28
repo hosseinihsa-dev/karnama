@@ -71,6 +71,53 @@ test('a Cloudflare alarm sends once and advances to the next reminder', async ()
   assert.equal(appleRes.status, 200);
 });
 
+test('custom reminders schedule sends exactly one push at the configured leadMinutes', async () => {
+  let now = 1_800_000_000_000;
+  let alarmAt;
+  const records = new Map();
+  const payloads = [];
+  const source = fs.readFileSync(require('node:path').join(__dirname, 'worker.js'), 'utf8')
+    .replace(/^import .*;$/gm, '').replace('export default', 'globalThis.router =')
+    .replace('export class ReminderDevice', 'globalThis.ReminderDevice = class');
+  const context = vm.createContext({
+    URL, Response, Headers, AbortSignal, TextDecoder,
+    Date: {now: () => now},
+    DurableObject: class { constructor(ctx, env) { this.ctx = ctx; this.env = env; } },
+    webPush: {generateRequestDetails: (subscription, payload) => {
+      payloads.push(JSON.parse(payload));
+      return {endpoint: subscription.endpoint, method: 'POST'};
+    }},
+    fetch: async () => new Response(null, {status: 201}),
+  });
+  vm.runInContext(source, context);
+  const storage = {
+    get: async key => structuredClone(records.get(key)),
+    put: async (key, value) => { records.set(key, structuredClone(value)); },
+    delete: async key => { records.delete(key); },
+    setAlarm: async at => { alarmAt = at; },
+    deleteAlarm: async () => { alarmAt = undefined; },
+  };
+  const device = new context.ReminderDevice({storage}, {});
+  const subscription = {endpoint: 'https://fcm.googleapis.com/wp/custom', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}};
+  const due1 = now + 60 * 60_000; // 1 hour from now, lead 30 min -> fires in 30 min
+  const due2 = now + 20 * 60_000; // 20 min from now, lead 0 min -> fires in 20 min
+  const res = await device.fetch(new Request('https://example.com/schedule', {
+    method: 'PUT',
+    body: JSON.stringify({subscription, times: [due1, due2], reminders: [{due: due1, leadMinutes: 30}, {due: due2, leadMinutes: 0}]}),
+  }));
+  assert.equal(res.status, 200);
+  assert.equal(alarmAt, now + 20 * 60_000, 'earliest custom reminder (due2 at 0 min lead) should fire first');
+  now = alarmAt;
+  await device.alarm();
+  assert.equal(payloads.length, 1);
+  assert.deepEqual(payloads[0], {due: due2, minutes: 0});
+  assert.equal(alarmAt, due1 - 30 * 60_000, 'next alarm should advance to due1 - 30 min');
+  now = alarmAt;
+  await device.alarm();
+  assert.equal(payloads.length, 2);
+  assert.deepEqual(payloads[1], {due: due1, minutes: 30});
+});
+
 test('AI endpoints parse text and transcribe inline audio via Gemini', async () => {
   const calls = [];
   const source = fs.readFileSync(require('node:path').join(__dirname, 'worker.js'), 'utf8')

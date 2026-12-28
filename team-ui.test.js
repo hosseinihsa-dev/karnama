@@ -4096,3 +4096,51 @@ test('outbox page switches between ارسال‌شده and دریافت‌شده
   assert.equal(pick.classList.contains('show'), true);
   assert.ok(pick.querySelector('#delegated-progress'), 'should open delegatedTaskPicker with شروع کردم action');
 });
+
+test('per-task custom reminder lead time works for personal tasks, default setting, and incoming delegated tasks', () => {
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'یحیی' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', members: [{ userId: 'u1', displayName: 'یحیی' }, { userId: 'u2', displayName: 'رضا' }] }],
+      inbox: [
+        { id: 'in-r1', teamId: 't1', teamName: 'فنی', fromUserId: 'u2', fromName: 'رضا', toUserId: 'u1', toName: 'یحیی', title: 'جلسه مهم', date: tomorrow, time: '16:00', status: 'pending' },
+      ],
+      outbox: [],
+    },
+  });
+
+  // 1. Default reminder is 15 min
+  assert.equal(h.eval('defaultReminderMinutes()'), 15);
+  const defSel = h.doc.getElementById('default-reminder-select');
+  defSel.value = '30';
+  defSel.dispatchEvent('change');
+  assert.equal(h.eval('defaultReminderMinutes()'), 30);
+
+  // 2. Personal task sheet shows reminder chip when time is set and supports custom minute input
+  h.eval(`S.space = 'work'; openSheet();`);
+  h.doc.getElementById('draft').value = 'تماس با تأمین‌کننده';
+  h.eval(`S.pv.title = 'تماس با تأمین‌کننده'; S.pv.titleManual = true; S.pv.touched = true; S.pv.date = ${JSON.stringify(tomorrow)}; S.pv.time = '14:00'; updatePv();`);
+  const remChip = h.doc.querySelector('#pvchips [data-f="reminder"]');
+  assert.ok(remChip, 'timed task should render reminder chip');
+  remChip.click();
+  const pick = h.doc.getElementById('pick');
+  pick.querySelector('#rem-custom-min').value = '45';
+  pick.querySelector('#rem-custom-save').click();
+  assert.equal(h.eval('S.sheetReminderMinutes'), 45);
+  h.doc.getElementById('submit').click();
+  assert.equal(h.eval('S.tasks[0].meta.reminderMinutes'), 45);
+
+  // 3. Incoming delegated task supports local override without mutating TEAM.inbox
+  h.eval(`delegatedTaskPicker(delegatedInboxTasks()[0]);`);
+  const dRemBtn = pick.querySelector('#delegated-reminder');
+  assert.ok(dRemBtn);
+  dRemBtn.click();
+  pick.querySelector('[data-rem-preset="none"]').click();
+  assert.equal(h.eval("getDelegatedReminder('in-r1')"), null);
+
+  // 4. Effective reminder resolves personal 45-min and muted delegated null cleanly
+  assert.equal(h.eval('effectiveTaskReminderMinutes(S.tasks[0])'), 45);
+  assert.equal(h.eval('effectiveTaskReminderMinutes(delegatedInboxTasks()[0])'), null);
+});

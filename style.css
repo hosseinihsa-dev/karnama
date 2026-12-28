@@ -441,6 +441,13 @@ body.advisor-mode main{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
 .settings-card p:empty{display:none}
 .settings-actions{display:grid;gap:8px;margin-block-start:10px}
 .settings-actions button{min-height:44px;padding:8px 12px;border-radius:13px;background:#1e2027;color:#f2f0eb;text-align:start;font:inherit;font-size:var(--text-body);font-weight:700}
+.settings-field-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;border-radius:13px;background:#1a1c22;border:1px solid #282b34}
+.settings-field-row label{font-family:inherit;font-size:12px;font-weight:600;color:#d6d4ce}
+.settings-field-row select{min-height:38px;border-radius:10px;background:#121317;border:1px solid #30333e;color:#D7F56B;padding:4px 10px;font-family:inherit;font-size:12px;font-weight:700;color-scheme:dark}
+.reminder-picker-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}
+.reminder-picker-custom{display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid #262932}
+.reminder-picker-custom input{flex:1;min-width:0;height:42px;border-radius:11px;background:#1b1d23;border:1px solid #2f323d;color:#f2f0eb;padding:0 11px;font-family:inherit;font-size:13px;direction:ltr;text-align:center}
+.reminder-picker-custom button{min-height:42px;padding:0 14px;border-radius:11px;background:#B5DA32;color:#101408;font-family:inherit;font-size:12px;font-weight:750;border:0;cursor:pointer}
 .settings-actions button:is(#settings-backup,#push-reminders,#gcal-connect){background:#B5DA32;color:#101408}
 .settings-actions button:disabled{opacity:.5}
 .settings-actions button:focus-visible{outline:2px solid #DDF874;outline-offset:2px}
