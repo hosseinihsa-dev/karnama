@@ -3855,4 +3855,9 @@ test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7
   reportBtn.click();
   assert.equal(h.eval('S.tab'), 12);
   assert.ok(reportBtn.classList.contains('on'));
+
+  // CSS regression guard: bottom nav must stay visible and not be covered by legacy .home-add-task
+  const css = fs.readFileSync('style.css', 'utf8');
+  assert.doesNotMatch(css, /body\s*>\s*nav\s*\{\s*display\s*:\s*none/i, 'style.css must not hide body>nav');
+  assert.match(css, /\.home-add-task\{[^}]*display:none!important/, 'legacy fixed .home-add-task must be hidden so it does not overlap nav');
 });
