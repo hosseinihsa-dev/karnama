@@ -791,13 +791,13 @@ test('outboxView renders pending/completed delegations, applies reschedule, edit
 
   assert.equal(h.eval('S.tab'), 10);
   const viewText = h.doc.getElementById('view').textContent;
-  assert.match(viewText, /در انتظار/);
+  assert.match(viewText, /ارجاع‌ها/);
   assert.match(viewText, /انجام‌شده/);
   assert.match(viewText, /تست API/);
   assert.match(viewText, /مستندات/);
   assert.match(viewText, /بعدازظهر بهتر است/);
 
-  // 1-click apply reschedule
+  // 1-click apply reschedule (remains directly on card for instant action)
   const applyBtn = h.doc.querySelector('[data-act="outboxApplyReschedule"][data-id="out-1"]');
   assert.ok(applyBtn, '1-click apply reschedule button should render');
   applyBtn.click();
@@ -809,12 +809,16 @@ test('outboxView renders pending/completed delegations, applies reschedule, edit
   assert.equal(patch.body.time, '16:00');
   assert.equal(patch.body.clearReschedule, true);
 
-  // In-app delete confirmation (never confirm())
-  const delBtn = h.doc.querySelector('[data-act="outboxDelete"][data-id="out-2"]');
-  assert.ok(delBtn);
-  delBtn.click();
+  // Open detail bottom sheet for out-2 -> in-app delete confirmation (never confirm())
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="out-2"]').click();
   const pick = h.doc.getElementById('pick');
   assert.equal(pick.classList.contains('show'), true);
+  assert.equal(pick.classList.contains('outbox-sheet-mode'), true);
+  const delBtn = pick.querySelector('#obs-del');
+  assert.ok(delBtn);
+  delBtn.click();
+  assert.equal(pick.classList.contains('show'), true);
+  assert.equal(pick.classList.contains('outbox-sheet-mode'), false, 'confirm modal must reset bottom sheet mode');
   const confirmDel = pick.querySelector('#outbox-delete-confirm');
   assert.ok(confirmDel);
   confirmDel.click();
@@ -1193,7 +1197,8 @@ test('openOutboxEditPicker edits date/time, calls updateDelegation, and updates 
   await new Promise(r => setTimeout(r, 10));
   await new Promise(r => setTimeout(r, 10));
   h.eval('S.tab = 10; render();');
-  const editBtn = h.doc.querySelector('[data-act="outboxEdit"][data-id="out-edit-1"]');
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="out-edit-1"]').click();
+  const editBtn = h.doc.getElementById('pick').querySelector('#obs-edit');
   assert.ok(editBtn);
   editBtn.click();
 
@@ -1574,15 +1579,17 @@ test('outboxView groups batchId into one team card with per-member status, resch
   assert.match(text, /تیم AI/);
   assert.match(text, /۳ نفر/);
   assert.match(text, /عباسی\s*✓/);
-  assert.match(text, /کریمی\s*⏳/);
-  assert.match(text, /رضایی\s*⏳/);
+  assert.match(text, /کریمی\s*[·●!]/);
+  assert.match(text, /رضایی\s*[·●!]/);
   assert.match(text, /تداخل دارم/);
   assert.ok(cards[0].querySelector('[data-act="outboxApplyReschedule"][data-id="b1-2"]'));
 
-  // Batch edit via capture sheet (#ov)
-  cards[0].querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
-  const ov = h.doc.getElementById('ov');
+  // Open batch detail sheet -> Batch edit via capture sheet (#ov)
+  cards[0].querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
   const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  pick.querySelector('#obs-batch-edit').click();
+  const ov = h.doc.getElementById('ov');
   assert.equal(ov.classList.contains('show'), true);
   assert.equal(h.doc.getElementById('sh-title').textContent, 'ویرایش ارجاع گروهی');
   h.doc.getElementById('draft').value = 'جلسه اسکرام جدید';
@@ -1593,8 +1600,9 @@ test('outboxView groups batchId into one team card with per-member status, resch
   assert.equal(h.eval('TEAM.outbox[0].title'), 'جلسه اسکرام جدید');
   assert.equal(ov.classList.contains('show'), false);
 
-  // Batch delete
-  h.doc.querySelector('[data-act="outboxBatchDelete"][data-id="batch-1"]').click();
+  // Open batch detail sheet -> Batch delete
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
+  pick.querySelector('#obs-batch-del').click();
   assert.equal(pick.classList.contains('show'), true);
   pick.querySelector('#outbox-delete-confirm').click();
   await new Promise(r => setTimeout(r, 20));
@@ -1854,15 +1862,14 @@ test('outboxView batch card uses common schedule for header/batch edit and shows
     { id: 'm3', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u3', toName: 'رضایی', title: 'اسکرام', date: baseDate, time: '10:00', slot: 0, priority: 1, status: 'pending' },
   ]);
   h1.eval('S.tab = 10; render();');
-  const card1 = h1.doc.querySelector('.outbox-batch-card');
-  const meta1 = card1.querySelector('.outbox-meta').textContent;
-  assert.match(meta1, /۱۰:۰۰/);
-  assert.doesNotMatch(meta1, /۱۶:۳۰/);
-  const rows1 = card1.querySelectorAll('.outbox-member-row');
-  assert.equal(rows1[0].querySelector('.outbox-member-when'), null);
-  assert.ok(rows1[1].querySelector('.outbox-member-when'));
-  assert.match(rows1[1].querySelector('.outbox-member-when').textContent, /۱۶:۳۰/);
-  assert.equal(rows1[2].querySelector('.outbox-member-when'), null);
+  h1.doc.querySelector('.outbox-batch-card [data-act="outboxBatchDetail"]').click();
+  const sheet1 = h1.doc.getElementById('pick');
+  assert.match(sheet1.querySelector('.outbox-sheet-grid').textContent, /۱۰:۰۰/);
+  assert.doesNotMatch(sheet1.querySelector('.outbox-sheet-grid').textContent, /۱۶:۳۰/);
+  const rows1 = sheet1.querySelectorAll('.outbox-sheet-member');
+  assert.match(rows1[0].textContent, /همان زمان مشترک/);
+  assert.match(rows1[1].textContent, /۱۶:۳۰/);
+  assert.match(rows1[2].textContent, /همان زمان مشترک/);
 
   // Case B: items[0] rescheduled (header & batch edit must still show common baseDate 10:00, not items[0]'s movedDate 16:30)
   const h0 = makeHarness([
@@ -1870,16 +1877,15 @@ test('outboxView batch card uses common schedule for header/batch edit and shows
     { id: 'm2', batchId: 'b1', teamId: 't1', teamName: 'AI', fromUserId: 'u0', toUserId: 'u2', toName: 'کریمی', title: 'اسکرام', date: baseDate, time: '10:00', slot: 0, priority: 1, status: 'pending', createdAt: '2026-12-12T08:00:00Z', updatedAt: '2026-12-12T08:00:00Z' },
   ]);
   h0.eval('S.tab = 10; render();');
-  const card0 = h0.doc.querySelector('.outbox-batch-card');
-  const meta0 = card0.querySelector('.outbox-meta').textContent;
-  assert.match(meta0, /۱۰:۰۰/);
-  assert.doesNotMatch(meta0, /۱۶:۳۰/);
-  const rows0 = card0.querySelectorAll('.outbox-member-row');
-  assert.ok(rows0[0].querySelector('.outbox-member-when'));
-  assert.match(rows0[0].querySelector('.outbox-member-when').textContent, /۱۶:۳۰/);
-  assert.equal(rows0[1].querySelector('.outbox-member-when'), null);
+  h0.doc.querySelector('.outbox-batch-card [data-act="outboxBatchDetail"]').click();
+  const sheet0 = h0.doc.getElementById('pick');
+  assert.match(sheet0.querySelector('.outbox-sheet-grid').textContent, /۱۰:۰۰/);
+  assert.doesNotMatch(sheet0.querySelector('.outbox-sheet-grid').textContent, /۱۶:۳۰/);
+  const rows0 = sheet0.querySelectorAll('.outbox-sheet-member');
+  assert.match(rows0[0].textContent, /۱۶:۳۰/);
+  assert.match(rows0[1].textContent, /همان زمان مشترک/);
 
-  card0.querySelector('[data-act="outboxBatchEdit"][data-id="b1"]').click();
+  sheet0.querySelector('#obs-batch-edit').click();
   assert.equal(h0.doc.getElementById('ov').classList.contains('show'), true);
   assert.equal(h0.eval('S.pv.date'), baseDate);
   assert.equal(h0.eval('S.pv.time'), '10:00');
@@ -1910,7 +1916,7 @@ test('teamTitleName deduplicates leading تیم prefix across capture, outbox, a
   assert.equal(h.eval('titleFrom(dr.value, TEAM.teammates, TEAM.teams)'), 'جلسه');
 
   h.eval('S.tab = 10; render();');
-  const meta = h.doc.querySelector('.outbox-batch-card .outbox-meta').textContent;
+  const meta = h.doc.querySelector('.outbox-batch-card .outbox-line2').textContent;
   assert.match(meta, /^تیم AI/);
   assert.doesNotMatch(meta, /تیم تیم/);
 });
@@ -2577,13 +2583,14 @@ test('delegated task in_progress flow: picker button, card/advisor badges, and o
   h.doc.querySelector('[data-act="edit"][data-id="del-d1"]').click();
   assert.match(pick.querySelector('#delegated-progress').textContent, /بازگرداندن به در انتظار/);
 
-  // Outbox view shows single card & batch card in_progress indicators + started time
+  // Outbox view shows compact batch card, and detail sheet shows in_progress badge + started time
   h.eval(`S.tab = 10; render();`);
   const viewHtml = h.doc.getElementById('view').innerHTML;
-  assert.ok(viewHtml.includes('c-prog'));
-  assert.ok(viewHtml.includes('در حال انجام'));
-  assert.ok(viewHtml.includes('outbox-member-pill in-progress'));
-  assert.ok(viewHtml.includes('شروع:'));
+  assert.ok(viewHtml.includes('outbox-mini-mem'));
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="b-1"]').click();
+  const sheetHtml = pick.querySelector('.bx').innerHTML;
+  assert.ok(sheetHtml.includes('مدیر'));
+  assert.ok(sheetHtml.includes('شروع:'));
 });
 
 test('auth prevents duplicate name with inline recovery guidance, and account deletion confirms via name/recovery while keeping personal S.tasks', async () => {
@@ -2941,7 +2948,8 @@ test('editing outbox delegation allows clicking team chip or خودم هم هس�
 
   await new Promise(r => setTimeout(r, 15));
   h.eval(`S.tab = 10; render();`);
-  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-meet-1"]').click();
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="out-meet-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-edit').click();
 
   // Clicking the team/assignee chip opens recipient modal with خودم هم هستم toggle
   const targetChip = h.doc.querySelector('#pvchips [data-f="outboxTarget"]');
@@ -2963,7 +2971,8 @@ test('editing outbox delegation allows clicking team chip or خودم هم هس�
   assert.ok(h.doc.getElementById('toast').textContent.includes('اضافه شد'));
 
   // Re-opening detects existing personal task (checked) and updates it without duplicating
-  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-meet-1"]').click();
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="out-meet-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-edit').click();
   assert.equal(h.eval('S.sheetIncludeSelf'), true);
   h.doc.getElementById('task-hour').value = '16';
   h.doc.getElementById('task-hour').dispatchEvent('change');
@@ -3062,7 +3071,8 @@ test('editing single delegation allows adding another teammate from the same tea
 
   await new Promise(r => setTimeout(r, 15));
   h.eval(`S.tab = 10; render();`);
-  h.doc.querySelector('[data-act="outboxEdit"][data-id="out-reza-1"]').click();
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="out-reza-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-edit').click();
 
   h.doc.querySelector('#pvchips [data-f="outboxTarget"]').click();
   const pick = h.doc.getElementById('pick');
@@ -3559,14 +3569,16 @@ test('Phase 1 outbox safety: delegationLink removes only linked undone copy, pre
   `);
 
   // 1. No-op save sends ZERO PATCH requests
-  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-batch-edit').click();
   h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(h.requests.filter(r => r.method === 'PATCH').length, 0, 'no-op edit must not PATCH');
   assert.ok(h.doc.getElementById('toast').textContent.includes('تغییری ثبت نشد'));
 
   // 2. Title-only edit sends ONLY { title } (must NOT send date/time/slot!) + unchecking self removes ONLY linked #20 and keeps unrelated #10!
-  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-batch-edit').click();
   assert.equal(h.eval('S.editOutbox.selfTaskId'), 20, 'must match linked task #20, not unrelated #10');
   h.doc.getElementById('draft').value = 'بررسی باگ اصلی';
   h.eval(`S.pv.title = 'بررسی باگ اصلی'; S.sheetIncludeSelf = false;`);
@@ -3579,7 +3591,8 @@ test('Phase 1 outbox safety: delegationLink removes only linked undone copy, pre
 
   // 3. Partial-success failure toast must NOT be overwritten by success toast
   failAddMembers = true;
-  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-batch-edit').click();
   h.eval(`S.editOutbox.extraRecipients = [{ userId: 'u4', displayName: 'محمد', teamId: 't1', teamName: 'فنی' }];`);
   h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 25));
@@ -3587,7 +3600,8 @@ test('Phase 1 outbox safety: delegationLink removes only linked undone copy, pre
 
   // 4. Done linked self task must NEVER be auto-deleted on uncheck
   h.eval(`S.tasks.push({ id: 30, title: 'بررسی باگ اصلی', c: 4, p: 1, s: 0, date: '2026-12-22', time: '10:00', done: true, meta: { delegationLink: { kind: 'batch', id: null, batchId: 'batch-1', teamId: 't1' } } });`);
-  h.doc.querySelector('[data-act="outboxBatchEdit"][data-id="batch-1"]').click();
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="batch-1"]').click();
+  h.doc.getElementById('pick').querySelector('#obs-batch-edit').click();
   h.eval(`S.sheetIncludeSelf = false;`);
   h.doc.getElementById('submit').click();
   await new Promise(r => setTimeout(r, 25));
@@ -3627,12 +3641,12 @@ test('Phase 2 outbox UX: separate message-only vs reschedule proposal (accept/re
   await new Promise(r => setTimeout(r, 15));
   h.eval(`S.tab = 10; render();`);
   const viewHtml = h.doc.getElementById('view').innerHTML;
-  assert.match(viewHtml, /پیام از رضا/);
+  assert.match(viewHtml, /پیام جدید/);
+  assert.match(viewHtml, /<b>رضا:<\/b> منتظر دسترسی هستم/);
   assert.match(viewHtml, /دیده شد/);
   assert.match(viewHtml, /پذیرش/);
   assert.match(viewHtml, /رد/);
   assert.match(viewHtml, /زمان دیگر/);
-  assert.match(viewHtml, /انجام:/);
 
   // Dismiss note-only message -> must NOT send date/TODAY()
   h.doc.querySelector('[data-act="outboxDismissNote"][data-id="m-1"]').click();
@@ -3646,9 +3660,11 @@ test('Phase 2 outbox UX: separate message-only vs reschedule proposal (accept/re
   const rejectPatch = h.requests.find(r => r.url.endsWith('/team/delegations/r-1') && r.method === 'PATCH');
   assert.deepEqual(rejectPatch.body, { clearReschedule: true, rescheduleDecision: 'rejected' });
 
-  // Per-member menu on in_progress member shows warning before deleting only that member
-  h.doc.querySelector('[data-act="outboxMemberMenu"][data-id="bm-1"]').click();
+  // Batch detail sheet shows done completedAt, and tapping in_progress member opens member menu with warning
+  h.doc.querySelector('[data-act="outboxBatchDetail"][data-id="bg-1"]').click();
   const pick = h.doc.getElementById('pick');
+  assert.match(pick.querySelector('.bx').innerHTML, /انجام:/);
+  pick.querySelector('[data-obs-member="bm-1"]').click();
   pick.querySelector('#outbox-member-del').click();
   assert.match(pick.querySelector('.bx').innerHTML, /شروع کرده است/);
   pick.querySelector('#outbox-delete-confirm').click();
@@ -3693,29 +3709,36 @@ test('Phase 3 outbox management: smart sort, per-member overdue badge, filters/s
   // Menu badge counts ONLY attention items (1), NOT total pending (4)
   assert.equal(h.eval('outboxAttentionCount()'), 1);
 
-  // Filter chips: overdue shows only پیگیری معوق
-  h.doc.querySelector('[data-outbox-filter="overdue"]').click();
+  // Filter sheet: status -> overdue shows only پیگیری معوق + removable active tag
+  h.doc.querySelector('[data-act="outboxOpenFilters"]').click();
+  const fPick = h.doc.getElementById('pick');
+  assert.equal(fPick.classList.contains('show'), true);
+  fPick.querySelector('[data-fs-status="overdue"]').click();
+  fPick.querySelector('#outbox-filter-apply').click();
   const overdueHtml = h.doc.getElementById('view').innerHTML;
   assert.match(overdueHtml, /پیگیری معوق/);
+  assert.match(overdueHtml, /outbox-active-tag/);
   assert.doesNotMatch(overdueHtml, /کار آینده/);
 
-  // Team filter resets to all and filters by فروش
+  // Team filter via filter sheet resets status and filters by فروش
   h.eval(`S.outboxFilter = 'all'; S.outboxTeam = 't2'; render();`);
   const teamHtml = h.doc.getElementById('view').innerHTML;
   assert.match(teamHtml, /پیگیری معوق/);
   assert.doesNotMatch(teamHtml, /پیشنهاد جدید/);
 
-  // Person filter (chips + select) filters by recipient across teams
+  // Person filter (single compact chip strip — no duplicate select dropdown!)
   h.eval(`S.outboxTeam = ''; render();`);
   assert.match(h.doc.getElementById('view').innerHTML, /outbox-person-chips/);
-  assert.match(h.doc.getElementById('view').innerHTML, /outbox-person-filter/);
+  assert.doesNotMatch(h.doc.getElementById('view').innerHTML, /outbox-person-filter/);
   h.doc.querySelector('[data-outbox-person="u3"]').click();
   const personHtml = h.doc.getElementById('view').innerHTML;
   assert.match(personHtml, /پیگیری معوق/);
   assert.doesNotMatch(personHtml, /پیشنهاد جدید/);
   h.eval(`S.outboxPerson = '';`);
 
-  // Search auto-expands done archive and finds archived item
+  // Collapsible search toggle reveals #outbox-search and auto-expands done archive
+  h.doc.querySelector('[data-act="outboxToggleSearch"]').click();
+  assert.ok(h.doc.getElementById('outbox-search'));
   h.eval(`S.outboxTeam = ''; S.outboxQuery = 'آرشیو قدیمی'; render();`);
   const searchHtml = h.doc.getElementById('view').innerHTML;
   assert.match(searchHtml, /outbox-done-archive"[^>]*open/);
@@ -3745,12 +3768,20 @@ test('Phase 4 outbox UX: nudge single/batch, cooldown state, lastNudgedAt displa
 
   await new Promise(r => setTimeout(r, 15));
   h.eval(`S.tab = 10; render();`);
-  const html = h.doc.getElementById('view').innerHTML;
-  assert.match(html, /outbox-more/, 'delete should be tucked inside overflow menu');
-  assert.match(html, /یادآوری شد/, 'recently nudged card should show cooldown label');
-  assert.match(html, /آخرین یادآوری:/, 'recently nudged card should display timestamp');
+  const listHtml = h.doc.getElementById('view').innerHTML;
+  assert.doesNotMatch(listHtml, /outbox-nudge-btn/, 'nudge buttons should live inside detail sheet, not cluttering list');
 
-  h.doc.querySelector('[data-act="outboxNudge"][data-id="n-1"]').click();
+  // Recently nudged item shows cooldown + timestamp inside detail sheet
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="n-2"]').click();
+  const pick = h.doc.getElementById('pick');
+  const detailHtml = pick.querySelector('.bx').innerHTML;
+  assert.match(detailHtml, /یادآوری شد/, 'recently nudged card should show cooldown label in detail sheet');
+  assert.match(detailHtml, /آخرین یادآوری/, 'recently nudged card should display timestamp in detail sheet');
+  assert.ok(pick.querySelector('#obs-del'), 'delete button should live inside detail sheet');
+
+  // Active item can be nudged from its detail sheet
+  h.doc.querySelector('[data-act="outboxDetail"][data-id="n-1"]').click();
+  pick.querySelector('#obs-nudge').click();
   await new Promise(r => setTimeout(r, 20));
   const nudgeReq = h.requests.find(r => r.url.endsWith('/team/delegations/nudge') && r.method === 'POST');
   assert.deepEqual(nudgeReq.body, { delegationId: 'n-1' });
