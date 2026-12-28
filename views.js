@@ -152,6 +152,8 @@ function render(){
       else if(a==='outboxDismissNote'){resolveOutboxReschedule(rawId,'seen',el)}
       else if(a==='outboxDetail'){openOutboxDetailSheet(rawId)}
       else if(a==='outboxBatchDetail'){openOutboxBatchDetailSheet(rawId)}
+      else if(a==='outboxInboxDetail'){openInboxDelegationSheet(rawId)}
+      else if(a==='outboxTab'){setOutboxTab(el.dataset.v)}
       else if(a==='outboxToggleSearch'){S.outboxSearchOpen=!S.outboxSearchOpen;if(!S.outboxSearchOpen)S.outboxQuery='';render();if(S.outboxSearchOpen){const s=document.getElementById('outbox-search');if(s&&typeof s.focus==='function')s.focus()}}
       else if(a==='outboxOpenFilters'){openOutboxFilterSheet()}
       else if(a==='outboxClearTag'){const k=el.dataset.v;if(k==='status')S.outboxFilter='all';else if(k==='team')S.outboxTeam='';else if(k==='project')S.outboxProject='';render()}
@@ -3518,6 +3520,36 @@ function delegationHasAttention(d){
   return Boolean(d&&(d.rescheduleDate||d.rescheduleTime||d.rescheduleAt||d.rescheduleNote));
 }
 
+const OUTBOX_TAB_KEY='karnama.outbox-tab';
+
+function currentOutboxTab(){
+  if(S.outboxTab==='received'||S.outboxTab==='sent')return S.outboxTab;
+  try{
+    const saved=localStorage.getItem(OUTBOX_TAB_KEY);
+    if(saved==='received'||saved==='sent'){S.outboxTab=saved;return saved}
+  }catch{}
+  return 'sent';
+}
+
+function setOutboxTab(next){
+  const tab=next==='received'?'received':'sent';
+  if(S.outboxTab!==tab){
+    S.outboxTab=tab;
+    S.outboxPerson='';
+    try{localStorage.setItem(OUTBOX_TAB_KEY,tab)}catch{}
+  }
+  render();
+}
+
+function inboxPendingCount(){
+  const inbox=(typeof TEAM!=='undefined'&&Array.isArray(TEAM?.inbox))?TEAM.inbox:[];
+  let count=0;
+  for(const d of inbox){
+    if(d&&(d.status==='pending'||!d.status))count++;
+  }
+  return count;
+}
+
 function outboxAttentionCount(){
   const outbox=(typeof TEAM!=='undefined'&&Array.isArray(TEAM?.outbox))?TEAM.outbox:[];
   let count=0;
@@ -3528,12 +3560,35 @@ function outboxAttentionCount(){
 }
 
 function updateOutboxMenuBadge(){
-  const n=outboxAttentionCount();
+  const n=outboxAttentionCount()+inboxPendingCount();
   for(const id of ['menu-outbox-badge','nav-outbox-badge']){
     const badge=document.getElementById(id);
     if(!badge)continue;
     badge.hidden=n<=0;
     badge.textContent=n>0?fa(n):'';
+  }
+}
+
+function openInboxDelegationSheet(rawId){
+  const id=String(rawId||'').replace(/^del-/,'');
+  const pool=typeof delegatedInboxTasks==='function'?delegatedInboxTasks():[];
+  const found=pool.find(t=>String(t.meta?.delegated?.id||'')===id);
+  if(found&&typeof delegatedTaskPicker==='function'){
+    delegatedTaskPicker(found);
+    return;
+  }
+  const d=(TEAM?.inbox||[]).find(item=>String(item?.id||'')===id);
+  if(!d)return;
+  if(typeof delegatedTaskPicker==='function'){
+    delegatedTaskPicker({
+      id:`del-${d.id}`,
+      title:d.title||'',
+      note:d.note||'',
+      date:d.date||TODAY(),
+      time:d.time||null,
+      done:d.status==='done',
+      meta:{delegated:d,teamProject:d.projectId?{id:d.projectId,name:d.projectName||'',color:d.projectColor||''}:null},
+    });
   }
 }
 
@@ -3607,17 +3662,21 @@ function renderOutboxProposalBar(d){
 
 function openOutboxFilterSheet(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
-  const outbox=Array.isArray(teamState?.outbox)?teamState.outbox:[];
+  const tab=currentOutboxTab();
+  const isInbox=tab==='received';
+  const source=isInbox
+    ?(Array.isArray(teamState?.inbox)?teamState.inbox:[])
+    :(Array.isArray(teamState?.outbox)?teamState.outbox:[]);
   const today=TODAY();
   const teamOpts=new Map(),projOpts=new Map();
-  for(const d of outbox){
+  for(const d of source){
     if(d?.teamId)teamOpts.set(String(d.teamId),teamTitleName(d.teamName||'تیم'));
     if(d?.projectId&&d?.projectName)projOpts.set(String(d.projectId),d.projectName);
   }
   const entries=[];
   const batches=new Map();
-  for(const d of outbox){
-    if(d&&d.batchId){
+  for(const d of source){
+    if(!isInbox&&d&&d.batchId){
       let g=batches.get(d.batchId);
       if(!g){g={items:[]};batches.set(d.batchId,g);entries.push(g)}
       g.items.push(d);
@@ -3626,7 +3685,7 @@ function openOutboxFilterSheet(){
   const pendingEntries=entries.filter(e=>!e.items.every(m=>m.status==='done'));
   const statusDefs=[
     ['all','همه',pendingEntries.length],
-    ['attention','نیازمند بررسی',pendingEntries.filter(e=>e.items.some(m=>m.status!=='done'&&delegationHasAttention(m))).length],
+    ...(isInbox?[]:[['attention','نیازمند بررسی',pendingEntries.filter(e=>e.items.some(m=>m.status!=='done'&&delegationHasAttention(m))).length]]),
     ['overdue','عقب‌افتاده',pendingEntries.filter(e=>e.items.some(m=>m.status!=='done'&&m.date&&m.date<today)).length],
     ['today','امروز',pendingEntries.filter(e=>e.items.some(m=>m.status!=='done'&&m.date===today)).length],
     ['in_progress','در حال انجام',pendingEntries.filter(e=>e.items.some(m=>m.status==='in_progress')).length],
@@ -3851,6 +3910,121 @@ function openOutboxBatchDetailSheet(batchId){
   if(delBtn)delBtn.onclick=()=>{closeOutboxSheet();openOutboxBatchDeletePicker(batchId)};
 }
 
+function renderOutboxSwitcher(tab,sentOpen,receivedOpen){
+  return `<div class="outbox-switcher" role="tablist" aria-label="بخش ارجاع‌ها">
+    <button type="button" role="tab" aria-selected="${tab==='sent'}" class="${tab==='sent'?'on':''}" data-act="outboxTab" data-v="sent" data-id="0">ارسال‌شده${sentOpen?` <em>${fa(sentOpen)}</em>`:''}</button>
+    <button type="button" role="tab" aria-selected="${tab==='received'}" class="${tab==='received'?'on':''}" data-act="outboxTab" data-v="received" data-id="0">دریافت‌شده${receivedOpen?` <em>${fa(receivedOpen)}</em>`:''}</button>
+  </div>`;
+}
+
+function renderInboxReferralList(inbox,header,switcherHtml){
+  const today=TODAY();
+  const isOverdueItem=d=>Boolean(d&&d.status!=='done'&&d.date&&d.date<today);
+  const isTodayItem=d=>Boolean(d&&d.status!=='done'&&d.date===today);
+  const senderOpts=new Map(),teamOpts=new Map(),projOpts=new Map();
+  for(const d of inbox){
+    if(d?.fromUserId){
+      const fid=String(d.fromUserId);
+      const prev=senderOpts.get(fid)||{id:fid,name:d.fromName||'هم‌تیمی',open:0,total:0};
+      prev.total++;
+      if(d.status!=='done')prev.open++;
+      senderOpts.set(fid,prev);
+    }
+    if(d?.teamId)teamOpts.set(String(d.teamId),teamTitleName(d.teamName||'تیم'));
+    if(d?.projectId&&d?.projectName)projOpts.set(String(d.projectId),d.projectName);
+  }
+  const sortedSenders=[...senderOpts.values()].sort((a,b)=>(b.open-a.open)||a.name.localeCompare(b.name,'fa'));
+  const activeFilter=(S.outboxFilter&&S.outboxFilter!=='attention')?S.outboxFilter:'all';
+  const activeQuery=String(S.outboxQuery||'').trim();
+  const qNorm=norm(activeQuery);
+  const activePerson=String(S.outboxPerson||'');
+  const activeTeam=String(S.outboxTeam||'');
+  const activeProj=String(S.outboxProject||'');
+  const hasSecondaryFilter=activeFilter!=='all'||Boolean(activeTeam)||Boolean(activeProj);
+  const searchOpen=Boolean(S.outboxSearchOpen||activeQuery);
+
+  const filtered=inbox.filter(d=>{
+    if(!d)return false;
+    if(activePerson&&String(d.fromUserId||'')!==activePerson)return false;
+    if(activeTeam&&String(d.teamId||'')!==activeTeam)return false;
+    if(activeProj&&String(d.projectId||'')!==activeProj)return false;
+    if(qNorm){
+      const hay=norm([d.title,d.note,d.fromName,d.teamName,d.projectName].filter(Boolean).join(' '));
+      if(!hay.includes(qNorm))return false;
+    }
+    if(activeFilter==='overdue')return isOverdueItem(d);
+    if(activeFilter==='today')return isTodayItem(d);
+    if(activeFilter==='in_progress')return d.status==='in_progress';
+    return true;
+  });
+
+  const bucket=d=>{
+    if(d.status==='done')return 4;
+    if(isOverdueItem(d))return 0;
+    if(isTodayItem(d))return 1;
+    if(d.status==='in_progress')return 2;
+    return 3;
+  };
+  const pending=filtered.filter(d=>d.status!=='done').sort((a,b)=>{
+    const ba=bucket(a),bb=bucket(b);
+    if(ba!==bb)return ba-bb;
+    return String(a.date||'9999-99-99').localeCompare(String(b.date||'9999-99-99'));
+  });
+  const done=filtered.filter(d=>d.status==='done').sort((a,b)=>Date.parse(b.completedAt||'')-Date.parse(a.completedAt||''));
+
+  const statusLabels={overdue:'عقب‌افتاده',today:'امروز',in_progress:'در حال انجام'};
+  const activeTags=[];
+  if(activeFilter!=='all')activeTags.push(['status',statusLabels[activeFilter]||activeFilter]);
+  if(activeTeam)activeTags.push(['team',`تیم ${teamOpts.get(activeTeam)||''}`.trim()]);
+  if(activeProj)activeTags.push(['project',projOpts.get(activeProj)||'پروژه']);
+  const activeTagsHtml=activeTags.length?`<div class="outbox-active-tags">${activeTags.map(([k,lbl])=>`<button type="button" class="outbox-active-tag" data-act="outboxClearTag" data-v="${k}" data-id="0"><span>${esc(lbl)}</span><span aria-hidden="true">×</span></button>`).join('')}</div>`:'';
+  const senderChipsHtml=sortedSenders.length>1?`<div class="outbox-filter-chips outbox-person-chips" id="outbox-person-chips" role="group" aria-label="فیلتر بر اساس فرستنده">
+    <button type="button" class="outbox-filter-chip outbox-person-chip ${!activePerson?'on':''}" data-outbox-person="">همه</button>
+    ${sortedSenders.map(p=>`<button type="button" class="outbox-filter-chip outbox-person-chip ${activePerson===p.id?'on':''}" data-outbox-person="${esc(p.id)}">${esc(p.name)}${p.open?` (${fa(p.open)})`:''}</button>`).join('')}
+  </div>`:'';
+  const projectDot=d=>d.projectName?`<span class="outbox-proj-dot"><i style="background:${projectColor(d.projectColor)}" aria-hidden="true"></i>${esc(d.projectName)}</span>`:'';
+  const renderCard=d=>{
+    const isDoneRow=d.status==='done';
+    if(isDoneRow){
+      return `<div class="outbox-card outbox-card-compact done" data-act="outboxInboxDetail" data-id="${esc(d.id)}">
+        <div class="outbox-top"><b>${esc(d.title)}</b><span class="outbox-done-meta">از طرف ${esc(d.fromName||'هم‌تیمی')}</span></div>
+      </div>`;
+    }
+    const hasMyProposal=Boolean(d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
+    const badge=isOverdueItem(d)?{cls:'outbox-st-late',text:'عقب‌افتاده'}
+      :(hasMyProposal?{cls:'outbox-st-attn',text:'درخواست ارسال‌شده'}
+      :(d.status==='in_progress'?{cls:'outbox-st-prog',text:'در حال انجام'}:{cls:'outbox-st-wait',text:'در انتظار'}));
+    const meta=`از طرف ${esc(d.fromName||'هم‌تیمی')} · ${outboxWhenText(d)}`;
+    return `<div class="outbox-card outbox-card-compact">
+      <div class="outbox-card-body" data-act="outboxInboxDetail" data-id="${esc(d.id)}">
+        <div class="outbox-top">
+          <b>${esc(d.title)}</b>
+          <span class="chip outbox-st-pill ${badge.cls}">${badge.text}</span>
+        </div>
+        <div class="outbox-line2"><span>${meta}</span>${projectDot(d)}</div>
+      </div>
+    </div>`;
+  };
+  const doneOpen=Boolean(S.outboxDoneOpen||qNorm);
+  let h=header+switcherHtml;
+  if(!inbox.length){
+    return h+'<div class="empty">هنوز کاری به شما ارجاع داده نشده است.</div>';
+  }
+  h+=`<div class="outbox-controls">
+    ${searchOpen?`<input type="search" id="outbox-search" class="team-input" placeholder="جست‌وجو در عنوان، فرستنده، تیم یا پروژه..." value="${esc(activeQuery)}" aria-label="جست‌وجوی کارهای دریافتی">`:''}
+    ${senderChipsHtml}
+    ${activeTagsHtml}
+  </div>`;
+  h+=pending.length?`<div class="list outbox-list">${pending.map(renderCard).join('')}</div>`:`<div class="empty">${activeFilter!=='all'||qNorm||activePerson||activeTeam||activeProj?'موردی با این فیلتر پیدا نشد.':'همه‌ی کارهای دریافتی انجام شده‌اند.'}</div>`;
+  if(done.length){
+    h+=`<details class="outbox-done-archive" id="outbox-done-archive" ${doneOpen?'open':''}>
+      <summary class="ghead"><b>انجام‌شده</b><i></i><span>${fa(done.length)} کار ${doneOpen?'▾':'◂'}</span></summary>
+      <div class="list outbox-list">${done.map(renderCard).join('')}</div>
+    </details>`;
+  }
+  return h;
+}
+
 function outboxView(){
   const teamState=typeof TEAM!=='undefined'?TEAM:null;
   const headerEmpty=`<div class="tasks-head"><div><span>کارهای ارجاع‌شده</span><h2>پیگیری ارجاع‌ها</h2></div>${teamState?.token?'<button data-act="teamSync" data-id="0">به‌روزرسانی</button>':''}</div>`;
@@ -3858,8 +4032,40 @@ function outboxView(){
     return headerEmpty+`<div class="team-card"><p class="team-note">برای ارجاع کار به هم‌تیمی‌ها و پیگیری وضعیت آن‌ها، ابتدا وارد حساب تیمی شو.</p><button class="team-primary" data-act="goTeams" data-id="0">رفتن به بخش تیم‌ها</button></div>`;
   }
   const outbox=Array.isArray(teamState.outbox)?teamState.outbox:[];
+  const inbox=Array.isArray(teamState.inbox)?teamState.inbox:[];
+  const tab=currentOutboxTab();
+  const sentOpenEntries=(()=>{
+    const seenBatch=new Set();
+    let count=0;
+    for(const d of outbox){
+      if(!d||d.status==='done')continue;
+      if(d.batchId){if(seenBatch.has(d.batchId))continue;seenBatch.add(d.batchId)}
+      count++;
+    }
+    return count;
+  })();
+  const receivedOpenCount=inbox.filter(d=>d&&d.status!=='done').length;
+  const activeQuery=String(S.outboxQuery||'').trim();
+  const searchOpen=Boolean(S.outboxSearchOpen||activeQuery);
+  const activeFilter=(tab==='received'&&S.outboxFilter==='attention')?'all':(S.outboxFilter||'all');
+  const activeTeam=String(S.outboxTeam||'');
+  const activeProj=String(S.outboxProject||'');
+  const hasSecondaryFilter=activeFilter!=='all'||Boolean(activeTeam)||Boolean(activeProj);
+  const openCountForHeader=tab==='received'?receivedOpenCount:sentOpenEntries;
+  const header=`<div class="outbox-head">
+    <div class="outbox-head-title"><h2>ارجاع‌ها</h2><span>${fa(openCountForHeader)} کار در جریان</span></div>
+    <div class="outbox-head-actions">
+      <button type="button" class="outbox-icon-btn ${searchOpen?'on':''}" data-act="outboxToggleSearch" data-id="0" aria-label="جست‌وجو"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+      <button type="button" class="outbox-icon-btn ${hasSecondaryFilter?'on':''}" data-act="outboxOpenFilters" data-id="0" aria-label="فیلتر"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${hasSecondaryFilter?'<i class="outbox-icon-dot" aria-hidden="true"></i>':''}</button>
+      <button type="button" class="outbox-icon-btn" data-act="teamSync" data-id="0" aria-label="به‌روزرسانی"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg></button>
+    </div>
+  </div>`;
+  const switcherHtml=renderOutboxSwitcher(tab,sentOpenEntries,receivedOpenCount);
+  if(tab==='received'){
+    return renderInboxReferralList(inbox,header,switcherHtml);
+  }
   if(!outbox.length){
-    return headerEmpty+'<div class="empty">هنوز کاری به هم‌تیمی‌ها ارجاع نداده‌ای. هنگام افزودن کار می‌توانی گیرنده را انتخاب کنی.</div>';
+    return header+switcherHtml+'<div class="empty">هنوز کاری به هم‌تیمی‌ها ارجاع نداده‌ای. هنگام افزودن کار می‌توانی گیرنده را انتخاب کنی.</div>';
   }
   const today=TODAY();
   const entries=[];
@@ -3918,14 +4124,8 @@ function outboxView(){
     if(d?.projectId&&d?.projectName)projOpts.set(String(d.projectId),d.projectName);
   }
   const sortedPersons=[...personOpts.values()].sort((a,b)=>(b.open-a.open)||a.name.localeCompare(b.name,'fa'));
-  const activeFilter=S.outboxFilter||'all';
-  const activeQuery=String(S.outboxQuery||'').trim();
   const qNorm=norm(activeQuery);
   const activePerson=String(S.outboxPerson||'');
-  const activeTeam=String(S.outboxTeam||'');
-  const activeProj=String(S.outboxProject||'');
-  const hasSecondaryFilter=activeFilter!=='all'||Boolean(activeTeam)||Boolean(activeProj);
-  const searchOpen=Boolean(S.outboxSearchOpen||activeQuery);
 
   const matchesFilters=e=>{
     const list=itemsOf(e);
@@ -3962,15 +4162,6 @@ function outboxView(){
     <button type="button" class="outbox-filter-chip outbox-person-chip ${!activePerson?'on':''}" data-outbox-person="">همه</button>
     ${sortedPersons.map(p=>`<button type="button" class="outbox-filter-chip outbox-person-chip ${activePerson===p.id?'on':''}" data-outbox-person="${esc(p.id)}">${esc(p.name)}${p.open?` (${fa(p.open)})`:''}</button>`).join('')}
   </div>`:'';
-
-  const header=`<div class="outbox-head">
-    <div class="outbox-head-title"><h2>ارجاع‌ها</h2><span>${fa(pending.length)} کار در جریان</span></div>
-    <div class="outbox-head-actions">
-      <button type="button" class="outbox-icon-btn ${searchOpen?'on':''}" data-act="outboxToggleSearch" data-id="0" aria-label="جست‌وجو"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
-      <button type="button" class="outbox-icon-btn ${hasSecondaryFilter?'on':''}" data-act="outboxOpenFilters" data-id="0" aria-label="فیلتر"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${hasSecondaryFilter?'<i class="outbox-icon-dot" aria-hidden="true"></i>':''}</button>
-      <button type="button" class="outbox-icon-btn" data-act="teamSync" data-id="0" aria-label="به‌روزرسانی"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg></button>
-    </div>
-  </div>`;
 
   const projectDot=d=>d.projectName?`<span class="outbox-proj-dot"><i style="background:${projectColor(d.projectColor)}" aria-hidden="true"></i>${esc(d.projectName)}</span>`:'';
 
@@ -4030,7 +4221,7 @@ function outboxView(){
 
   const renderEntry=e=>e.kind==='batch'?renderBatch(e):renderSingle(e.item);
   const doneOpen=Boolean(S.outboxDoneOpen||qNorm);
-  let h=header;
+  let h=header+switcherHtml;
   h+=`<div class="outbox-controls">
     ${searchOpen?`<input type="search" id="outbox-search" class="team-input" placeholder="جست‌وجو در عنوان، هم‌تیمی، تیم یا پروژه..." value="${esc(activeQuery)}" aria-label="جست‌وجوی ارجاع‌ها">`:''}
     ${personChipsHtml}

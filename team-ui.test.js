@@ -4043,3 +4043,56 @@ test('sender can mark single, batch, and per-member outbox delegations done or p
   await new Promise(r => setTimeout(r, 20));
   assert.equal(h.eval("TEAM.outbox.find(d => d.id === 'b-2').status"), 'pending');
 });
+
+test('outbox page switches between ارسال‌شده and دریافت‌شده tabs, remembers last tab, filters by sender, opens delegatedTaskPicker, and combines nav badge', () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'یحیی' },
+      token: 'tok-1',
+      teams: [{ id: 't1', name: 'فنی', members: [{ userId: 'u1', displayName: 'یحیی' }, { userId: 'u2', displayName: 'رضا' }, { userId: 'u3', displayName: 'سارا' }] }],
+      outbox: [
+        { id: 'o-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u1', toUserId: 'u2', toName: 'رضا', title: 'پیشنهاد ارسال‌شده', date: '2026-12-28', status: 'pending', rescheduleDate: '2026-12-29' },
+      ],
+      inbox: [
+        { id: 'i-1', teamId: 't1', teamName: 'فنی', fromUserId: 'u2', fromName: 'رضا', toUserId: 'u1', toName: 'یحیی', title: 'بررسی سرور', date: '2026-12-28', status: 'pending' },
+        { id: 'i-2', teamId: 't1', teamName: 'فنی', fromUserId: 'u3', fromName: 'سارا', toUserId: 'u1', toName: 'یحیی', title: 'تأیید طرح', date: '2026-12-28', status: 'in_progress' },
+        { id: 'i-3', teamId: 't1', teamName: 'فنی', fromUserId: 'u2', fromName: 'رضا', toUserId: 'u1', toName: 'یحیی', title: 'گزارش قدیمی', date: '2026-12-20', status: 'done' },
+      ],
+    },
+  });
+
+  h.eval('S.tab = 10; render();');
+
+  // Combined badge counts outbox attention (1) + inbox pending/not-started (1) = 2 (in_progress i-2 excluded!)
+  assert.equal(h.eval('outboxAttentionCount()'), 1);
+  assert.equal(h.eval('inboxPendingCount()'), 1);
+  assert.equal(h.doc.getElementById('nav-outbox-badge').textContent, '۲');
+  assert.equal(h.doc.getElementById('menu-outbox-badge').textContent, '۲');
+
+  // Default tab is ارسال‌شده
+  assert.match(h.doc.getElementById('view').innerHTML, /پیشنهاد ارسال‌شده/);
+  assert.doesNotMatch(h.doc.getElementById('view').innerHTML, /بررسی سرور/);
+
+  // Switch to دریافت‌شده
+  h.doc.querySelector('[data-act="outboxTab"][data-v="received"]').click();
+  assert.equal(h.eval("localStorage.getItem('karnama.outbox-tab')"), 'received');
+  const recHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(recHtml, /بررسی سرور/);
+  assert.match(recHtml, /تأیید طرح/);
+  assert.match(recHtml, /از طرف رضا/);
+  assert.match(recHtml, /outbox-done-archive/);
+  assert.doesNotMatch(recHtml, /پیشنهاد ارسال‌شده/);
+
+  // Sender chip filter shows only سارا
+  h.doc.querySelector('[data-outbox-person="u3"]').click();
+  const sHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(sHtml, /تأیید طرح/);
+  assert.doesNotMatch(sHtml, /بررسی سرور/);
+
+  // Clear sender filter and tap incoming card -> opens existing delegatedTaskPicker
+  h.doc.querySelector('[data-outbox-person=""]').click();
+  h.doc.querySelector('[data-act="outboxInboxDetail"][data-id="i-1"]').click();
+  const pick = h.doc.getElementById('pick');
+  assert.equal(pick.classList.contains('show'), true);
+  assert.ok(pick.querySelector('#delegated-progress'), 'should open delegatedTaskPicker with شروع کردم action');
+});

@@ -461,6 +461,11 @@ body.advisor-mode main{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
 .outbox-card,.team-card{padding:14px;border-radius:18px;background:#16171b;border:1px solid #24262d;display:flex;flex-direction:column;gap:10px}
 .outbox-card.done{opacity:.7}
 .outbox-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.outbox-switcher{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:4px;border-radius:14px;background:#16171b;border:1px solid #24262d;margin-bottom:2px}
+.outbox-switcher button{min-height:38px;border-radius:10px;background:transparent;color:#8A8D95;font-family:inherit;font-weight:700;font-size:12.5px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;transition:background .15s,color .15s}
+.outbox-switcher button em{font-style:normal;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:#24262e;color:#A8ABB3}
+.outbox-switcher button.on{background:#B5DA32;color:#101408}
+.outbox-switcher button.on em{background:rgba(16,20,8,.18);color:#101408}
 .outbox-head-title h2{margin:0;font-family:inherit;font-weight:800;font-size:20px;line-height:1.25;color:#F2F0EB}
 .outbox-head-title span{font-family:inherit;font-weight:500;font-size:11.5px;line-height:1.4;color:#7C7F87}
 .outbox-head-actions{display:flex;align-items:center;gap:6px}
