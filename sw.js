@@ -1,6 +1,6 @@
-const C = 'karnama-v152';
+const C = 'karnama-v153';
 const PUSH_CACHE = 'karnama-push-meta';
-const FILES = ['./', './index.html', './core.js?v=152', './memory.js?v=152', './behavior.js?v=152', './study.js?v=152', './graph.js?v=152', './decision.js?v=152', './clarify.js?v=152', './team.js?v=152', './report.js?v=152', './views.js?v=152', './style.css?v=152', './manifest.json?v=152', './icon-192.png?v=152', './icon-512.png?v=152', './icon-maskable.png?v=152', './logo-karnama.png?v=152'];
+const FILES = ['./', './index.html', './core.js?v=153', './memory.js?v=153', './behavior.js?v=153', './study.js?v=153', './graph.js?v=153', './decision.js?v=153', './clarify.js?v=153', './team.js?v=153', './report.js?v=153', './views.js?v=153', './style.css?v=153', './manifest.json?v=153', './icon-192.png?v=153', './icon-512.png?v=153', './icon-maskable.png?v=153', './logo-karnama.png?v=153'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });

@@ -461,8 +461,8 @@ body.advisor-mode main{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
 .outbox-card,.team-card{padding:14px;border-radius:18px;background:#16171b;border:1px solid #24262d;display:flex;flex-direction:column;gap:10px}
 .outbox-card.done{opacity:.7}
 .outbox-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
-.outbox-head-title h2{margin:0;font:800 20px/1.25 inherit;color:#F2F0EB}
-.outbox-head-title span{font:500 11.5px/1.4 inherit;color:#7C7F87}
+.outbox-head-title h2{margin:0;font-family:inherit;font-weight:800;font-size:20px;line-height:1.25;color:#F2F0EB}
+.outbox-head-title span{font-family:inherit;font-weight:500;font-size:11.5px;line-height:1.4;color:#7C7F87}
 .outbox-head-actions{display:flex;align-items:center;gap:6px}
 .outbox-icon-btn{position:relative;width:36px;height:36px;border-radius:11px;background:#16171b;border:1px solid #252730;color:#B7BAC2;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
 .outbox-icon-btn svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;fill:none}
@@ -472,34 +472,34 @@ body.advisor-mode main{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
 .outbox-card-compact{padding:12px 13px;border-radius:16px;gap:0}
 .outbox-card-compact.done{padding:10px 13px;cursor:pointer}
 .outbox-card-compact.done b{text-decoration:line-through;font-size:12.5px;color:#C9C7C0;font-weight:600}
-.outbox-done-meta{flex:none;font:500 11px inherit;color:#8A8D95}
-.outbox-card-body{cursor:pointer;display:flex;flex-direction:column;gap:5px}
+.outbox-done-meta{flex:none;font-family:inherit;font-weight:500;font-size:11px;color:#8A8D95}
+.outbox-card-body{cursor:pointer;display:flex;flex-direction:column;gap:4px}
 .outbox-card-compact:active{border-color:#353844;background:#191b20}
-.outbox-line2{display:flex;align-items:center;justify-content:space-between;gap:8px;font:400 11.5px/1.45 inherit;color:#8A8D95}
+.outbox-line2{display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:inherit;font-weight:400;font-size:11.5px;line-height:1.45;color:#8A8D95}
 .outbox-line2>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.outbox-proj-dot{flex:none;display:inline-flex;align-items:center;gap:4px;font:500 10.5px inherit;color:#7C7F87;white-space:nowrap}
+.outbox-proj-dot{flex:none;display:inline-flex;align-items:center;gap:4px;font-family:inherit;font-weight:500;font-size:10.5px;color:#7C7F87;white-space:nowrap}
 .outbox-proj-dot i{width:6px;height:6px;border-radius:999px;display:inline-block}
-.outbox-st-pill{flex:none;font:700 10.5px/1.2 inherit;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.outbox-st-pill{flex:none;font-family:inherit;font-weight:700;font-size:10.5px;line-height:1.2;padding:3px 8px;border-radius:999px;white-space:nowrap}
 .outbox-st-attn{background:rgba(181,218,50,.14);color:#D7F56B;border:1px solid rgba(181,218,50,.38)}
 .outbox-st-late{background:rgba(229,115,115,.14);color:#EF9A9A;border:1px solid rgba(229,115,115,.36)}
 .outbox-st-prog{background:rgba(127,178,232,.14);color:#A6CBF0;border:1px solid rgba(127,178,232,.34)}
 .outbox-st-wait{background:#1e2027;color:#9699a2;border:1px solid #2b2e38}
 .outbox-st-done{background:rgba(154,198,128,.12);color:#A6D18F;border:1px solid rgba(154,198,128,.28)}
 .outbox-mini-members{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}
-.outbox-mini-mem{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:999px;font:600 10.5px/1.4 inherit;background:#1b1d23;border:1px solid #282b34;color:#C7C9D0}
+.outbox-mini-mem{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:999px;font-family:inherit;font-weight:600;font-size:10.5px;line-height:1.4;background:#1b1d23;border:1px solid #282b34;color:#C7C9D0}
 .outbox-mini-mem.done{color:#A6D18F;border-color:rgba(154,198,128,.3)}
 .outbox-mini-mem.in-progress{color:#A6CBF0;border-color:rgba(127,178,232,.32)}
 .outbox-mini-mem.late{color:#EF9A9A;border-color:rgba(229,115,115,.34)}
 .outbox-active-tags{display:flex;flex-wrap:wrap;gap:6px}
-.outbox-active-tag{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(181,218,50,.12);border:1px solid rgba(181,218,50,.36);color:#D7F56B;font:600 11px inherit;cursor:pointer}
+.outbox-active-tag{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:rgba(181,218,50,.12);border:1px solid rgba(181,218,50,.36);color:#D7F56B;font-family:inherit;font-weight:600;font-size:11px;cursor:pointer}
 .outbox-prop-bar{margin-top:9px;padding:9px 10px;border-radius:12px;background:rgba(181,218,50,.09);border:1px solid rgba(181,218,50,.32);display:flex;flex-direction:column;gap:7px}
 .outbox-prop-msg{background:rgba(127,178,232,.08);border-color:rgba(127,178,232,.32)}
-.outbox-prop-title{font:700 11.5px/1.5 inherit;color:#D7F56B}
-.outbox-prop-text{font:500 11.5px/1.55 inherit;color:#BFD8F5}
+.outbox-prop-title{font-family:inherit;font-weight:700;font-size:11.5px;line-height:1.5;color:#D7F56B}
+.outbox-prop-text{font-family:inherit;font-weight:500;font-size:11.5px;line-height:1.55;color:#BFD8F5}
 .outbox-prop-text b{font-weight:750}
-.outbox-prop-note{font:400 11px/1.55 inherit;color:#D9D6CF}
+.outbox-prop-note{font-family:inherit;font-weight:400;font-size:11px;line-height:1.55;color:#D9D6CF}
 .outbox-prop-actions{display:flex;gap:6px;flex-wrap:wrap}
-.outbox-prop-actions button{min-height:34px;padding:5px 11px;border-radius:10px;font:700 11px inherit;flex:1}
+.outbox-prop-actions button{min-height:34px;padding:5px 11px;border-radius:10px;font-family:inherit;font-weight:700;font-size:11px;flex:1}
 .outbox-prop-seen{flex:none!important;margin-inline-start:auto;background:rgba(127,178,232,.18);border:1px solid rgba(127,178,232,.38);color:#BFD8F5}
 /* Outbox bottom sheets inside #pick */
 #pick.outbox-sheet-mode{align-items:flex-end;padding:0}
@@ -507,32 +507,32 @@ body.advisor-mode main{padding-bottom:calc(108px + env(safe-area-inset-bottom))}
 .outbox-sheet-grab{width:38px;height:4px;border-radius:999px;background:#343742;margin:0 auto}
 .outbox-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .outbox-sheet-head-top{align-items:flex-start}
-.outbox-sheet-head h3{margin:0;font:750 15px/1.45 inherit;color:#F2F0EB}
+.outbox-sheet-head h3{margin:0;font-family:inherit;font-weight:750;font-size:15px;line-height:1.45;color:#F2F0EB}
 .outbox-sheet-title-wrap{min-width:0;flex:1}
-.outbox-sheet-kicker{font:600 11px inherit;color:#8A8D95;margin-bottom:2px}
-.outbox-sheet-clear{background:none;color:#B5DA32;font:650 11.5px inherit;padding:4px 2px;cursor:pointer}
+.outbox-sheet-kicker{font-family:inherit;font-weight:600;font-size:11px;color:#8A8D95;margin-bottom:2px}
+.outbox-sheet-clear{background:none;color:#B5DA32;font-family:inherit;font-weight:650;font-size:11.5px;padding:4px 2px;cursor:pointer}
 .outbox-sheet-section{display:flex;flex-direction:column;gap:7px}
-.outbox-sheet-label{font:650 11px inherit;color:#8A8D95}
+.outbox-sheet-label{font-family:inherit;font-weight:650;font-size:11px;color:#8A8D95}
 .outbox-sheet-chips{display:flex;flex-wrap:wrap;gap:6px}
 .outbox-sheet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .outbox-sheet-cell{padding:8px 10px;border-radius:12px;background:#1b1d23;border:1px solid #262932;display:flex;flex-direction:column;gap:2px}
-.outbox-sheet-cell span{font:500 10.5px inherit;color:#7C7F87}
-.outbox-sheet-cell b{font:650 12px/1.4 inherit;color:#E6E4DE}
+.outbox-sheet-cell span{font-family:inherit;font-weight:500;font-size:10.5px;color:#7C7F87}
+.outbox-sheet-cell b{font-family:inherit;font-weight:650;font-size:12px;line-height:1.4;color:#E6E4DE}
 .outbox-sheet-members{display:flex;flex-direction:column;gap:6px}
 .outbox-sheet-member{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:12px;background:#1b1d23;border:1px solid #282b34;text-align:right;cursor:pointer}
 .outbox-sheet-member-info{display:flex;flex-direction:column;gap:2px;min-width:0}
-.outbox-sheet-member-info b{font:700 12.5px inherit;color:#EEECE7}
-.outbox-sheet-member-info small{font:400 11px inherit;color:#8A8D95}
+.outbox-sheet-member-info b{font-family:inherit;font-weight:700;font-size:12.5px;color:#EEECE7}
+.outbox-sheet-member-info small{font-family:inherit;font-weight:400;font-size:11px;color:#8A8D95}
 .outbox-sheet-actions{display:flex;gap:8px;padding-top:2px}
-.outbox-sheet-actions button{min-height:44px;border-radius:12px;font:700 12px inherit;padding:0 12px;flex:1}
-.outbox-done-btn{width:100%;min-height:46px;border-radius:13px;background:#B5DA32;color:#101408;font:750 13px inherit;border:0;cursor:pointer}
+.outbox-sheet-actions button{min-height:44px;border-radius:12px;font-family:inherit;font-weight:700;font-size:12px;padding:0 12px;flex:1}
+.outbox-done-btn{width:100%;min-height:46px;border-radius:13px;background:#B5DA32;color:#101408;font-family:inherit;font-weight:750;font-size:13px;border:0;cursor:pointer}
 .outbox-done-btn:disabled{opacity:.55;cursor:default}
-.outbox-reopen-btn{width:100%;min-height:44px;border-radius:13px;background:#1e2027;color:#D9D6CF;border:1px solid #30333e;font:650 12.5px inherit;cursor:pointer}
+.outbox-reopen-btn{width:100%;min-height:44px;border-radius:13px;background:#1e2027;color:#D9D6CF;border:1px solid #30333e;font-family:inherit;font-weight:650;font-size:12.5px;cursor:pointer}
 .outbox-reopen-btn:disabled{opacity:.55;cursor:default}
 .outbox-sheet-del{flex:none!important;min-width:62px;background:rgba(229,115,115,.1);border:1px solid rgba(229,115,115,.32);color:#EF9A9A}
 .outbox-sheet-done{width:100%;min-height:44px;margin-top:2px}
 .outbox-top,.team-item-head,.team-account-row,.team-recovery-row,.team-invite-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.outbox-top b,.team-item-head b,.team-account-row b{font:700 13.5px/1.4 inherit;color:#EDEBE6;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.outbox-top b,.team-item-head b,.team-account-row b{font-family:inherit;font-weight:700;font-size:14px;line-height:1.45;color:#EDEBE6;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .outbox-meta,.team-members{font:400 11.5px/1.6 inherit;color:#8A8D95}
 .outbox-note{font:400 12px/1.65 inherit;color:#C8C6C0;padding:8px 10px;border-radius:11px;background:#1b1d23}
 .outbox-reschedule{padding:11px 12px;border-radius:14px;background:rgba(181,218,50,.09);border:1px solid rgba(181,218,50,.36);display:flex;flex-direction:column;gap:8px}
