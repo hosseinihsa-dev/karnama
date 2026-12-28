@@ -35,7 +35,7 @@ with sync_playwright() as playwright:
           return [root, child];
         }""", child_count)
 
-        page.locator('[data-act="addTask"]').first.click()
+        page.locator('#fab').click()
         page.locator('#draft').fill('ساعت ۱۶:۳۰ گزارش ارسال شود')
         project = page.locator('[data-f="project"]')
         expect(project).to_have_text('بدون پروژه')

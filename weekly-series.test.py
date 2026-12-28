@@ -26,7 +26,7 @@ def next_rows(page):
 
 def set_draft(page, date, second):
     page.clock.set_fixed_time(datetime(2026, 12, 7, 10, 0, second, tzinfo=TEHRAN))
-    page.locator('[data-act="addTask"]').first.click()
+    page.locator('#fab').click()
     page.locator('#draft').fill(TASK)
     expect(page.locator('#prev [data-f="rep"]')).to_have_text('هر هفته')
     page.locator('#prev [data-f="date"]').click()
@@ -117,7 +117,7 @@ with sync_playwright() as pw:
     page.reload()
     assert saved(page) == repaired_state
     # A later normal save must not prune a record or move its history.
-    page.locator('[data-act="addTask"]').first.click()
+    page.locator('#fab').click()
     page.locator('#draft').fill('ارسال یک گزارش آزمایشی ساعت ۱۴:۰۰')
     page.locator('#submit').click()
     expect(page.locator('#ov')).to_be_hidden()

@@ -3860,4 +3860,7 @@ test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7
   const css = fs.readFileSync('style.css', 'utf8');
   assert.doesNotMatch(css, /body\s*>\s*nav\s*\{\s*display\s*:\s*none/i, 'style.css must not hide body>nav');
   assert.match(css, /\.home-add-task\{[^}]*display:none!important/, 'legacy fixed .home-add-task must be hidden so it does not overlap nav');
+  const navZ = Number(css.match(/\nnav\{[^}]*z-index:(\d+)/)?.[1]);
+  const ovZ = Number(css.match(/#ov\{[^}]*z-index:(\d+)/)?.[1]);
+  assert.ok(navZ > 0 && ovZ > navZ, `nav z-index (${navZ}) must stay below #ov z-index (${ovZ})`);
 });

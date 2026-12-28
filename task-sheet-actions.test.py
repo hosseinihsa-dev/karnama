@@ -46,7 +46,7 @@ with sync_playwright() as pw:
         page.clock.set_fixed_time(datetime(2026,12,10,12,tzinfo=ZoneInfo('Asia/Tehran')))
         page.goto(SITE)
         page.evaluate("()=>{S.tasks=[];S.projects=[];save();render()}")
-        page.locator('[data-act="addTask"]').first.click()
+        page.locator('#fab').click()
         voice=page.locator('#voice-input')
         submit=page.locator('#submit')
         expect(submit).to_have_text('ثبت کار')
