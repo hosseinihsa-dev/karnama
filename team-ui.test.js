@@ -3896,3 +3896,73 @@ test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7
   const ovZ = Number(css.match(/#ov\{[^}]*z-index:(\d+)/)?.[1]);
   assert.ok(navZ > 0 && ovZ > navZ, `nav z-index (${navZ}) must stay below #ov z-index (${ovZ})`);
 });
+
+test('press-and-hold on #fab records voice and opens Add Task sheet populated on release', async () => {
+  let lastSession = null;
+  class FakeRecognition {
+    constructor() {
+      this.lang = '';
+      this.continuous = false;
+      this.interimResults = false;
+      this.maxAlternatives = 1;
+      this.onresult = null;
+      this.onerror = null;
+      this.onend = null;
+      this.started = false;
+      this.stopped = false;
+      this.aborted = false;
+      lastSession = this;
+    }
+    start() { this.started = true; }
+    stop() { this.stopped = true; if (this.onend) this.onend(); }
+    abort() { this.aborted = true; }
+  }
+
+  const h = createUiHarness({
+    extraContext: {
+      SpeechRecognition: FakeRecognition,
+      setTimeout,
+      clearTimeout,
+    },
+  });
+
+  const fab = h.doc.getElementById('fab');
+  const pill = h.doc.getElementById('fab-hold-pill');
+  const ov = h.doc.getElementById('ov');
+
+  // 1. Short tap (< 280ms) opens empty sheet normally without starting voice
+  fab.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
+  fab.dispatchEvent('pointerup', { pointerId: 1 });
+  fab.click();
+  assert.equal(ov.classList.contains('show'), true);
+  assert.equal(lastSession, null, 'short tap must not start voice recording');
+  h.eval('closeSheet()');
+  assert.equal(ov.classList.contains('show'), false);
+
+  // 2. Press and hold (>= 280ms) starts recording, shows pill, and on release opens sheet with transcript populated
+  fab.dispatchEvent('pointerdown', { button: 0, pointerId: 2 });
+  await new Promise(r => setTimeout(r, 320));
+  assert.ok(lastSession && lastSession.started, 'hold should start SpeechRecognition');
+  assert.equal(fab.classList.contains('holding'), true);
+  assert.equal(pill.hidden, false);
+  assert.equal(ov.classList.contains('show'), false, 'sheet stays closed while user holds #fab');
+
+  // Simulate spoken Persian phrase during hold
+  lastSession.onresult({
+    resultIndex: 0,
+    results: [{ isFinal: true, 0: { transcript: 'فردا ساعت 15 جلسه با مشتری' } }],
+  });
+
+  // Release finger
+  fab.dispatchEvent('pointerup', { pointerId: 2 });
+  assert.equal(fab.classList.contains('holding'), false);
+  assert.equal(pill.hidden, true);
+  assert.equal(lastSession.stopped, true);
+  assert.equal(ov.classList.contains('show'), true, 'sheet should open on release');
+  assert.match(h.doc.getElementById('draft').value, /جلسه با مشتری/);
+  assert.equal(h.eval('S.pv.time'), '15:00');
+
+  // Trailing synthetic click after hold release must not wipe the sheet
+  fab.click();
+  assert.match(h.doc.getElementById('draft').value, /جلسه با مشتری/);
+});

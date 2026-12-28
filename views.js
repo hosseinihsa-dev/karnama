@@ -1191,7 +1191,63 @@ function openForwardDelegatedSheet(t){
   chooseSheetAssignee();
 }
 function closeSheet(){cancelTaskVoice();S.editOutbox=null;S.prerequisiteFor=null;S.forwardingFrom=null;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
-document.getElementById('fab').onclick=()=>openSheet();
+const fabEl=document.getElementById('fab');
+const fabHoldPill=document.getElementById('fab-hold-pill');
+let startTaskVoiceExternal=null;
+let stopTaskVoiceExternal=null;
+if(fabEl){
+  let holdTimer=null,holdActive=false,skipNextFabClick=false;
+  const setFabHoldUi=on=>{
+    fabEl.classList.toggle('holding',Boolean(on));
+    if(fabHoldPill){
+      fabHoldPill.hidden=!on;
+      if(on)fabHoldPill.textContent='🎙 در حال ضبط… رها کن تا باز شود';
+    }
+  };
+  const clearHoldTimer=()=>{if(holdTimer){clearTimeout(holdTimer);holdTimer=null}};
+  const startHold=()=>{
+    holdTimer=null;
+    if(typeof startTaskVoiceExternal!=='function')return;
+    holdActive=true;
+    setFabHoldUi(true);
+    try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(25)}catch{}
+    const started=startTaskVoiceExternal({fromHold:true});
+    if(!started){
+      holdActive=false;
+      setFabHoldUi(false);
+    }
+  };
+  const endHold=(cancelled=false)=>{
+    clearHoldTimer();
+    if(!holdActive)return;
+    holdActive=false;
+    skipNextFabClick=true;
+    setFabHoldUi(false);
+    if(cancelled){
+      if(typeof cancelTaskVoice==='function')cancelTaskVoice();
+      return;
+    }
+    openSheet();
+    if(typeof stopTaskVoiceExternal==='function')stopTaskVoiceExternal();
+  };
+  fabEl.onclick=e=>{
+    if(skipNextFabClick){skipNextFabClick=false;if(e&&typeof e.preventDefault==='function')e.preventDefault();return}
+    openSheet();
+  };
+  if(typeof fabEl.addEventListener==='function'){
+    fabEl.addEventListener('contextmenu',e=>{if(e&&typeof e.preventDefault==='function')e.preventDefault()});
+    fabEl.addEventListener('pointerdown',e=>{
+      if(e&&typeof e.button==='number'&&e.button!==0)return;
+      if(typeof startTaskVoiceExternal!=='function')return;
+      skipNextFabClick=false;
+      clearHoldTimer();
+      try{if(e&&e.pointerId!=null&&typeof fabEl.setPointerCapture==='function')fabEl.setPointerCapture(e.pointerId)}catch{}
+      holdTimer=setTimeout(startHold,280);
+    });
+    fabEl.addEventListener('pointerup',()=>endHold(false));
+    fabEl.addEventListener('pointercancel',()=>endHold(true));
+  }
+}
 document.getElementById('scrim').onclick=closeSheet;
 
 function resetSheetAssigneeState(manual=false){
@@ -1658,6 +1714,48 @@ if(mic){
       if(media)try{media.cancel()}catch{}
       if(session)try{session.abort()}catch{}
     };
+    startTaskVoiceExternal=({fromHold=false}={})=>{
+      if(mediaCapture||listening||recognition)return false;
+      const draftVal=fromHold?'':(dr?.value?.trim()||'');
+      const noteVal=fromHold?'':((typeof noteEl!=='undefined'&&noteEl?.value?.trim())||'');
+      const seedRaw=(!fromHold&&typeof S!=='undefined'&&!S.sheetTitleEdited&&draftVal&&S.sheetRawInput)
+        ? S.sheetRawInput
+        : [draftVal,noteVal].filter(Boolean).join(' ');
+      if(!seedRaw&&typeof S!=='undefined'){S.sheetRawInput='';S.sheetVoiceSplitDone=false}
+      voiceTranscript=seedRaw;
+      if(canMedia&&(forceMedia||!SpeechRecognition)){
+        startMedia(seedRaw);
+        return true;
+      }
+      if(!SpeechRecognition)return false;
+      listening=true;
+      silentEnds=0;
+      mic.classList.add('listening');
+      mic.setAttribute('aria-label','پایان ضبط');
+      start();
+      return true;
+    };
+    stopTaskVoiceExternal=()=>{
+      if(mediaCapture){
+        mediaCapture.stop();
+        return;
+      }
+      const existing=voiceTranscript.trim();
+      if(existing&&typeof applyTranscriptSplit==='function'){
+        S.sheetRawInput=existing;
+        applyTranscriptSplit(existing,{useAi:false,lockMetadata:false});
+      }else if(existing&&dr){
+        dr.value=existing;
+        updatePv();
+      }
+      if(listening){
+        listening=false;
+        if(recognition){try{recognition.stop()}catch{finish();runAiOnVoice()}}
+        else{finish();runAiOnVoice()}
+        return;
+      }
+      if(existing)runAiOnVoice();
+    };
     mic.onclick=()=>{
       if(mediaCapture){
         mediaCapture.stop();
@@ -1670,22 +1768,7 @@ if(mic){
         return;
       }
       if(recognition)return;
-      const draftVal=dr?.value?.trim()||'';
-      const noteVal=(typeof noteEl!=='undefined'&&noteEl?.value?.trim())||'';
-      const seedRaw=(typeof S!=='undefined'&&!S.sheetTitleEdited&&draftVal&&S.sheetRawInput)
-        ? S.sheetRawInput
-        : [draftVal,noteVal].filter(Boolean).join(' ');
-      if(!seedRaw&&typeof S!=='undefined'){S.sheetRawInput='';S.sheetVoiceSplitDone=false}
-      voiceTranscript=seedRaw;
-      if(canMedia&&(forceMedia||!SpeechRecognition)){
-        startMedia(seedRaw);
-        return;
-      }
-      listening=true;
-      silentEnds=0;
-      mic.classList.add('listening');
-      mic.setAttribute('aria-label','پایان ضبط');
-      start();
+      startTaskVoiceExternal({fromHold:false});
     };
   }
 }
