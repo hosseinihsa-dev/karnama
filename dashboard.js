@@ -18,7 +18,147 @@
     mode: 'person', // 'person' | 'all'
     statusFilter: 'all',
     search: '',
+    demo: false,
   };
+
+  function shiftIso(days) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function buildDemoData() {
+    const members = [
+      { userId: 'dm-1', displayName: 'علیرضا حسینی', isLead: true, isCreator: true },
+      { userId: 'dm-2', displayName: 'رضا اسدی', isLead: true, isCreator: false },
+      { userId: 'dm-3', displayName: 'سارا محمدی', isLead: false, isCreator: false },
+      { userId: 'dm-4', displayName: 'امیر کریمی', isLead: false, isCreator: false },
+      { userId: 'dm-5', displayName: 'نگار موسوی', isLead: false, isCreator: false },
+    ];
+    const sessions = [
+      { id: 'demo-s2', teamId: 'demo-team', title: 'جلسه هفتگی مدیران (امروز)', meetingDate: shiftIso(0), status: 'open', createdBy: 'dm-1', createdAt: new Date().toISOString(), closedAt: null },
+      { id: 'demo-s1', teamId: 'demo-team', title: 'جلسه هفته قبل', meetingDate: shiftIso(-7), status: 'closed', createdBy: 'dm-1', createdAt: new Date(Date.now() - 7 * 86400_000).toISOString(), closedAt: new Date().toISOString() },
+    ];
+    const items = [
+      {
+        id: 'di-1', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        title: 'نهایی‌سازی داشبورد انبارداری و تست ترازو', note: 'نسخه آزمایشی باید قبل از جلسه بعدی روی سرور تست بالا باشد.',
+        date: shiftIso(-2), time: '16:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 2,
+        subtasks: [
+          { id: 'st1', title: 'اصلاح فرمول محاسبه ترازو', done: true },
+          { id: 'st2', title: 'تست اتصال بارکدخوان', done: true },
+          { id: 'st3', title: 'بازبینی گزارش مغایرت', done: false },
+          { id: 'st4', title: 'تایید نهایی سرپرست انبار', done: false },
+        ],
+      },
+      {
+        id: 'di-2', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        title: 'بررسی خطای سینک گزارش روز روی آیفون', note: '',
+        date: shiftIso(3), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [
+          { id: 'st5', title: 'بازتولید خطا روی Safari', done: false },
+          { id: 'st6', title: 'ارسال فیکس به main', done: false },
+        ],
+      },
+      {
+        id: 'di-3', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-3', toName: 'سارا محمدی',
+        title: 'ارسال گزارش کمپین فروش دی‌ماه', note: 'شامل هزینه جذب مشتری و نرخ تبدیل به تفکیک کانال.',
+        date: shiftIso(-1), time: '11:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1,
+        subtasks: [
+          { id: 'st7', title: 'جمع‌آوری آمار تبلیغات', done: true },
+          { id: 'st8', title: 'تنظیم اسلاید مقایسه ماه قبل', done: true },
+          { id: 'st9', title: 'جمع‌بندی پیشنهاد بودجه', done: false },
+        ],
+      },
+      {
+        id: 'di-4', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-3', toName: 'سارا محمدی',
+        title: 'تایید متن پیامک یادآوری تمدید قرارداد', note: '',
+        date: shiftIso(2), time: '14:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [
+          { id: 'st10', title: 'نوشتن ۲ نسخه متن', done: true },
+          { id: 'st11', title: 'تایید مدیر فروش', done: true },
+        ],
+      },
+      {
+        id: 'di-5', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-4', toName: 'امیر کریمی',
+        title: 'انتقال API چیکاکو به سرور آلمان', note: 'راه‌اندازی Nginx و SSL روی api.chikako.ir',
+        date: shiftIso(1), time: '10:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1,
+        subtasks: [
+          { id: 'st12', title: 'خرید و دریافت IP سرور', done: true },
+          { id: 'st13', title: 'تنظیم رکورد A دامنه', done: false },
+          { id: 'st14', title: 'راه‌اندازی Reverse Proxy و SSL', done: false },
+        ],
+      },
+      {
+        id: 'di-6', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-4', toName: 'امیر کریمی',
+        title: 'پشتیبان‌گیری خودکار هفتگی از دیتابیس', note: '',
+        date: shiftIso(4), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [],
+      },
+      {
+        id: 'di-7', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-5', toName: 'نگار موسوی',
+        title: 'مصاحبه با ۲ گزینه تیم پشتیبانی', note: 'ارسال جمع‌بندی کوتاه بعد از هر مصاحبه.',
+        date: shiftIso(0), time: '15:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [
+          { id: 'st15', title: 'مصاحبه نفر اول', done: true },
+          { id: 'st16', title: 'مصاحبه نفر دوم', done: true },
+        ],
+      },
+      {
+        id: 'di-8', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-5', toName: 'نگار موسوی',
+        title: 'تدوین چک‌لیست آنبوردینگ همکاران جدید', note: '',
+        date: shiftIso(5), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [
+          { id: 'st17', title: 'ثبت دسترسی‌های مورد نیاز', done: false },
+          { id: 'st18', title: 'افزودن لینک آموزش چیکا', done: false },
+        ],
+      },
+      {
+        id: 'di-9', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-1', toName: 'علیرضا حسینی',
+        title: 'تصویب سقف بودجه تبلیغات بهمن‌ماه', note: 'پس از دریافت گزارش خانم محمدی.',
+        date: shiftIso(2), time: '12:00', status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        subtasks: [],
+      },
+      {
+        id: 'di-old-1', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        title: 'راه‌اندازی گزارش ربع‌ساعتی صوتی', note: '',
+        date: shiftIso(-8), time: null, status: 'done', meetingSessionId: 'demo-s1', carryOverCount: 0,
+        subtasks: [{ id: 'st19', title: 'دیپلوی روی کلودفلر', done: true }],
+      },
+    ];
+    return {
+      user: members[0],
+      teams: [{ id: 'demo-team', name: 'مدیریت (نمایشی)' }],
+      members,
+      sessions,
+      items,
+    };
+  }
+
+  function enterDemoMode() {
+    const demo = buildDemoData();
+    state.demo = true;
+    state.token = 'demo-token';
+    state.user = demo.user;
+    state.teams = demo.teams;
+    state.teamId = 'demo-team';
+    state.canManage = true;
+    state.members = demo.members;
+    state.sessions = demo.sessions;
+    state.activeSessionId = 'demo-s2';
+    state.selectedSessionId = 'demo-s2';
+    state.items = demo.items;
+    $('topbar-user').textContent = 'حالت نمایشی (دیتای نمونه — روی سرور ذخیره نمی‌شود)';
+    $('team-select').innerHTML = '<option value="demo-team">تیم مدیریت (نمایشی)</option>';
+    $('btn-new-session').hidden = false;
+    $('btn-new-item').hidden = false;
+    $('btn-logout').textContent = 'خروج از نمایش';
+    showBoard();
+    renderSessionSelect();
+    renderBoard();
+    showToast('دیتای نمونه بارگذاری شد؛ می‌توانید همه امکانات را تست کنید.');
+  }
 
   const fa = s => String(s).replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
@@ -93,6 +233,78 @@
   }
 
   async function api(path, options = {}) {
+    if (state.demo) {
+      const method = options.method || 'GET';
+      const body = options.body || {};
+      if (path === '/team/meetings' && method === 'POST') {
+        const id = 'demo-s-' + Date.now().toString(36);
+        state.sessions.forEach(s => { if (s.status === 'open') s.status = 'closed'; });
+        const sess = { id, teamId: state.teamId, title: body.title, meetingDate: body.meetingDate, status: 'open', createdBy: state.user.id, createdAt: new Date().toISOString(), closedAt: null };
+        state.sessions.unshift(sess);
+        let carriedOverCount = 0;
+        if (body.carryOver !== false) {
+          state.items.forEach(it => {
+            if (it.status !== 'done' && it.meetingSessionId !== id) {
+              it.meetingSessionId = id;
+              it.carryOverCount = (it.carryOverCount || 0) + 1;
+              carriedOverCount++;
+            }
+          });
+        }
+        state.activeSessionId = id;
+        return { session: sess, carriedOverCount };
+      }
+      if (/\/team\/meetings\/[^/]+\/items$/.test(path) && method === 'POST') {
+        const member = state.members.find(m => m.userId === body.toUserId) || state.members[0];
+        const item = {
+          id: 'di-' + Date.now().toString(36),
+          teamId: state.teamId,
+          fromUserId: state.user.id,
+          fromName: state.user.displayName,
+          toUserId: member.userId,
+          toName: member.displayName,
+          title: body.title,
+          note: body.note || '',
+          date: body.date || null,
+          time: null,
+          status: 'pending',
+          meetingSessionId: state.selectedSessionId,
+          carryOverCount: 0,
+          subtasks: Array.isArray(body.subtasks) ? body.subtasks : [],
+        };
+        state.items.unshift(item);
+        return { item };
+      }
+      const deferMatch = /^\/team\/meetings\/items\/([^/]+)\/defer$/.exec(path);
+      if (deferMatch && method === 'POST') {
+        const it = state.items.find(x => String(x.id) === decodeURIComponent(deferMatch[1]));
+        if (it) {
+          it.carryOverCount = (it.carryOverCount || 0) + 1;
+          if (it.date) {
+            const dt = new Date(it.date + 'T12:00:00Z');
+            dt.setUTCDate(dt.getUTCDate() + 7);
+            it.date = dt.toISOString().slice(0, 10);
+          }
+        }
+        return { item: it };
+      }
+      const patchMatch = /^\/team\/delegations\/([^/]+)$/.exec(path);
+      if (patchMatch && method === 'PATCH') {
+        const it = state.items.find(x => String(x.id) === decodeURIComponent(patchMatch[1]));
+        if (it) {
+          if (body.subtasks !== undefined) {
+            it.subtasks = body.subtasks;
+            if (it.status === 'pending' && body.subtasks.some(s => s.done)) it.status = 'in_progress';
+          }
+          if (body.status !== undefined) it.status = body.status;
+        }
+        return { delegation: it };
+      }
+      if (path.startsWith('/team/meetings?')) {
+        return { teamId: state.teamId, canManage: true, sessions: state.sessions, activeSessionId: state.activeSessionId, items: state.items, members: state.members };
+      }
+      return {};
+    }
     const headers = { ...(options.headers || {}) };
     if (options.body !== undefined && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
@@ -725,7 +937,16 @@
     };
     $('btn-new-session').onclick = openNewSessionModal;
     $('btn-new-item').onclick = openNewItemModal;
-    $('btn-logout').onclick = clearSession;
+    $('btn-demo-mode').onclick = enterDemoMode;
+    $('btn-logout').onclick = () => {
+      if (state.demo) {
+        state.demo = false;
+        $('btn-logout').textContent = 'خروج';
+        clearSession();
+        return;
+      }
+      clearSession();
+    };
 
     document.querySelectorAll('.tab-btn[data-mode]').forEach(btn => {
       btn.onclick = () => {
@@ -741,6 +962,11 @@
 
   async function init() {
     bindEvents();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === '1') {
+      enterDemoMode();
+      return;
+    }
     const saved = loadSavedSession();
     if (!saved?.token) {
       showLogin();
