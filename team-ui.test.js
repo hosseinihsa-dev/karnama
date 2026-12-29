@@ -785,9 +785,9 @@ test('outboxView renders pending/completed delegations, applies reschedule, edit
     },
   });
 
-  const menuOutbox = h.doc.getElementById('menu-outbox');
-  assert.ok(menuOutbox, 'menu-outbox link should exist');
-  menuOutbox.click();
+  const navOutbox = h.doc.querySelector('nav button[data-tab="10"]');
+  assert.ok(navOutbox, 'bottom nav outbox button should exist');
+  navOutbox.click();
 
   assert.equal(h.eval('S.tab'), 10);
   const viewText = h.doc.getElementById('view').textContent;
@@ -1360,8 +1360,8 @@ test('auto-sync triggers on #menu-teams, #menu-outbox, openSheet, and 15s pollin
   assert.equal(countSyncs(), base + 1);
   const nextBase = base + 1;
 
-  // #menu-outbox forces fresh sync immediately
-  h.doc.getElementById('menu-outbox').click();
+  // bottom nav outbox forces fresh sync immediately
+  h.doc.querySelector('nav button[data-tab="10"]').click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(countSyncs(), nextBase + 1);
 
@@ -3853,9 +3853,11 @@ test('v146 5-slot RTL bottom nav switches tabs, highlights calendar across 2/3/7
   assert.equal(h.doc.querySelectorAll('nav svg.nav-ico').length, 4, 'all 4 non-FAB nav tabs must render Chika line SVG icons');
 
   const navBadge = h.doc.getElementById('nav-outbox-badge');
-  const menuBadge = h.doc.getElementById('menu-outbox-badge');
   assert.equal(navBadge.hidden, false);
-  assert.equal(navBadge.textContent, menuBadge.textContent);
+  assert.equal(navBadge.textContent, '۱');
+  assert.equal(h.doc.getElementById('menu-advisor'), null);
+  assert.equal(h.doc.getElementById('menu-daily-report'), null);
+  assert.equal(h.doc.getElementById('menu-outbox'), null);
 
   // Calendar tab highlights for week (2), month (3), and all tasks (7)
   const calBtn = h.doc.querySelector('nav button[data-tab="2"]');
@@ -4067,7 +4069,6 @@ test('outbox page switches between ارسال‌شده and دریافت‌شده
   assert.equal(h.eval('outboxAttentionCount()'), 1);
   assert.equal(h.eval('inboxPendingCount()'), 1);
   assert.equal(h.doc.getElementById('nav-outbox-badge').textContent, '۲');
-  assert.equal(h.doc.getElementById('menu-outbox-badge').textContent, '۲');
 
   // Default tab is ارسال‌شده
   assert.match(h.doc.getElementById('view').innerHTML, /پیشنهاد ارسال‌شده/);

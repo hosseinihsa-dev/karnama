@@ -100,7 +100,12 @@ with sync_playwright() as playwright:
             page.mouse.click(width-8, height//2)
         expect(button).to_have_attribute('aria-expanded','false')
 
-        go(page,'advisor',touch)
+        open_menu(page,touch)
+        expect(page.locator('#menu-advisor')).to_have_count(0)
+        expect(page.locator('#menu-daily-report')).to_have_count(0)
+        expect(page.locator('#menu-outbox')).to_have_count(0)
+        use(page.locator('#menu-close'),touch)
+        use(page.locator('nav button[data-tab="0"]'),touch)
         expect(page.locator('.coach-home')).to_be_visible()
         assert appearance(button) == shared
         assert page.evaluate("localStorage.getItem('karnama.v1')") == storage
