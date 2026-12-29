@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;padding:0;background:#0D0E12;color:#F2F0EB;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Vazirmatn",Tahoma,sans-serif;min-height:100vh}
 button,input,select,textarea{font-family:inherit;color:inherit}
 a{color:#B5DA32;text-decoration:none}

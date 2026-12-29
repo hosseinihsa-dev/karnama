@@ -666,12 +666,19 @@
       errBox.hidden = true;
       const btn = $('login-submit');
       btn.disabled = true;
+      const recCode = $('login-recovery').value.trim().toUpperCase();
+      if (!recCode) {
+        errBox.textContent = 'کد بازیابی را وارد کن.';
+        errBox.hidden = false;
+        btn.disabled = false;
+        return;
+      }
       try {
         const res = await api('/team/auth', {
           method: 'POST',
           body: {
-            displayName: $('login-name').value.trim(),
-            recoveryCode: $('login-recovery').value.trim(),
+            recoveryCode: recCode,
+            label: 'داشبورد جلسه مدیران',
           },
         });
         state.token = res.token;
@@ -681,7 +688,7 @@
         await loadMeAndTeams();
       } catch (err) {
         errBox.textContent = err.status === 401
-          ? 'نام یا کد بازیابی اشتباه است.'
+          ? 'کد بازیابی نامعتبر است (فرمت مثل KRN-XXXX-XXXX).'
           : 'ورود انجام نشد؛ اتصال اینترنت را بررسی کن.';
         errBox.hidden = false;
       } finally {

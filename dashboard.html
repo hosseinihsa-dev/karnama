@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0D0E12">
 <title>chika · داشبورد جلسه مدیران</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=157">
-<link rel="stylesheet" href="dashboard.css?v=1">
+<link rel="stylesheet" href="dashboard.css?v=2">
 </head>
 <body>
 <div id="app">
@@ -21,12 +21,12 @@
       </div>
       <form id="login-form" class="login-form">
         <label class="field">
-          <span>نام نمایشی (همان نام در چیکا)</span>
-          <input id="login-name" type="text" required autocomplete="name" placeholder="مثلاً: علیرضا حسینی">
+          <span>کد بازیابی حساب تیمی</span>
+          <input id="login-recovery" type="text" required autocomplete="off" dir="ltr" placeholder="KRN-XXXX-XXXX">
         </label>
         <label class="field">
-          <span>کد بازیابی حساب تیمی</span>
-          <input id="login-recovery" type="text" required autocomplete="off" dir="ltr" placeholder="XXXXXXXX">
+          <span>نام نمایشی (اختیاری)</span>
+          <input id="login-name" type="text" autocomplete="name" placeholder="مثلاً: علیرضا حسینی">
         </label>
         <div id="login-error" class="error-box" hidden></div>
         <button type="submit" class="btn-primary" id="login-submit">ورود به داشبورد</button>
@@ -93,6 +93,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="dashboard.js?v=1"></script>
+<script src="dashboard.js?v=2"></script>
 </body>
 </html>
