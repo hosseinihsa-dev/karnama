@@ -1988,4 +1988,89 @@ test('subtasks: both sender and recipient can edit/check; first check moves pend
   assert.equal((await api(`/team/delegations/${d.id}`, {method: 'PATCH', token: reza.token, body: {subtasks: Array.from({length: 41}, (_, i) => ({id: `x${i}`, title: `t${i}`, done: false}))}})).status, 400);
 });
 
+test('meeting sessions: shared board, automatic carry-over, self-assign, defer, and lead permissions', async () => {
+  const {api} = loadWorker();
+  const ceo = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیرعامل'}})).data;
+  const lead = (await api('/team/auth', {method: 'POST', body: {displayName: 'سرتیم'}})).data;
+  const mgr = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر فروش'}})).data;
+  const team = (await api('/team/teams', {method: 'POST', token: ceo.token, body: {name: 'جلسه مدیران'}})).data.team;
+  await api('/team/join', {method: 'POST', token: lead.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/join', {method: 'POST', token: mgr.token, body: {inviteCode: team.inviteCode}});
+  await api(`/team/teams/${team.id}/members/${lead.user.id}`, {method: 'PATCH', token: ceo.token, body: {isLead: true}});
+
+  // Regular member cannot create a session (403)
+  assert.equal((await api('/team/meetings', {
+    method: 'POST', token: mgr.token,
+    body: {teamId: team.id, title: 'جلسه غیرمجاز', meetingDate: '2026-12-22'},
+  })).status, 403);
+
+  // CEO creates Session 1
+  const s1Res = await api('/team/meetings', {
+    method: 'POST', token: ceo.token,
+    body: {teamId: team.id, title: 'جلسه ۱ دی', meetingDate: '2026-12-22'},
+  });
+  assert.equal(s1Res.status, 201);
+  const s1 = s1Res.data.session;
+
+  // Create action items: one for mgr, one self-assigned for ceo
+  const it1 = (await api(`/team/meetings/${s1.id}/items`, {
+    method: 'POST', token: ceo.token,
+    body: {
+      title: 'گزارش فروش هفتگی',
+      toUserId: mgr.user.id,
+      date: '2026-12-28',
+      subtasks: [{id: 'm1', title: 'استخراج اعداد', done: false}],
+    },
+  })).data.item;
+  const it2 = (await api(`/team/meetings/${s1.id}/items`, {
+    method: 'POST', token: ceo.token,
+    body: {title: 'بررسی بودجه', toUserId: ceo.user.id, date: '2026-12-28'},
+  })).data.item;
+  assert.equal(it1.meetingSessionId, s1.id);
+  assert.equal(it2.toUserId, ceo.user.id);
+
+  // Regular member can read shared board (canManage=false)
+  const boardAsMgr = (await api(`/team/meetings?teamId=${team.id}`, {token: mgr.token})).data;
+  assert.equal(boardAsMgr.canManage, false);
+  assert.equal(boardAsMgr.items.length, 2);
+
+  // Non-sender lead can update subtasks on meeting item -> auto in_progress
+  const leadSub = await api(`/team/delegations/${it1.id}`, {
+    method: 'PATCH', token: lead.token,
+    body: {subtasks: [{id: 'm1', title: 'استخراج اعداد', done: true}]},
+  });
+  assert.equal(leadSub.status, 200);
+  assert.equal(leadSub.data.delegation.status, 'in_progress');
+
+  // CEO closes own item
+  await api(`/team/delegations/${it2.id}`, {method: 'PATCH', token: ceo.token, body: {status: 'done'}});
+
+  // Create Session 2 with carryOver -> only open it1 moves with carryOverCount=1, s1 closes
+  const s2Res = await api('/team/meetings', {
+    method: 'POST', token: ceo.token,
+    body: {teamId: team.id, title: 'جلسه ۸ دی', meetingDate: '2026-12-29', carryOver: true},
+  });
+  assert.equal(s2Res.status, 201);
+  assert.equal(s2Res.data.carriedOverCount, 1);
+
+  const board2 = (await api(`/team/meetings?teamId=${team.id}`, {token: ceo.token})).data;
+  assert.equal(board2.activeSessionId, s2Res.data.session.id);
+  const oldSess = board2.sessions.find(s => s.id === s1.id);
+  assert.equal(oldSess.status, 'closed');
+  const carried = board2.items.find(x => x.id === it1.id);
+  const closedItem = board2.items.find(x => x.id === it2.id);
+  assert.equal(carried.meetingSessionId, s2Res.data.session.id);
+  assert.equal(carried.carryOverCount, 1);
+  assert.equal(closedItem.meetingSessionId, s1.id);
+
+  // Defer action item by 7 days
+  const deferred = await api(`/team/meetings/items/${it1.id}/defer`, {
+    method: 'POST', token: ceo.token, body: {},
+  });
+  assert.equal(deferred.status, 200);
+  assert.equal(deferred.data.item.carryOverCount, 2);
+  assert.equal(deferred.data.item.date, '2027-01-04');
+});
+
+
 

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0D0E12">
+<title>chika · داشبورد جلسه مدیران</title>
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=157">
+<link rel="stylesheet" href="dashboard.css?v=1">
+</head>
+<body>
+<div id="app">
+  <section id="login-view" class="login-wrap" hidden>
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="logo-karnama.png?v=157" alt="chika">
+        <div>
+          <h1>داشبورد جلسه مدیران</h1>
+          <p>پنل مستقل رصد مصوبات هفتگی و پیگیری تیمی چیکا</p>
+        </div>
+      </div>
+      <form id="login-form" class="login-form">
+        <label class="field">
+          <span>نام نمایشی (همان نام در چیکا)</span>
+          <input id="login-name" type="text" required autocomplete="name" placeholder="مثلاً: علیرضا حسینی">
+        </label>
+        <label class="field">
+          <span>کد بازیابی حساب تیمی</span>
+          <input id="login-recovery" type="text" required autocomplete="off" dir="ltr" placeholder="XXXXXXXX">
+        </label>
+        <div id="login-error" class="error-box" hidden></div>
+        <button type="submit" class="btn-primary" id="login-submit">ورود به داشبورد</button>
+      </form>
+      <div class="login-foot">
+        <span>کد بازیابی را از داخل اپ چیکا ← منو ← تیم‌ها بردار.</span>
+        <a href="./index.html">بازگشت به اپ چیکا</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="board-view" class="board-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <img src="logo-karnama.png?v=157" alt="chika">
+        <div>
+          <h1>داشبورد جلسه مدیران</h1>
+          <span id="topbar-user" class="muted"></span>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <select id="team-select" class="ctrl-select" aria-label="انتخاب تیم"></select>
+        <select id="session-select" class="ctrl-select" aria-label="انتخاب جلسه"></select>
+        <button type="button" class="btn-ghost" id="btn-refresh" title="به‌روزرسانی">به‌روزرسانی</button>
+        <button type="button" class="btn-ghost" id="btn-copy-minutes">کپی صورت‌جلسه</button>
+        <button type="button" class="btn-primary" id="btn-new-session" hidden>+ جلسه جدید</button>
+        <button type="button" class="btn-ghost danger-text" id="btn-logout">خروج</button>
+      </div>
+    </header>
+
+    <main class="board-main">
+      <div id="kpi-strip" class="kpi-strip"></div>
+
+      <div class="toolbar">
+        <div class="view-tabs" role="tablist" aria-label="حالت نمایش">
+          <button type="button" class="tab-btn on" data-mode="person">فرد به فرد</button>
+          <button type="button" class="tab-btn" data-mode="all">همه مصوبات</button>
+        </div>
+        <div class="toolbar-filters">
+          <input type="search" id="search-input" class="ctrl-input" placeholder="جست‌وجو در عنوان مصوبه یا نام فرد...">
+          <select id="status-filter" class="ctrl-select" aria-label="فیلتر وضعیت">
+            <option value="all">همه وضعیت‌ها</option>
+            <option value="open">فقط بازها</option>
+            <option value="overdue">عقب‌افتاده</option>
+            <option value="carry">انتقالی از قبل</option>
+            <option value="in_progress">در حال انجام</option>
+            <option value="done">انجام‌شده</option>
+          </select>
+          <button type="button" class="btn-primary" id="btn-new-item" hidden>+ مصوبه جدید</button>
+        </div>
+      </div>
+
+      <div id="session-banner" class="session-banner" hidden></div>
+      <div id="board-content" class="board-content"></div>
+    </main>
+  </section>
+</div>
+
+<div id="modal-root" class="modal-backdrop" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="dashboard.js?v=1"></script>
+</body>
+</html>

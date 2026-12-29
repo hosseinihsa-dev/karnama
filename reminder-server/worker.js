@@ -189,6 +189,7 @@ function sanitizeSubtasks(input, existingRaw, actorName, now) {
 }
 
 const delegatedSubtasksColCheckedDbs = new WeakSet();
+const meetingSchemaCheckedDbs = new WeakSet();
 
 async function ensureDelegationsSubtasksCol(db) {
   if (!db || typeof db !== 'object' || delegatedSubtasksColCheckedDbs.has(db)) return;
@@ -200,6 +201,56 @@ async function ensureDelegationsSubtasksCol(db) {
     }
     delegatedSubtasksColCheckedDbs.add(db);
   } catch {}
+}
+
+async function ensureMeetingSchema(db) {
+  if (!db || typeof db !== 'object' || meetingSchemaCheckedDbs.has(db)) return;
+  try {
+    await ensureDelegationsSubtasksCol(db);
+    await db.prepare(`CREATE TABLE IF NOT EXISTS meeting_sessions (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      meeting_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      closed_at TEXT
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_meeting_sessions_team ON meeting_sessions(team_id, meeting_date DESC)').run();
+    const {results} = await db.prepare('PRAGMA table_info(delegated_tasks)').all();
+    const cols = new Set((results || []).map(col => col?.name));
+    if (!cols.has('meeting_session_id')) {
+      await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN meeting_session_id TEXT').run();
+    }
+    if (!cols.has('carry_over_count')) {
+      await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN carry_over_count INTEGER NOT NULL DEFAULT 0').run();
+    }
+    meetingSchemaCheckedDbs.add(db);
+  } catch {}
+}
+
+async function isTeamManager(db, teamId, userId) {
+  const team = await db.prepare('SELECT id, name, created_by FROM teams WHERE id = ?').bind(teamId).first();
+  if (!team) return {exists: false, isMember: false, canManage: false, team: null};
+  const member = await db.prepare('SELECT is_lead FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(teamId, userId).first();
+  if (!member) return {exists: true, isMember: false, canManage: false, team};
+  const canManage = team.created_by === userId || Number(member.is_lead) === 1;
+  return {exists: true, isMember: true, canManage, team};
+}
+
+function formatMeetingSession(row) {
+  return {
+    id: row.id,
+    teamId: row.team_id,
+    title: row.title,
+    meetingDate: row.meeting_date,
+    status: row.status || 'open',
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    closedAt: row.closed_at || null,
+  };
 }
 
 function formatDelegation(row) {
@@ -232,6 +283,8 @@ function formatDelegation(row) {
     completedAt: row.completed_at || null,
     lastNudgedAt: row.last_nudged_at || null,
     subtasks: parseSubtasksJson(row.subtasks_json),
+    meetingSessionId: row.meeting_session_id || null,
+    carryOverCount: Number.isFinite(Number(row.carry_over_count)) ? Number(row.carry_over_count) : 0,
   };
 }
 
@@ -953,7 +1006,7 @@ async function handleTeamPush(request, db, user, tokenHash) {
 }
 
 async function handleDelegationsCollection(request, db, env, user) {
-  await ensureDelegationsSubtasksCol(db);
+  await ensureMeetingSchema(db);
   if (request.method === 'GET') {
     const {results: inboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.to_user_id = ? ORDER BY dt.created_at DESC`)
       .bind(user.id).all();
@@ -1328,13 +1381,18 @@ async function handleDelegationAddMembers(request, db, env, user) {
 }
 
 async function handleDelegationItem(request, db, env, user, delegationId) {
-  await ensureDelegationsSubtasksCol(db);
+  await ensureMeetingSchema(db);
   const existing = await getDelegationById(db, delegationId);
   if (!existing) return json({error: 'not_found'}, 404);
 
   const isSender = existing.from_user_id === user.id;
   const isRecipient = existing.to_user_id === user.id;
-  if (!isSender && !isRecipient) return json({error: 'forbidden'}, 403);
+  let isMeetingLead = false;
+  if (!isSender && !isRecipient && existing.meeting_session_id) {
+    const perm = await isTeamManager(db, existing.team_id, user.id);
+    isMeetingLead = Boolean(perm.canManage);
+  }
+  if (!isSender && !isRecipient && !isMeetingLead) return json({error: 'forbidden'}, 403);
 
   if (request.method === 'DELETE') {
     if (!isSender) return json({error: 'forbidden'}, 403);
@@ -1358,7 +1416,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   const body = parsed.data || {};
   const now = new Date().toISOString();
 
-  if (!isSender) {
+  if (!isSender && !isMeetingLead) {
     for (const field of RECIPIENT_FORBIDDEN_FIELDS) {
       if (Object.prototype.hasOwnProperty.call(body, field) && body[field] !== undefined) {
         return json({error: 'recipient_read_only'}, 403);
@@ -1730,6 +1788,238 @@ async function handleDelegationNudge(request, db, env, user) {
   });
 }
 
+async function handleMeetingsCollection(request, db, env, user, url) {
+  await ensureMeetingSchema(db);
+  if (request.method === 'GET') {
+    const teamId = String(url.searchParams.get('teamId') || '').trim();
+    if (!teamId) return json({error: 'missing_team_id'}, 400);
+    const perm = await isTeamManager(db, teamId, user.id);
+    if (!perm.exists) return json({error: 'team_not_found'}, 404);
+    if (!perm.isMember) return json({error: 'forbidden'}, 403);
+
+    const {results: sessionRows} = await db.prepare(
+      'SELECT * FROM meeting_sessions WHERE team_id = ? ORDER BY meeting_date DESC, created_at DESC'
+    ).bind(teamId).all();
+    const sessions = (sessionRows || []).map(formatMeetingSession);
+    const openSession = sessions.find(s => s.status === 'open') || sessions[0] || null;
+
+    const {results: itemRows} = await db.prepare(
+      `${DELEGATION_SELECT} WHERE dt.team_id = ? AND dt.meeting_session_id IS NOT NULL ORDER BY dt.created_at DESC`
+    ).bind(teamId).all();
+    const items = (itemRows || []).map(formatDelegation);
+
+    const {results: memberRows} = await db.prepare(
+      `SELECT u.id AS user_id, u.display_name, tm.is_lead
+       FROM team_members tm
+       JOIN users u ON u.id = tm.user_id
+       WHERE tm.team_id = ?
+       ORDER BY tm.is_lead DESC, tm.joined_at ASC`
+    ).bind(teamId).all();
+    const members = (memberRows || []).map(m => ({
+      userId: m.user_id,
+      displayName: m.display_name,
+      isLead: Boolean(m.is_lead),
+      isCreator: m.user_id === perm.team.created_by,
+    }));
+
+    return json({
+      teamId,
+      teamName: perm.team.name,
+      canManage: perm.canManage,
+      sessions,
+      activeSessionId: openSession ? openSession.id : null,
+      items,
+      members,
+    });
+  }
+
+  if (request.method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return json({}, parsed.status);
+    const body = parsed.data || {};
+    const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const parsedDate = parseValidDate(body.meetingDate || new Date().toISOString().slice(0, 10));
+    if (!teamId || !title || !parsedDate.ok || !parsedDate.value) {
+      return json({error: 'invalid_meeting_session'}, 400);
+    }
+    const perm = await isTeamManager(db, teamId, user.id);
+    if (!perm.exists) return json({error: 'team_not_found'}, 404);
+    if (!perm.canManage) return json({error: 'forbidden'}, 403);
+
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    await db.prepare(
+      `UPDATE meeting_sessions SET status = 'closed', closed_at = COALESCE(closed_at, ?) WHERE team_id = ? AND status = 'open'`
+    ).bind(now, teamId).run();
+    await db.prepare(
+      `INSERT INTO meeting_sessions (id, team_id, title, meeting_date, status, created_by, created_at, closed_at)
+       VALUES (?, ?, ?, ?, 'open', ?, ?, NULL)`
+    ).bind(id, teamId, title, parsedDate.value, user.id, now).run();
+
+    let carriedOverCount = 0;
+    if (body.carryOver !== false) {
+      const carryRes = await db.prepare(
+        `UPDATE delegated_tasks
+         SET meeting_session_id = ?, carry_over_count = COALESCE(carry_over_count, 0) + 1, updated_at = ?
+         WHERE team_id = ? AND meeting_session_id IS NOT NULL AND meeting_session_id != ? AND status != 'done'`
+      ).bind(id, now, teamId, id).run();
+      carriedOverCount = Number(carryRes?.meta?.changes || 0);
+    }
+
+    const row = await db.prepare('SELECT * FROM meeting_sessions WHERE id = ?').bind(id).first();
+    return json({session: formatMeetingSession(row), carriedOverCount}, 201);
+  }
+
+  return json({}, 405);
+}
+
+async function handleMeetingSessionItem(request, db, env, user, sessionId) {
+  await ensureMeetingSchema(db);
+  const sess = await db.prepare('SELECT * FROM meeting_sessions WHERE id = ?').bind(sessionId).first();
+  if (!sess) return json({error: 'not_found'}, 404);
+  const perm = await isTeamManager(db, sess.team_id, user.id);
+  if (!perm.isMember) return json({error: 'forbidden'}, 403);
+  if (!perm.canManage) return json({error: 'forbidden'}, 403);
+
+  if (request.method !== 'PATCH') return json({}, 405);
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const sets = [];
+  const binds = [];
+  const now = new Date().toISOString();
+
+  if (body.title !== undefined) {
+    const t = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    if (!t) return json({error: 'invalid_title'}, 400);
+    sets.push('title = ?');
+    binds.push(t);
+  }
+  if (body.meetingDate !== undefined) {
+    const pd = parseValidDate(body.meetingDate);
+    if (!pd.ok || !pd.value) return json({error: 'invalid_date'}, 400);
+    sets.push('meeting_date = ?');
+    binds.push(pd.value);
+  }
+  if (body.status !== undefined) {
+    if (!['open', 'closed'].includes(body.status)) return json({error: 'invalid_status'}, 400);
+    sets.push('status = ?', body.status === 'closed' ? 'closed_at = COALESCE(closed_at, ?)' : 'closed_at = NULL');
+    binds.push(body.status);
+    if (body.status === 'closed') binds.push(now);
+  }
+  if (!sets.length) return json({session: formatMeetingSession(sess), noop: true});
+  binds.push(sessionId);
+  await db.prepare(`UPDATE meeting_sessions SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+  const updated = await db.prepare('SELECT * FROM meeting_sessions WHERE id = ?').bind(sessionId).first();
+  return json({session: formatMeetingSession(updated)});
+}
+
+async function handleMeetingCreateActionItem(request, db, env, user, sessionId) {
+  await ensureMeetingSchema(db);
+  if (request.method !== 'POST') return json({}, 405);
+  const sess = await db.prepare('SELECT * FROM meeting_sessions WHERE id = ?').bind(sessionId).first();
+  if (!sess) return json({error: 'not_found'}, 404);
+  const perm = await isTeamManager(db, sess.team_id, user.id);
+  if (!perm.canManage) return json({error: 'forbidden'}, 403);
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const toUserId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
+  if (!title || title.length > 500 || !toUserId) return json({error: 'invalid_delegation'}, 400);
+
+  const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+    .bind(sess.team_id, toUserId).first();
+  if (!recipientMember) return json({error: 'not_team_member'}, 403);
+
+  const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
+  const parsedDate = parseValidDate(body.date);
+  if (!parsedDate.ok) return json({error: 'invalid_date'}, 400);
+  const parsedTime = parseValidTime(body.time);
+  if (!parsedTime.ok) return json({error: 'invalid_time'}, 400);
+  const priority = body.priority === undefined ? 2 : Number(body.priority);
+  if (!Number.isSafeInteger(priority) || priority < 1 || priority > 3) return json({error: 'invalid_priority'}, 400);
+
+  const projectRes = await resolveTeamProject(db, sess.team_id, body.projectId);
+  if (!projectRes.ok) return json({error: 'invalid_project'}, 400);
+
+  const now = new Date().toISOString();
+  const actorName = user.display_name || user.displayName || null;
+  const subtasksRes = body.subtasks !== undefined
+    ? sanitizeSubtasks(body.subtasks, null, actorName, now)
+    : {ok: true, list: [], json: null};
+  if (!subtasksRes.ok) return json({error: subtasksRes.error}, 400);
+
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO delegated_tasks
+     (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, meeting_session_id, carry_over_count, created_at, updated_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?, 0, ?, ?)`
+  ).bind(
+    id, sess.team_id, user.id, toUserId,
+    projectRes.project?.id || null, projectRes.project?.name || null, projectRes.project?.color || null,
+    title, note, parsedDate.value, parsedTime.value, priority, subtasksRes.json, sessionId, now, now
+  ).run();
+
+  const delegation = formatDelegation(await getDelegationById(db, id));
+  if (toUserId !== user.id) {
+    await pushToUserDevices(db, env, [toUserId], {
+      type: 'delegation',
+      id: delegation.id,
+      fromName: delegation.fromName,
+      toName: delegation.toName,
+      title: delegation.title,
+      teamName: delegation.teamName,
+    }).catch(() => {});
+  }
+  await syncDelegationsToGoogleCalendar(db, env, [delegation]);
+  return json({item: delegation}, 201);
+}
+
+async function handleMeetingDeferItem(request, db, env, user, itemId) {
+  await ensureMeetingSchema(db);
+  if (request.method !== 'POST') return json({}, 405);
+  const existing = await getDelegationById(db, itemId);
+  if (!existing || !existing.meeting_session_id) return json({error: 'not_found'}, 404);
+  const perm = await isTeamManager(db, existing.team_id, user.id);
+  if (!perm.canManage) return json({error: 'forbidden'}, 403);
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return json({}, parsed.status);
+  const body = parsed.data || {};
+  const now = new Date().toISOString();
+
+  let nextDate = existing.date;
+  if (body.nextDate !== undefined && body.nextDate !== null && String(body.nextDate).trim() !== '') {
+    const pd = parseValidDate(body.nextDate);
+    if (!pd.ok) return json({error: 'invalid_date'}, 400);
+    nextDate = pd.value;
+  } else if (existing.date) {
+    const dt = new Date(existing.date + 'T12:00:00Z');
+    dt.setUTCDate(dt.getUTCDate() + 7);
+    nextDate = dt.toISOString().slice(0, 10);
+  }
+
+  let nextSessionId = existing.meeting_session_id;
+  if (typeof body.targetSessionId === 'string' && body.targetSessionId.trim()) {
+    const target = await db.prepare('SELECT id, team_id FROM meeting_sessions WHERE id = ?').bind(body.targetSessionId.trim()).first();
+    if (!target || target.team_id !== existing.team_id) return json({error: 'invalid_session'}, 400);
+    nextSessionId = target.id;
+  }
+
+  await db.prepare(
+    `UPDATE delegated_tasks
+     SET date = ?, meeting_session_id = ?, carry_over_count = COALESCE(carry_over_count, 0) + 1, updated_at = ?
+     WHERE id = ?`
+  ).bind(nextDate, nextSessionId, now, itemId).run();
+
+  const updated = formatDelegation(await getDelegationById(db, itemId));
+  await syncDelegationsToGoogleCalendar(db, env, [updated]);
+  return json({item: updated});
+}
+
 async function handleTeamRequest(request, env, path) {
   const db = env.DB;
   if (!db) return json({error: 'db_unavailable'}, 503);
@@ -1802,6 +2092,25 @@ async function handleTeamRequest(request, env, path) {
   if (path === '/team/join') return handleTeamJoin(request, db, env, user);
   if (path === '/team/push') return handleTeamPush(request, db, user, tokenHash);
   if (path === '/team/delegations') return handleDelegationsCollection(request, db, env, user);
+  if (path === '/team/meetings') return handleMeetingsCollection(request, db, env, user, new URL(request.url));
+  const meetingDeferMatch = /^\/team\/meetings\/items\/([^/]+)\/defer$/.exec(path);
+  if (meetingDeferMatch) {
+    const idRes = decodeRouteParam(meetingDeferMatch[1]);
+    if (!idRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleMeetingDeferItem(request, db, env, user, idRes.value);
+  }
+  const meetingItemsMatch = /^\/team\/meetings\/([^/]+)\/items$/.exec(path);
+  if (meetingItemsMatch) {
+    const idRes = decodeRouteParam(meetingItemsMatch[1]);
+    if (!idRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleMeetingCreateActionItem(request, db, env, user, idRes.value);
+  }
+  const meetingSessionMatch = /^\/team\/meetings\/([^/]+)$/.exec(path);
+  if (meetingSessionMatch) {
+    const idRes = decodeRouteParam(meetingSessionMatch[1]);
+    if (!idRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleMeetingSessionItem(request, db, env, user, idRes.value);
+  }
   if (path === '/team/delegations/add-members') return handleDelegationAddMembers(request, db, env, user);
   if (path === '/team/delegations/nudge') return handleDelegationNudge(request, db, env, user);
 

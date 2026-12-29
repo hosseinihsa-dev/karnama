@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS delegated_tasks (
   started_at TEXT,
   completed_at TEXT,
   last_nudged_at TEXT,
-  subtasks_json TEXT
+  subtasks_json TEXT,
+  meeting_session_id TEXT,
+  carry_over_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_delegated_tasks_to_user ON delegated_tasks(to_user_id);
@@ -118,3 +120,16 @@ CREATE TABLE IF NOT EXISTS user_sync_state (
   version INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS meeting_sessions (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  meeting_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_meeting_sessions_team ON meeting_sessions(team_id, meeting_date DESC);
