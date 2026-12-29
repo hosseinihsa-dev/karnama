@@ -508,6 +508,21 @@ function cancelDailyReportVoice() {
   }
 }
 
+function renderReportSyncPill() {
+  const hasTeam = typeof TEAM !== 'undefined' && Boolean(TEAM?.token);
+  if (!hasTeam) {
+    return '<div class="report-sync-pill local"><span>ذخیره روی این دستگاه</span></div>';
+  }
+  const ps = typeof PERSONAL_SYNC !== 'undefined' ? PERSONAL_SYNC : null;
+  if (ps?.lastError) {
+    return '<div class="report-sync-pill error"><span>ذخیره محلی (خطا در ارسال به سرور)</span><button type="button" data-report-sync="1">تلاش مجدد</button></div>';
+  }
+  if (ps?.dirty) {
+    return '<div class="report-sync-pill pending"><span>در صف ذخیره روی سرور…</span><button type="button" data-report-sync="1">ارسال الان</button></div>';
+  }
+  return '<div class="report-sync-pill ok"><span>ذخیره‌شده روی سرور</span></div>';
+}
+
 function dailyReportView() {
   const today = TODAY();
   if (!REPORT_ACTIVE_DATE || !/^\d{4}-\d{2}-\d{2}$/.test(REPORT_ACTIVE_DATE)) {
@@ -589,6 +604,7 @@ function dailyReportView() {
           <div class="report-total-val">${fa(totalUnits)} واحد <span>(${formatUnitsDuration(totalUnits)})</span></div>
         </div>
       </div>
+      ${renderReportSyncPill()}
       ${report.items.length ? `<div class="report-actions-row">
         <button type="button" class="team-primary" id="report-copy-btn">کپی گزارش</button>
         <button type="button" class="b-nu report-share-btn" id="report-share-btn">اشتراک‌گذاری</button>
@@ -622,6 +638,20 @@ function bindDailyReportEvents(root) {
     const cur = getDailyReport(activeDate);
     upsertDailyReport(activeDate, { ...cur, ...patch });
   };
+
+  const syncBtn = root.querySelector('[data-report-sync]');
+  if (syncBtn && typeof syncPersonalDataNow === 'function') {
+    syncBtn.onclick = () => {
+      syncBtn.disabled = true;
+      Promise.resolve(syncPersonalDataNow()).then(() => {
+        render();
+        toast('گزارش‌ها با سرور همگام‌سازی شدند.', 2600);
+      }).catch(() => {
+        render();
+        toast('ارسال به سرور انجام نشد؛ اتصال اینترنت را بررسی کن.', 3500);
+      });
+    };
+  }
 
   root.querySelectorAll('[data-report-date]').forEach(btn => {
     btn.onclick = () => {

@@ -350,6 +350,7 @@ function render(){
   bindTeamViewEvents(v);
   if(S.tab===10&&typeof bindOutboxFilterEvents==='function')bindOutboxFilterEvents(v);
   if(S.tab===12&&typeof bindDailyReportEvents==='function')bindDailyReportEvents(v);
+  if(S.tab===12&&typeof ensurePersonalSync==='function')ensurePersonalSync(10000).catch(()=>{});
 }
 
 function advisorCountdownTarget(task){

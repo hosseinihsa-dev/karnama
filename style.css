@@ -721,6 +721,11 @@ button.outbox-member-pill{cursor:pointer}
 .report-add-grid{display:flex;flex-direction:column;gap:8px}
 .report-add-row2{display:grid;grid-template-columns:1fr 68px auto;gap:7px;align-items:stretch}
 .report-clear-btn{width:100%;min-height:44px;border-radius:13px;font:650 12.5px inherit}
+.report-sync-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:10px;background:rgba(154,157,165,.1);border:1px solid rgba(154,157,165,.22);color:#C4C7CE;font-family:inherit;font-weight:600;font-size:11px;line-height:1.35}
+.report-sync-pill.ok{background:rgba(181,218,50,.1);border-color:rgba(181,218,50,.28);color:#D7F56B}
+.report-sync-pill.pending{background:rgba(244,184,96,.12);border-color:rgba(244,184,96,.32);color:#F4B860}
+.report-sync-pill.error{background:rgba(229,115,115,.12);border-color:rgba(229,115,115,.35);color:#FFCDD2}
+.report-sync-pill button{flex:none;min-height:26px;padding:2px 9px;border-radius:7px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);color:inherit;font-family:inherit;font-weight:700;font-size:10.5px;line-height:1.2;cursor:pointer}
 /* ---------- subtasks & progress percentage ---------- */
 .subtask-prog{display:flex;align-items:center;gap:8px;margin-top:6px;width:100%}
 .subtask-prog.compact{margin-top:5px;gap:6px}
