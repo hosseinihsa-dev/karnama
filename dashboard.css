@@ -118,9 +118,13 @@ a:hover{text-decoration:underline}
 .btn-broadcast{min-height:38px;padding:0 14px;border-radius:10px;border:1px solid rgba(244,184,96,.55);background:rgba(244,184,96,.16);color:#FFD58A;font-size:12.5px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 .btn-broadcast:hover{background:rgba(244,184,96,.25)}
 
-/* Projects tab */
-.projects-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;align-items:start}
-.project-card{background:#15171D;border:1px solid #242731;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px}
+/* Projects tab (single horizontal scrollable row matching person grid) */
+.projects-grid{display:flex;flex-direction:row;flex-wrap:nowrap;gap:14px;align-items:flex-start;overflow-x:auto;padding-bottom:14px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.projects-grid::-webkit-scrollbar{height:8px}
+.projects-grid::-webkit-scrollbar-track{background:#15171D;border-radius:999px}
+.projects-grid::-webkit-scrollbar-thumb{background:#323644;border-radius:999px}
+.projects-grid::-webkit-scrollbar-thumb:hover{background:#474D61}
+.project-card{flex:0 0 320px;width:320px;scroll-snap-align:start;background:#15171D;border:1px solid #242731;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px}
 .project-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .project-title-wrap{display:flex;align-items:center;gap:9px;min-width:0}
 .project-dot{width:11px;height:11px;border-radius:50%;flex:none}
