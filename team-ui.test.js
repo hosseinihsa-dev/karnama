@@ -4144,3 +4144,169 @@ test('per-task custom reminder lead time works for personal tasks, default setti
   assert.equal(h.eval('effectiveTaskReminderMinutes(S.tasks[0])'), 45);
   assert.equal(h.eval('effectiveTaskReminderMinutes(delegatedInboxTasks()[0])'), null);
 });
+
+test('subtasks & progress percentage across personal tasks, sender outbox detail/batch, and recipient picker', async () => {
+  const today = '2026-12-29';
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u1', displayName: 'مدیر' },
+      token: 'tok-st',
+      teams: [{ id: 't1', name: 'محصول', createdBy: 'u1', members: [{ userId: 'u1', displayName: 'مدیر' }, { userId: 'u2', displayName: 'رضا' }] }],
+      teammates: [{ userId: 'u2', displayName: 'رضا', teamId: 't1', teamName: 'محصول' }],
+      inbox: [
+        {
+          id: 'in-st1',
+          teamId: 't1',
+          teamName: 'محصول',
+          fromUserId: 'u2',
+          fromName: 'رضا',
+          toUserId: 'u1',
+          toName: 'مدیر',
+          title: 'بررسی طراحی',
+          note: '',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'pending',
+          subtasks: [
+            { id: 'a1', title: 'صفحه اول', done: false, doneAt: null, doneBy: null },
+            { id: 'a2', title: 'صفحه دوم', done: false, doneAt: null, doneBy: null },
+          ],
+        },
+      ],
+      outbox: [
+        {
+          id: 'out-st1',
+          teamId: 't1',
+          teamName: 'محصول',
+          fromUserId: 'u1',
+          fromName: 'مدیر',
+          toUserId: 'u2',
+          toName: 'رضا',
+          title: 'گزارش فروش',
+          note: '',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'in_progress',
+          subtasks: [
+            { id: 'b1', title: 'جمع‌آوری داده', done: true, doneAt: '2026-12-29T08:00:00Z', doneBy: 'رضا' },
+            { id: 'b2', title: 'تحلیل', done: false, doneAt: null, doneBy: null },
+          ],
+        },
+        {
+          id: 'ob-1',
+          batchId: 'batch-st',
+          teamId: 't1',
+          teamName: 'محصول',
+          fromUserId: 'u1',
+          fromName: 'مدیر',
+          toUserId: 'u2',
+          toName: 'رضا',
+          title: 'تست گروهی',
+          note: '',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'in_progress',
+          subtasks: [
+            { id: 'c1', title: 'گام ۱', done: true },
+            { id: 'c2', title: 'گام ۲', done: false },
+          ],
+        },
+        {
+          id: 'ob-2',
+          batchId: 'batch-st',
+          teamId: 't1',
+          teamName: 'محصول',
+          fromUserId: 'u1',
+          fromName: 'مدیر',
+          toUserId: 'u3',
+          toName: 'سارا',
+          title: 'تست گروهی',
+          note: '',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'in_progress',
+          subtasks: [
+            { id: 'd1', title: 'گام ۱', done: true },
+          ],
+        },
+      ],
+    },
+    fetchImpl: async (url, opts = {}, body = null) => {
+      if (url.includes('/team/delegations/') && opts.method === 'PATCH') {
+        const id = url.split('/').pop();
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              delegation: {
+                id,
+                teamId: 't1',
+                teamName: 'محصول',
+                fromUserId: 'u2',
+                fromName: 'رضا',
+                toUserId: 'u1',
+                toName: 'مدیر',
+                title: 'بررسی طراحی',
+                date: today,
+                status: body.subtasks?.some(s => s.done) ? 'in_progress' : 'pending',
+                subtasks: body.subtasks || [],
+              },
+            };
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  // Wait for initial boot syncTeamData() to settle before mutating inbox
+  await new Promise(r => setTimeout(r, 20));
+
+  // 1. Personal task sheet saves subtasks into meta.subtasks and renders progress % on taskCard
+  h.eval(`S.space = 'work'; openSheet();`);
+  h.doc.getElementById('draft').value = 'پروژه چیکا';
+  h.doc.getElementById('subtasks-toggle').click();
+  const stInput = h.doc.querySelector('#sheet-subtasks-editor [data-st-input]');
+  stInput.value = 'مرحله یک';
+  h.doc.querySelector('#sheet-subtasks-editor [data-st-add]').click();
+  h.doc.querySelector('#sheet-subtasks-editor [data-st-input]').value = 'مرحله دو';
+  h.doc.querySelector('#sheet-subtasks-editor [data-st-add]').click();
+  h.doc.querySelector('#sheet-subtasks-editor [data-st-toggle="0"]').click();
+  h.doc.getElementById('submit').click();
+  assert.equal(h.eval('S.tasks[0].meta.subtasks.length'), 2);
+  assert.equal(h.eval('subtaskProgress(S.tasks[0].meta.subtasks).pct'), 50);
+  const cardHtml = h.eval('taskCard(S.tasks[0], 0)');
+  assert.match(cardHtml, /۵۰٪ · ۱\/۲/);
+
+  // 2. Outbox single card & batch card display progress % and batch average (50% + 100% -> 75%)
+  h.eval('S.tab = 10; render();');
+  const outboxHtml = h.doc.getElementById('view').innerHTML;
+  assert.match(outboxHtml, /۵۰٪ · ۱\/۲/);
+  assert.match(outboxHtml, /میانگین ۷۵٪/);
+
+  // 3. Recipient checks first subtask in delegatedTaskPicker -> auto moves to in_progress & sends PATCH
+  h.eval('delegatedTaskPicker(delegatedInboxTasks()[0]);');
+  const pick = h.doc.getElementById('pick');
+  assert.match(pick.querySelector('.bx').innerHTML, /۰٪ · ۰ از ۲/);
+  pick.querySelector('[data-st-toggle="0"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.inbox[0].status'), 'in_progress');
+  assert.ok(h.requests.some(r => r.url.endsWith('/team/delegations/in-st1') && r.method === 'PATCH' && Array.isArray(r.body?.subtasks) && r.body.subtasks[0].done === true));
+  assert.match(pick.querySelector('.bx').innerHTML, /۵۰٪ · ۱ از ۲/);
+
+  // 4. Completing remaining subtask highlights prompt without auto-closing main task
+  pick.querySelector('[data-st-toggle="1"]').click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h.eval('TEAM.inbox[0].status'), 'in_progress');
+  assert.match(pick.querySelector('.bx').innerHTML, /همه‌ی زیرتسک‌ها انجام شد/);
+});
+

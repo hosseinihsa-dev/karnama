@@ -8,6 +8,132 @@ function projectTaskDate(task){
   return `<div class="project-task-date">${task.rep?'شروع تکرار: ':''}<time datetime="${d}">${date}</time></div>`;
 }
 
+function renderSubtaskProgressBar(subtasks,{compact=false,labelPrefix=''}={}){
+  if(typeof subtaskProgress!=='function')return '';
+  const prog=subtaskProgress(subtasks);
+  if(!prog.total)return '';
+  const cls=`subtask-prog${compact?' compact':''}${prog.pct===100?' is-complete':''}`;
+  const txt=labelPrefix
+    ? `${labelPrefix} ${fa(prog.pct)}٪`
+    : `${fa(prog.pct)}٪ · ${fa(prog.done)}/${fa(prog.total)}`;
+  return `<div class="${cls}" aria-label="پیشرفت زیرتسک‌ها ${fa(prog.pct)} درصد">
+    <div class="subtask-prog-bar"><i style="width:${prog.pct}%"></i></div>
+    <span class="subtask-prog-txt">${txt}</span>
+  </div>`;
+}
+
+function renderBatchSubtaskProgressBar(items){
+  if(typeof batchSubtaskProgress!=='function')return '';
+  const bp=batchSubtaskProgress(items);
+  if(!bp.hasAny)return '';
+  const cls=`subtask-prog compact${bp.pct===100?' is-complete':''}`;
+  return `<div class="${cls}" aria-label="میانگین پیشرفت زیرتسک‌ها ${fa(bp.pct)} درصد">
+    <div class="subtask-prog-bar"><i style="width:${bp.pct}%"></i></div>
+    <span class="subtask-prog-txt">میانگین ${fa(bp.pct)}٪</span>
+  </div>`;
+}
+
+function renderSubtaskChecklistHtml({subtasks=[],readOnly=false,showCompletePrompt=false,taskDone=false,emptyText='هنوز زیرتسکی ثبت نشده است.'}={}){
+  const prog=typeof subtaskProgress==='function'?subtaskProgress(subtasks):{total:0,done:0,pct:0,items:[]};
+  const rows=prog.items.map((st,idx)=>{
+    const checkBtn=readOnly
+      ? `<span class="subtask-check${st.done?' on':''}" role="img" aria-label="${st.done?'انجام‌شده':'انجام‌نشده'}">${st.done?'✓':''}</span>`
+      : `<button type="button" class="subtask-check${st.done?' on':''}" data-st-toggle="${idx}" aria-label="${st.done?'بازگرداندن':'تیک زدن'} زیرتسک ${esc(st.title)}">${st.done?'✓':''}</button>`;
+    const delBtn=readOnly?'':`<button type="button" class="subtask-del" data-st-del="${idx}" aria-label="حذف زیرتسک ${esc(st.title)}">×</button>`;
+    return `<div class="subtask-row${st.done?' done':''}">
+      ${checkBtn}
+      <span class="subtask-title"${readOnly?'':` data-st-toggle="${idx}"`}>${esc(st.title)}</span>
+      ${delBtn}
+    </div>`;
+  }).join('');
+  const badgeTxt=prog.total?`${fa(prog.pct)}٪ · ${fa(prog.done)} از ${fa(prog.total)}`:'اختیاری';
+  const promptHtml=(showCompletePrompt&&!taskDone&&prog.total>0&&prog.done===prog.total)
+    ? `<div class="subtask-complete-prompt"><span>همه‌ی زیرتسک‌ها انجام شد — کار اصلی بسته شود؟</span><button type="button" data-st-complete-main="1">✓ انجام شد</button></div>`
+    : '';
+  const addHtml=readOnly?'':`<div class="subtask-add-row">
+      <input type="text" class="subtask-add-input" data-st-input="1" maxlength="160" placeholder="افزودن زیرتسک جدید..." aria-label="عنوان زیرتسک جدید">
+      <button type="button" class="subtask-add-btn" data-st-add="1" aria-label="افزودن زیرتسک">+</button>
+    </div>`;
+  return `<div class="subtask-section" data-subtask-editor="1">
+    <div class="subtask-head"><b>زیرتسک‌ها</b><span>${badgeTxt}</span></div>
+    ${prog.total?renderSubtaskProgressBar(prog.items):''}
+    ${rows?`<div class="subtask-list">${rows}</div>`:`<div class="subtask-empty">${emptyText}</div>`}
+    ${promptHtml}
+    ${addHtml}
+  </div>`;
+}
+
+function bindSubtaskChecklist(container,getList,setList,{onCompleteMain}={}){
+  if(!container)return;
+  const maxItems=typeof MAX_SUBTASKS==='number'?MAX_SUBTASKS:40;
+  const makeId=()=>`st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
+  const copyList=()=>typeof normalizeSubtasks==='function'?normalizeSubtasks(getList()):(Array.isArray(getList())?getList().map(x=>({...x})):[]);
+  container.querySelectorAll('[data-st-toggle]').forEach(el=>{
+    el.onclick=()=>{
+      const idx=+el.dataset.stToggle;
+      const list=copyList();
+      if(!list[idx])return;
+      const nextDone=!list[idx].done;
+      const actor=(typeof TEAM!=='undefined'&&TEAM?.user?.displayName)?TEAM.user.displayName:null;
+      list[idx]={...list[idx],done:nextDone,doneAt:nextDone?new Date().toISOString():null,doneBy:nextDone?actor:null};
+      setList(list);
+    };
+  });
+  container.querySelectorAll('[data-st-del]').forEach(el=>{
+    el.onclick=()=>{
+      const idx=+el.dataset.stDel;
+      const list=copyList();
+      if(!list[idx])return;
+      list.splice(idx,1);
+      setList(list);
+    };
+  });
+  const input=container.querySelector('[data-st-input]');
+  const addBtn=container.querySelector('[data-st-add]');
+  const doAdd=()=>{
+    if(!input)return;
+    const title=String(input.value||'').trim().slice(0,160);
+    if(!title)return;
+    const list=copyList();
+    if(list.length>=maxItems){
+      if(typeof toast==='function')toast(`حداکثر ${fa(maxItems)} زیرتسک مجاز است.`);
+      return;
+    }
+    list.push({id:makeId(),title,done:false,doneAt:null,doneBy:null});
+    input.value='';
+    setList(list);
+  };
+  if(addBtn)addBtn.onclick=doAdd;
+  if(input)input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();doAdd()}};
+  const doneMainBtn=container.querySelector('[data-st-complete-main]');
+  if(doneMainBtn&&typeof onCompleteMain==='function')doneMainBtn.onclick=onCompleteMain;
+}
+
+function updateSheetSubtasksToggleLabel(){
+  const btn=document.getElementById('subtasks-toggle');
+  if(!btn)return;
+  const count=Array.isArray(S.sheetSubtasks)?S.sheetSubtasks.length:0;
+  btn.textContent=count?`+ زیرتسک (${fa(count)})`:'+ زیرتسک';
+}
+
+function renderSheetSubtasksEditor({open}={}){
+  const wrap=document.getElementById('subtasks-box-wrap');
+  const host=document.getElementById('sheet-subtasks-editor');
+  if(!wrap||!host)return;
+  const list=Array.isArray(S.sheetSubtasks)?S.sheetSubtasks:[];
+  if(open!==undefined)wrap.hidden=!open;
+  else if(list.length>0)wrap.hidden=false;
+  updateSheetSubtasksToggleLabel();
+  if(wrap.hidden){host.innerHTML='';return}
+  host.innerHTML=renderSubtaskChecklistHtml({subtasks:list,emptyText:'زیرتسک اول را اضافه کن (اختیاری).'});
+  bindSubtaskChecklist(host,()=>S.sheetSubtasks||[],next=>{
+    S.sheetSubtasks=next;
+    renderSheetSubtasksEditor({open:true});
+    const inp=host.querySelector('[data-st-input]');
+    if(inp)inp.focus();
+  });
+}
+
 function taskCard(t,i,options={}){
   const review=options.projectReview===true;
   const mark=t.done?'✓':'';
@@ -23,9 +149,10 @@ function taskCard(t,i,options={}){
   const isOrdered=hasExplicitRank?Boolean(options.ordered):(dailyRank!==null);
   const rankText=fa(String(shownRank).padStart(2,'0'));
   const rankClass=isOrdered?'rank rank-ordered':'rank';
+  const subsHtml=(typeof taskSubtasks==='function')?renderSubtaskProgressBar(taskSubtasks(t),{compact:true}):'';
   return `<div class="task${review?' project-task':''}">
       ${status}
-      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${noteText?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(noteText)}</div>`:''}</div><div class="chips">${taskChips(t)}</div></div>
+      <div class="tmid"><div${edit}><div class="ttl${t.done&&!review?' done':''}">${esc(t.title)}${t.doseAll>1?` <span style="color:#8A8D95;font-weight:500">(نوبت ${fa(t.doseN)} از ${fa(t.doseAll)})</span>`:''}</div>${review?projectTaskDate(t):''}${noteText?`<div class="note${review?'':' task-note-toggle'}"${review?'':' data-act="toggleNote"'}>${esc(noteText)}</div>`:''}</div><div class="chips">${taskChips(t)}</div>${subsHtml}</div>
       <span class="${rankClass}">${rankText}</span></div>`;
 }
 function spaceInstancesOn(date){return instOn(date,tasksInSpace())}
@@ -1245,6 +1372,8 @@ function openSheet(id,options={}){
   S.sheetReminderMinutes=(t&&t.meta&&Object.prototype.hasOwnProperty.call(t.meta,'reminderMinutes'))
     ? normalizeReminderMinutes(t.meta.reminderMinutes)
     : undefined;
+  S.sheetSubtasks=t&&typeof normalizeSubtasks==='function'?normalizeSubtasks(t.meta?.subtasks):[];
+  renderSheetSubtasksEditor({open:S.sheetSubtasks.length>0});
   resetSheetAssigneeState(Boolean(t));
   S.sheetRawInput='';
   S.sheetNoteManual=false;
@@ -1325,7 +1454,7 @@ function openForwardDelegatedSheet(t){
   ov.classList.add('show');
   chooseSheetAssignee();
 }
-function closeSheet(){cancelTaskVoice();S.editOutbox=null;S.prerequisiteFor=null;S.forwardingFrom=null;S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
+function closeSheet(){cancelTaskVoice();S.editOutbox=null;S.prerequisiteFor=null;S.forwardingFrom=null;S.sheetSubtasks=[];renderSheetSubtasksEditor({open:false});S.sheetAiSeq=(S.sheetAiSeq||0)+1;setAiSplitStatus('');ov.classList.remove('show');dr.blur();if(S.awaitingFollowup){S.awaitingFollowup=false;S.followupParent=null;render()}}
 const fabEl=document.getElementById('fab');
 const fabHoldPill=document.getElementById('fab-hold-pill');
 let startTaskVoiceExternal=null;
@@ -1650,6 +1779,16 @@ if(noteToggle)noteToggle.onclick=()=>{
   const opening=Boolean(noteWrap&&noteWrap.hidden);
   if(opening){setNoteBoxValue(noteEl?.value||'',true);if(noteEl&&typeof noteEl.focus==='function')noteEl.focus()}
   else if(!(noteEl?.value||'').trim())setNoteBoxValue('',false);
+};
+const subtasksToggleBtn=document.getElementById('subtasks-toggle');
+if(subtasksToggleBtn)subtasksToggleBtn.onclick=()=>{
+  const wrap=document.getElementById('subtasks-box-wrap');
+  const opening=Boolean(wrap&&wrap.hidden);
+  renderSheetSubtasksEditor({open:opening});
+  if(opening){
+    const inp=document.querySelector('#sheet-subtasks-editor [data-st-input]');
+    if(inp&&typeof inp.focus==='function')inp.focus();
+  }
 };
 if(noteEl)noteEl.addEventListener('input',()=>{
   S.sheetNoteManual=true;
@@ -2737,10 +2876,18 @@ function delegatedTaskPicker(t){
   const remBtnHtml=t.time&&!t.done
     ? `<button class="op" id="delegated-reminder">یادآور من: ${esc(formatReminderLead(effectiveTaskReminderMinutes(t)))}</button>`
     : '';
+  const currentSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(d.subtasks):[];
+  const subtasksHtml=renderSubtaskChecklistHtml({
+    subtasks:currentSubtasks,
+    readOnly:false,
+    showCompletePrompt:true,
+    taskDone:Boolean(t.done),
+  });
   pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
     <h4>${esc(t.title)}</h4>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
     ${t.note&&t.note!==t.title?`<div class="delegated-note">${esc(t.note)}</div>`:''}
+    ${subtasksHtml}
     ${resText}
     <div class="delegated-actions">
       ${progressBtnHtml}
@@ -2751,6 +2898,23 @@ function delegatedTaskPicker(t){
       <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
       <button class="op" id="delegated-close">بستن</button>
     </div>`;
+  bindSubtaskChecklist(pkbx,()=>d.subtasks||[],next=>{
+    d.subtasks=next;
+    if(typeof updateDelegationSubtasks==='function'){
+      Promise.resolve(updateDelegationSubtasks(d.id,next)).then(updated=>{
+        const fresh=updated?(byId('del-'+updated.id)||Object.assign({},t,{meta:{...t.meta,delegated:updated},done:updated.status==='done'})):t;
+        if(pk.classList.contains('show'))delegatedTaskPicker(fresh);
+      }).catch(()=>{
+        if(pk.classList.contains('show'))delegatedTaskPicker(byId(t.id)||t);
+      });
+      delegatedTaskPicker(byId(t.id)||t);
+    }
+  },{
+    onCompleteMain:()=>{
+      pk.classList.remove('show');
+      toggle(t.id,t.date||TODAY());
+    },
+  });
   const remBtn=pkbx.querySelector('#delegated-reminder');
   if(remBtn)remBtn.onclick=()=>{
     openReminderMinutesPicker({
@@ -3087,6 +3251,7 @@ function saveTaskFromSheet(){
       else delete changes.meta.teamProject;
       const teamGroups=selectedAssignees.length>1?groupAssigneesByTeam(selectedAssignees):[];
       const isCrossTeam=!S.sheetAssigneeTeam&&teamGroups.length>1;
+      const pendingSubtasks=(typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[]);
       const sendOp=isCrossTeam
         ? (typeof createTeamDelegation==='function'?sendDelegationsAcrossTeams(selectedAssignees,{
             includeSelf:false,
@@ -3098,6 +3263,7 @@ function saveTaskFromSheet(){
             slot:g.s,
             priority:g.p,
             c:g.c,
+            subtasks:pendingSubtasks,
           }):null)
         : (S.sheetAssigneeTeam||selectedAssignees.length>1)
           ? (typeof createTeamDelegation==='function'?createTeamDelegation({
@@ -3113,6 +3279,7 @@ function saveTaskFromSheet(){
               slot:g.s,
               priority:g.p,
               c:g.c,
+              subtasks:pendingSubtasks,
             }):null)
           : (typeof createDelegation==='function'?createDelegation({
               teamId:selectedAssignees[0].teamId,
@@ -3124,6 +3291,7 @@ function saveTaskFromSheet(){
               time:g.time||null,
               slot:g.s,
               priority:g.p,
+              subtasks:pendingSubtasks,
             }):null);
       if(!sendOp){toast('سرویس تیمی در دسترس نیست.',4000);return}
       const userCount=S.sheetAssigneeTeam?0:(isCrossTeam?teamGroups.reduce((s,grp)=>s+grp.userIds.length,0):selectedAssignees.length);
@@ -3157,6 +3325,9 @@ function saveTaskFromSheet(){
     const changes={title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,meta:Object.assign({},t&&t.meta||{},g.meta||{},analyzed.meta||{})};
     if(S.sheetReminderMinutes!==undefined)changes.meta.reminderMinutes=S.sheetReminderMinutes;
     else delete changes.meta.reminderMinutes;
+    const editedSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[];
+    if(editedSubtasks.length)changes.meta.subtasks=editedSubtasks;
+    else delete changes.meta.subtasks;
     changes.meta.domain=S.space;
     if(project){changes.meta.project=project;delete changes.meta.teamProject}
     else if(teamProject){changes.meta.teamProject=teamProject;delete changes.meta.project}
@@ -3197,6 +3368,7 @@ function saveTaskFromSheet(){
     const scopedTp=teamProject&&teamProject.teamId===team.id?teamProject:null;
     const userIds=selectedAssignees.length>1?selectedAssignees.map(a=>a.userId):undefined;
     sb.disabled=true;
+    const sheetSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[];
     const opPromise=isCrossTeam
       ? sendDelegationsAcrossTeams(selectedAssignees,{
           includeSelf,
@@ -3208,6 +3380,7 @@ function saveTaskFromSheet(){
           slot:g.s,
           priority:g.p,
           c:g.c,
+          subtasks:sheetSubtasks,
         })
       : createTeamDelegation({
           teamId:team.id,
@@ -3222,6 +3395,7 @@ function saveTaskFromSheet(){
           slot:g.s,
           priority:g.p,
           c:g.c,
+          subtasks:sheetSubtasks,
         });
     return Promise.resolve(opPromise).then(res=>{
       sb.disabled=false;
@@ -3266,6 +3440,7 @@ function saveTaskFromSheet(){
     const scopedTp=teamProject&&teamProject.teamId===assignee.teamId?teamProject:null;
     if(includeSelf&&typeof createTeamDelegation==='function'){
       sb.disabled=true;
+      const singleSelfSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[];
       return Promise.resolve(createTeamDelegation({
         teamId:assignee.teamId,
         userIds:[assignee.userId],
@@ -3279,6 +3454,7 @@ function saveTaskFromSheet(){
         slot:g.s,
         priority:g.p,
         c:g.c,
+        subtasks:singleSelfSubtasks,
       })).then(res=>{
         sb.disabled=false;
         S.onboardingGuide=null;
@@ -3302,6 +3478,7 @@ function saveTaskFromSheet(){
     }
     if(typeof createDelegation!=='function'){toast('سرویس تیمی در دسترس نیست.',4000);return}
     sb.disabled=true;
+    const singleSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[];
     return Promise.resolve(createDelegation({
       teamId:assignee.teamId,
       toUserId:assignee.userId,
@@ -3312,6 +3489,7 @@ function saveTaskFromSheet(){
       time:g.time||null,
       slot:g.s,
       priority:g.p,
+      subtasks:singleSubtasks,
     })).then(del=>{
       sb.disabled=false;
       S.onboardingGuide=null;
@@ -3336,6 +3514,8 @@ function saveTaskFromSheet(){
   }
   const newTask={id:Date.now(),title:ttl,note:finalNote,c:g.c,p:g.p,s:g.s,date:g.date,done:false,rep:g.rep||null,every:g.rep===REP_H?(g.every||8):null,until:g.rep?(g.until||null):null,time:g.time||null,rem:g.p===0,meta:Object.assign({},g.meta||{},analyzed.meta||{})};
   if(S.sheetReminderMinutes!==undefined)newTask.meta.reminderMinutes=S.sheetReminderMinutes;
+  const newSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(S.sheetSubtasks):[];
+  if(newSubtasks.length)newTask.meta.subtasks=newSubtasks;
   newTask.meta.domain=S.space;
   if(project)newTask.meta.project=project;
   else if(teamProject)newTask.meta.teamProject=teamProject;
@@ -3983,6 +4163,7 @@ function openOutboxDetailSheet(rawId){
       ${metaRows.map(([k,v])=>`<div class="outbox-sheet-cell"><span>${k}</span><b>${v}</b></div>`).join('')}
     </div>
     ${d.note&&d.note!==d.title?`<div class="outbox-note">${esc(d.note)}</div>`:''}
+    ${renderSubtaskChecklistHtml({subtasks:d.subtasks||[],readOnly:false,showCompletePrompt:true,taskDone:isDoneRow})}
     ${!isDoneRow?renderOutboxProposalBar(d):''}
     <button type="button" class="${isDoneRow?'outbox-reopen-btn':'outbox-done-btn'}" id="obs-toggle-done">${isDoneRow?'بازگردانی به در انتظار':'✓ انجام شد (بستن ارجاع)'}</button>
     <div class="outbox-sheet-actions">
@@ -3991,6 +4172,22 @@ function openOutboxDetailSheet(rawId){
       <button type="button" class="outbox-sheet-del" id="obs-del" aria-label="حذف ارجاع">حذف</button>
     </div>
   `);
+  bindSubtaskChecklist(pkbx,()=>d.subtasks||[],next=>{
+    d.subtasks=next;
+    if(typeof updateDelegationSubtasks==='function'){
+      Promise.resolve(updateDelegationSubtasks(d.id,next)).then(()=>{
+        if(pk.classList.contains('show'))openOutboxDetailSheet(d.id);
+      }).catch(()=>{
+        if(pk.classList.contains('show'))openOutboxDetailSheet(d.id);
+      });
+      openOutboxDetailSheet(d.id);
+    }
+  },{
+    onCompleteMain:()=>{
+      const b=pkbx.querySelector('#obs-toggle-done');
+      setOutboxItemStatus(d.id,'done',b);
+    },
+  });
   const doneBtn=pkbx.querySelector('#obs-toggle-done');
   if(doneBtn)doneBtn.onclick=()=>setOutboxItemStatus(d.id,isDoneRow?'pending':'done',doneBtn);
   const nBtn=pkbx.querySelector('#obs-nudge');
@@ -4035,9 +4232,11 @@ function openOutboxBatchDetailSheet(batchId){
     else if(m.status==='done'&&formatOutboxIsoFa(m.completedAt))subParts.push(`انجام: ${esc(formatOutboxIsoFa(m.completedAt))}`);
     else if(mKey!==commonKey)subParts.push(outboxWhenText(m));
     else subParts.push('همان زمان مشترک');
+    const mProg=(typeof subtaskProgress==='function')?subtaskProgress(m.subtasks):{total:0,done:0,pct:0};
+    const mPctChip=mProg.total?`<span class="subtask-pct-chip${mProg.pct===100?' is-complete':''}">${fa(mProg.pct)}٪</span>`:'';
     return `<button type="button" class="outbox-sheet-member" data-obs-member="${esc(m.id)}">
       <span class="outbox-sheet-member-info"><b>${esc(m.toName||'هم‌تیمی')}</b><small>${subParts.join(' · ')}</small></span>
-      <span class="chip outbox-st-pill ${mBadge.cls}">${mBadge.text}</span>
+      <span class="outbox-sheet-member-right">${mPctChip}<span class="chip outbox-st-pill ${mBadge.cls}">${mBadge.text}</span></span>
     </button>`;
   }).join('');
   outboxShowBottomSheet(`
@@ -4051,6 +4250,7 @@ function openOutboxBatchDetailSheet(batchId){
     <div class="outbox-sheet-grid">
       ${metaRows.map(([k,v])=>`<div class="outbox-sheet-cell"><span>${k}</span><b>${v}</b></div>`).join('')}
     </div>
+    ${renderBatchSubtaskProgressBar(items)}
     ${lead.note&&lead.note!==lead.title?`<div class="outbox-note">${esc(lead.note)}</div>`:''}
     <div class="outbox-sheet-section">
       <div class="outbox-sheet-label">وضعیت اعضا (برای مدیریت روی هر عضو بزن)</div>
@@ -4168,6 +4368,7 @@ function renderInboxReferralList(inbox,header,switcherHtml){
           <span class="chip outbox-st-pill ${badge.cls}">${badge.text}</span>
         </div>
         <div class="outbox-line2"><span>${meta}</span>${projectDot(d)}</div>
+        ${renderSubtaskProgressBar(d.subtasks,{compact:true})}
       </div>
     </div>`;
   };
@@ -4348,6 +4549,7 @@ function outboxView(){
           <span class="chip outbox-st-pill ${badge.cls}">${badge.text}</span>
         </div>
         <div class="outbox-line2"><span>${meta}</span>${projectDot(d)}</div>
+        ${renderSubtaskProgressBar(d.subtasks,{compact:true})}
       </div>
       ${propHtml}
     </div>`;
@@ -4380,6 +4582,7 @@ function outboxView(){
           <span class="chip outbox-st-pill ${badge.cls}">${badge.text}</span>
         </div>
         <div class="outbox-line2"><span>${meta}</span>${projectDot(lead)}</div>
+        ${renderBatchSubtaskProgressBar(items)}
         <div class="outbox-mini-members">${miniPills}</div>
       </div>
       ${propBars}
@@ -4518,11 +4721,14 @@ function openOutboxMemberMenu(rawId){
     <h4>${esc(m.toName||'هم‌تیمی')}</h4>
     <div class="clarify-note">«${esc(m.title)}» · ${m.date?dlabel(m.date):'بدون تاریخ'}${m.time?' · ساعت '+fa(m.time):''}</div>
     <div class="delegated-actions">
+      <button type="button" class="op" id="outbox-member-subtasks">زیرتسک‌ها و پیشرفت</button>
       <button type="button" class="op ${isDoneRow?'':'on'}" id="outbox-member-done">${isDoneRow?'بازگردانی به در انتظار':'✓ ثبت انجام برای '+esc(m.toName||'عضو')}</button>
       ${!isDoneRow?`<button type="button" class="op" id="outbox-member-nudge" ${onCool?'disabled':''}>${onCool?'یادآوری ارسال شده':'یادآوری به '+esc(m.toName||'عضو')}</button>`:''}
       <button type="button" class="op" id="outbox-member-edit">ویرایش زمان اختصاصی</button>
       <button type="button" class="op" id="outbox-member-del">حذف ارجاع این عضو</button>
     </div>`;
+  const mSubBtn=pkbx.querySelector('#outbox-member-subtasks');
+  if(mSubBtn)mSubBtn.onclick=()=>{pk.classList.remove('show');openOutboxDetailSheet(m.id)};
   const mDoneBtn=pkbx.querySelector('#outbox-member-done');
   if(mDoneBtn)mDoneBtn.onclick=()=>setOutboxItemStatus(m.id,isDoneRow?'pending':'done',mDoneBtn,{closeSheet:true});
   const nBtn=pkbx.querySelector('#outbox-member-nudge');
@@ -4564,7 +4770,7 @@ function groupAssigneesByTeam(assignees){
   return [...byTeam.values()];
 }
 
-async function sendDelegationsAcrossTeams(assignees,{includeSelf=false,teamProject=null,title,note,date,time,slot,priority,c}){
+async function sendDelegationsAcrossTeams(assignees,{includeSelf=false,teamProject=null,title,note,date,time,slot,priority,c,subtasks}){
   const groups=groupAssigneesByTeam(assignees);
   const results=[];
   for(let i=0;i<groups.length;i++){
@@ -4577,6 +4783,7 @@ async function sendDelegationsAcrossTeams(assignees,{includeSelf=false,teamProje
       teamProject:scopedTp,
       includeSelf:i===0?Boolean(includeSelf):false,
       title,note,date,time,slot,priority,c,
+      subtasks,
     });
     results.push(res);
   }

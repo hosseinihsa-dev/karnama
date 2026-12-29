@@ -26,6 +26,60 @@ const col=(h,a)=>a?`oklch(0.76 0.13 ${h} / ${a})`:`oklch(0.76 0.13 ${h})`;
 const fa=s=>String(s).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
 const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
 
+/* ---- subtasks & progress percentage ---- */
+const MAX_SUBTASKS=40;
+function normalizeSubtasks(list){
+  if(!Array.isArray(list))return [];
+  const out=[];
+  const seen=new Set();
+  for(const item of list){
+    if(!item||typeof item!=='object')continue;
+    const title=typeof item.title==='string'?item.title.trim().slice(0,160):'';
+    if(!title)continue;
+    let id=typeof item.id==='string'&&item.id.trim()?item.id.trim().slice(0,64):`st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
+    while(seen.has(id))id=`st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
+    seen.add(id);
+    const done=Boolean(item.done);
+    out.push({
+      id,
+      title,
+      done,
+      doneAt:done&&typeof item.doneAt==='string'&&item.doneAt?item.doneAt:null,
+      doneBy:done&&typeof item.doneBy==='string'&&item.doneBy?item.doneBy.slice(0,100):null,
+    });
+    if(out.length>=MAX_SUBTASKS)break;
+  }
+  return out;
+}
+function subtaskProgress(list){
+  const items=normalizeSubtasks(list);
+  const total=items.length;
+  const done=items.filter(x=>x.done).length;
+  const pct=total?Math.round(done/total*100):0;
+  return {total,done,pct,items};
+}
+function taskSubtasks(t){
+  if(!t)return [];
+  if(t.meta?.delegated)return normalizeSubtasks(t.meta.delegated.subtasks);
+  return normalizeSubtasks(t.meta?.subtasks);
+}
+function batchSubtaskProgress(items){
+  if(!Array.isArray(items)||!items.length)return {total:0,done:0,pct:0,hasAny:false};
+  let sumPct=0,countWith=0,totalAll=0,doneAll=0;
+  for(const m of items){
+    const p=subtaskProgress(m?.subtasks);
+    if(p.total>0){
+      countWith++;
+      sumPct+=p.pct;
+      totalAll+=p.total;
+      doneAll+=p.done;
+    }
+  }
+  return countWith
+    ? {total:totalAll,done:doneAll,pct:Math.round(sumPct/countWith),hasAny:true,countWith}
+    : {total:0,done:0,pct:0,hasAny:false,countWith:0};
+}
+
 /* ---- dates: ISO strings, Persian week starts Saturday ---- */
 const iso=d=>{const z=new Date(d);z.setHours(12,0,0,0);return z.toISOString().slice(0,10)};
 const fromIso=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d,12)};

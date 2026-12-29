@@ -716,4 +716,35 @@ button.outbox-member-pill{cursor:pointer}
 .report-add-grid{display:flex;flex-direction:column;gap:8px}
 .report-add-row2{display:grid;grid-template-columns:1fr 68px auto;gap:7px;align-items:stretch}
 .report-clear-btn{width:100%;min-height:44px;border-radius:13px;font:650 12.5px inherit}
+/* ---------- subtasks & progress percentage ---------- */
+.subtask-prog{display:flex;align-items:center;gap:8px;margin-top:6px;width:100%}
+.subtask-prog.compact{margin-top:5px;gap:6px}
+.subtask-prog-bar{flex:1;min-width:44px;height:4px;border-radius:999px;background:#262932;overflow:hidden}
+.subtask-prog-bar i{display:block;height:100%;background:#B5DA32;border-radius:999px;transition:width .2s ease}
+.subtask-prog.is-complete .subtask-prog-bar i{background:#C8F135}
+.subtask-prog-txt{flex:none;font-family:inherit;font-weight:700;font-size:10.5px;line-height:1.2;color:#C8E65B;white-space:nowrap}
+.subtask-prog.is-complete .subtask-prog-txt{color:#D7F56B}
+.subtask-pct-chip{flex:none;padding:2px 6px;border-radius:999px;background:rgba(181,218,50,.12);border:1px solid rgba(181,218,50,.28);color:#D7F56B;font-family:inherit;font-weight:700;font-size:10px;line-height:1.3;white-space:nowrap}
+.subtask-pct-chip.is-complete{background:rgba(181,218,50,.22);border-color:rgba(181,218,50,.5)}
+.subtask-section{display:flex;flex-direction:column;gap:8px;padding:11px 12px;border-radius:14px;background:#16171b;border:1px solid #262932;margin:2px 0}
+.subtask-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.subtask-head b{font-family:inherit;font-weight:700;font-size:12px;line-height:1.3;color:#E6E4DE}
+.subtask-head span{font-family:inherit;font-weight:700;font-size:11px;line-height:1.3;color:#C8E65B}
+.subtask-list{display:flex;flex-direction:column;gap:5px;max-height:200px;overflow-y:auto}
+.subtask-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:#1d1f26;border:1px solid #2b2e37}
+.subtask-row.done{opacity:.72}
+.subtask-check{flex:none;width:22px;height:22px;border-radius:7px;border:1.5px solid #454954;background:transparent;color:#101013;display:grid;place-items:center;cursor:pointer;padding:0;font-family:inherit;font-weight:800;font-size:13px;line-height:1}
+.subtask-check.on{background:#B5DA32;border-color:#B5DA32;color:#101013}
+.subtask-title{flex:1;min-width:0;text-align:right;font-family:inherit;font-weight:500;font-size:12.5px;line-height:1.45;color:#F2F0EB;word-break:break-word;cursor:pointer}
+.subtask-row.done .subtask-title{text-decoration:line-through;color:#8E929B}
+.subtask-del{flex:none;width:24px;height:24px;border-radius:7px;background:#262932;border:0;color:#EF9A9A;cursor:pointer;display:grid;place-items:center;padding:0;font-family:inherit;font-weight:600;font-size:15px;line-height:1}
+.subtask-empty{font-family:inherit;font-weight:400;font-size:11.5px;line-height:1.4;color:#7C7F87;padding:2px 0}
+.subtask-add-row{display:flex;gap:6px;align-items:center}
+.subtask-add-input{flex:1;min-width:0;min-height:36px;padding:6px 10px;border-radius:10px;background:#101115;border:1px solid #2e313b;color:#F2F0EB;font-family:inherit;font-weight:400;font-size:12.5px;line-height:1.4;outline:none}
+.subtask-add-input:focus{border-color:#B5DA32}
+.subtask-add-btn{flex:none;width:36px;height:36px;border-radius:10px;background:rgba(181,218,50,.14);border:1px solid rgba(181,218,50,.4);color:#D7F56B;cursor:pointer;display:grid;place-items:center;padding:0;font-family:inherit;font-weight:700;font-size:18px;line-height:1}
+.subtask-complete-prompt{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:11px;background:rgba(181,218,50,.11);border:1px solid rgba(181,218,50,.38);color:#E5F89B;font-family:inherit;font-weight:600;font-size:11.5px;line-height:1.4}
+.subtask-complete-prompt button{flex:none;min-height:30px;padding:4px 10px;border-radius:8px;background:#B5DA32;border:0;color:#101013;font-family:inherit;font-weight:800;font-size:11px;line-height:1.2;cursor:pointer;white-space:nowrap}
+.sheet-subtasks-wrap{margin-top:6px}
+.outbox-sheet-member-right{display:inline-flex;align-items:center;gap:6px;flex:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}}

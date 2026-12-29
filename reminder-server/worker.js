@@ -117,6 +117,91 @@ function normalizeDisplayName(name) {
     .toLowerCase();
 }
 
+const MAX_SUBTASKS = 40;
+
+function parseSubtasksJson(raw) {
+  if (!raw) return [];
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const title = typeof item.title === 'string' ? item.title.trim().slice(0, 160) : '';
+      if (!title) continue;
+      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `st-${out.length + 1}`;
+      const done = Boolean(item.done);
+      out.push({
+        id,
+        title,
+        done,
+        doneAt: done && typeof item.doneAt === 'string' && item.doneAt ? item.doneAt : null,
+        doneBy: done && typeof item.doneBy === 'string' && item.doneBy ? item.doneBy.slice(0, 100) : null,
+      });
+      if (out.length >= MAX_SUBTASKS) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeSubtasks(input, existingRaw, actorName, now) {
+  if (input === null || input === undefined) {
+    return {ok: true, list: [], json: null};
+  }
+  if (!Array.isArray(input)) {
+    return {ok: false, error: 'invalid_subtasks'};
+  }
+  if (input.length > MAX_SUBTASKS) {
+    return {ok: false, error: 'too_many_subtasks'};
+  }
+  const prevById = new Map();
+  for (const prev of parseSubtasksJson(existingRaw)) {
+    prevById.set(prev.id, prev);
+  }
+  const seenIds = new Set();
+  const list = [];
+  for (const item of input) {
+    if (!item || typeof item !== 'object') continue;
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) continue;
+    if (title.length > 160) return {ok: false, error: 'subtask_title_too_long'};
+    let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : crypto.randomUUID();
+    while (seenIds.has(id)) id = crypto.randomUUID();
+    seenIds.add(id);
+    const done = Boolean(item.done);
+    const prev = prevById.get(id);
+    let doneAt = null;
+    let doneBy = null;
+    if (done) {
+      if (prev && prev.done) {
+        doneAt = prev.doneAt || now;
+        doneBy = prev.doneBy || (actorName || null);
+      } else {
+        doneAt = now;
+        doneBy = actorName || null;
+      }
+    }
+    list.push({id, title, done, doneAt, doneBy});
+  }
+  return {ok: true, list, json: list.length ? JSON.stringify(list) : null};
+}
+
+const delegatedSubtasksColCheckedDbs = new WeakSet();
+
+async function ensureDelegationsSubtasksCol(db) {
+  if (!db || typeof db !== 'object' || delegatedSubtasksColCheckedDbs.has(db)) return;
+  try {
+    const {results} = await db.prepare('PRAGMA table_info(delegated_tasks)').all();
+    const hasCol = (results || []).some(col => col?.name === 'subtasks_json');
+    if (!hasCol) {
+      await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN subtasks_json TEXT').run();
+    }
+    delegatedSubtasksColCheckedDbs.add(db);
+  } catch {}
+}
+
 function formatDelegation(row) {
   return {
     id: row.id,
@@ -146,6 +231,7 @@ function formatDelegation(row) {
     startedAt: row.started_at || null,
     completedAt: row.completed_at || null,
     lastNudgedAt: row.last_nudged_at || null,
+    subtasks: parseSubtasksJson(row.subtasks_json),
   };
 }
 
@@ -867,6 +953,7 @@ async function handleTeamPush(request, db, user, tokenHash) {
 }
 
 async function handleDelegationsCollection(request, db, env, user) {
+  await ensureDelegationsSubtasksCol(db);
   if (request.method === 'GET') {
     const {results: inboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.to_user_id = ? ORDER BY dt.created_at DESC`)
       .bind(user.id).all();
@@ -942,6 +1029,11 @@ async function handleDelegationsCollection(request, db, env, user) {
     const projectName = projectRes.project?.name || null;
     const projectColor = projectRes.project?.color || null;
     const now = new Date().toISOString();
+    const actorName = user.display_name || user.displayName || null;
+    const subtasksRes = body.subtasks !== undefined
+      ? sanitizeSubtasks(body.subtasks, null, actorName, now)
+      : {ok: true, list: [], json: null};
+    if (!subtasksRes.ok) return json({error: subtasksRes.error}, 400);
 
     const isBatch = toTeam || targetUserIds.length > 1;
     const batchId = isBatch ? crypto.randomUUID() : null;
@@ -951,11 +1043,11 @@ async function handleDelegationsCollection(request, db, env, user) {
       if (!firstId) firstId = id;
       await db.prepare(
         `INSERT INTO delegated_tasks
-         (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+         (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
       ).bind(
         id, teamId, batchId, user.id, recipientId, projectId, projectName, projectColor,
-        title, note, date, time, slot, priority, now, now
+        title, note, date, time, slot, priority, subtasksRes.json, now, now
       ).run();
     }
 
@@ -1046,6 +1138,7 @@ async function validateSenderPatchFields(db, body, teamId) {
 }
 
 async function handleDelegationBatch(request, db, env, user, batchId) {
+  await ensureDelegationsSubtasksCol(db);
   if (!['PATCH', 'DELETE'].includes(request.method)) return json({}, 405);
   const rows = await getDelegationsByBatchId(db, batchId);
   if (!rows.length) return json({error: 'not_found'}, 404);
@@ -1147,6 +1240,7 @@ async function handleDelegationBatch(request, db, env, user, batchId) {
 }
 
 async function handleDelegationAddMembers(request, db, env, user) {
+  await ensureDelegationsSubtasksCol(db);
   if (request.method !== 'POST') return json({}, 405);
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return json({}, parsed.status);
@@ -1234,6 +1328,7 @@ async function handleDelegationAddMembers(request, db, env, user) {
 }
 
 async function handleDelegationItem(request, db, env, user, delegationId) {
+  await ensureDelegationsSubtasksCol(db);
   const existing = await getDelegationById(db, delegationId);
   if (!existing) return json({error: 'not_found'}, 404);
 
@@ -1271,17 +1366,32 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     }
 
     const hasStatus = body.status !== undefined;
+    const hasSubtasks = Object.prototype.hasOwnProperty.call(body, 'subtasks') && body.subtasks !== undefined;
     const hasReschedule = body.rescheduleDate !== undefined
       || body.rescheduleTime !== undefined
       || body.rescheduleNote !== undefined;
-    if (!hasStatus && !hasReschedule) return json({error: 'empty_patch'}, 400);
+    if (!hasStatus && !hasSubtasks && !hasReschedule) return json({error: 'empty_patch'}, 400);
+
+    let nextSubtasksJson = existing.subtasks_json || null;
+    let nextSubtasksList = parseSubtasksJson(existing.subtasks_json);
+    let subtaskDoneCount = nextSubtasksList.filter(s => s.done).length;
+    if (hasSubtasks) {
+      const actorName = user.display_name || user.displayName || existing.to_name || null;
+      const sRes = sanitizeSubtasks(body.subtasks, existing.subtasks_json, actorName, now);
+      if (!sRes.ok) return json({error: sRes.error}, 400);
+      nextSubtasksList = sRes.list;
+      nextSubtasksJson = sRes.json;
+      subtaskDoneCount = nextSubtasksList.filter(s => s.done).length;
+    }
 
     let nextStatus = existing.status;
     let nextStartedAt = existing.started_at || null;
     let nextCompletedAt = existing.completed_at;
+    let statusChanged = false;
     if (hasStatus) {
       if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
       nextStatus = body.status;
+      statusChanged = nextStatus !== existing.status;
       if (nextStatus === 'in_progress') {
         nextStartedAt = existing.started_at || now;
         nextCompletedAt = null;
@@ -1291,6 +1401,11 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
         nextStartedAt = null;
         nextCompletedAt = null;
       }
+    } else if (hasSubtasks && existing.status === 'pending' && subtaskDoneCount > 0) {
+      nextStatus = 'in_progress';
+      nextStartedAt = existing.started_at || now;
+      nextCompletedAt = null;
+      statusChanged = true;
     }
 
     let nextReschedDate = existing.reschedule_date;
@@ -1326,10 +1441,10 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
 
     await db.prepare(
       `UPDATE delegated_tasks
-       SET status = ?, started_at = ?, completed_at = ?, reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, updated_at = ?
+       SET status = ?, started_at = ?, completed_at = ?, reschedule_date = ?, reschedule_time = ?, reschedule_note = ?, reschedule_at = ?, subtasks_json = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
-      nextStatus, nextStartedAt, nextCompletedAt, nextReschedDate, nextReschedTime, nextReschedNote, nextReschedAt, now, delegationId
+      nextStatus, nextStartedAt, nextCompletedAt, nextReschedDate, nextReschedTime, nextReschedNote, nextReschedAt, nextSubtasksJson, now, delegationId
     ).run();
 
     const updated = formatDelegation(await getDelegationById(db, delegationId));
@@ -1343,7 +1458,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
         teamName: updated.teamName,
       });
     }
-    if (hasStatus && nextStatus === 'in_progress' && existing.status !== 'in_progress') {
+    if (statusChanged && nextStatus === 'in_progress' && existing.status !== 'in_progress') {
       await pushToUserDevices(db, env, [existing.from_user_id], {
         type: 'delegation-in-progress',
         id: updated.id,
@@ -1351,7 +1466,20 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
         toName: updated.toName,
         title: updated.title,
         teamName: updated.teamName,
+        ...(hasSubtasks ? {subtaskDone: subtaskDoneCount, subtaskTotal: nextSubtasksList.length} : {}),
       });
+    } else if (hasSubtasks && !statusChanged) {
+      await pushToUserDevices(db, env, [existing.from_user_id], {
+        type: 'delegation-updated',
+        id: updated.id,
+        batchId: updated.batchId || null,
+        fromName: updated.fromName,
+        toName: updated.toName,
+        title: updated.title,
+        teamName: updated.teamName,
+        subtaskDone: subtaskDoneCount,
+        subtaskTotal: nextSubtasksList.length,
+      }).catch(() => {});
     }
     if (hasStatus && nextStatus === 'done') {
       await pushToUserDevices(db, env, [existing.from_user_id], {
@@ -1363,13 +1491,26 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
         teamName: updated.teamName,
       });
     }
-    if (hasStatus) await syncDelegationsToGoogleCalendar(db, env, [updated]);
+    if (statusChanged) await syncDelegationsToGoogleCalendar(db, env, [updated]);
     return json({delegation: updated});
   }
 
   // Sender update
   const patch = await validateSenderPatchFields(db, body, existing.team_id);
   if (!patch.ok) return json({error: patch.error}, 400);
+
+  const senderHasSubtasks = Object.prototype.hasOwnProperty.call(body, 'subtasks') && body.subtasks !== undefined;
+  let senderSubtaskDone = 0;
+  let senderSubtaskTotal = 0;
+  if (senderHasSubtasks) {
+    const actorName = user.display_name || user.displayName || existing.from_name || null;
+    const sRes = sanitizeSubtasks(body.subtasks, existing.subtasks_json, actorName, now);
+    if (!sRes.ok) return json({error: sRes.error}, 400);
+    patch.sets.push('subtasks_json = ?');
+    patch.binds.push(sRes.json);
+    senderSubtaskTotal = sRes.list.length;
+    senderSubtaskDone = sRes.list.filter(s => s.done).length;
+  }
 
   if (body.status !== undefined) {
     if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
@@ -1383,6 +1524,9 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
       patch.sets.push('status = ?', 'started_at = NULL', 'completed_at = NULL');
       patch.binds.push('pending');
     }
+  } else if (senderHasSubtasks && existing.status === 'pending' && senderSubtaskDone > 0) {
+    patch.sets.push('status = ?', 'started_at = COALESCE(started_at, ?)', 'completed_at = NULL');
+    patch.binds.push('in_progress', now);
   }
 
   if (!patch.sets.length) {
@@ -1406,6 +1550,7 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     title: updated.title,
     teamName: updated.teamName,
     ...(decision ? {rescheduleDecision: decision} : {}),
+    ...(senderHasSubtasks ? {subtaskDone: senderSubtaskDone, subtaskTotal: senderSubtaskTotal} : {}),
   }).catch(() => {});
   await syncDelegationsToGoogleCalendar(db, env, [updated]);
   return json({delegation: updated});

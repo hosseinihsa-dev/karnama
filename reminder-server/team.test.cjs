@@ -1905,3 +1905,87 @@ test('Phase 4 worker: POST /team/delegations/nudge enforces sender-only, skips d
   assert.equal(n3.data.error, 'already_done');
 });
 
+test('subtasks: both sender and recipient can edit/check; first check moves pending -> in_progress; 100% stays open', async () => {
+  const {api, pushed} = loadWorker();
+  const lead = (await api('/team/auth', {method: 'POST', body: {displayName: 'مدیر زیرتسک'}})).data;
+  const reza = (await api('/team/auth', {method: 'POST', body: {displayName: 'رضا اسدی'}})).data;
+  const team = (await api('/team/teams', {method: 'POST', token: lead.token, body: {name: 'محصول'}})).data.team;
+  await api('/team/join', {method: 'POST', token: reza.token, body: {inviteCode: team.inviteCode}});
+  await api('/team/push', {method: 'POST', token: lead.token, body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/lead-st', keys: {p256dh: 'a'.repeat(87), auth: 'b'.repeat(22)}}}});
+  await api('/team/push', {method: 'POST', token: reza.token, body: {subscription: {endpoint: 'https://fcm.googleapis.com/wp/reza-st', keys: {p256dh: 'c'.repeat(87), auth: 'd'.repeat(22)}}}});
+
+  // Sender creates delegation with initial subtasks
+  const created = await api('/team/delegations', {
+    method: 'POST', token: lead.token,
+    body: {
+      teamId: team.id,
+      toUserId: reza.user.id,
+      title: 'آماده‌سازی گزارش',
+      date: '2026-12-30',
+      subtasks: [
+        {id: 's1', title: 'جمع‌آوری داده', done: false},
+        {id: 's2', title: 'نوشتن خلاصه', done: false},
+      ],
+    },
+  });
+  assert.equal(created.status, 201);
+  const d = created.data.delegation;
+  assert.equal(d.subtasks.length, 2);
+  assert.equal(d.status, 'pending');
+
+  // Recipient checks first subtask & adds a third one -> auto moves pending -> in_progress
+  const p1 = await api(`/team/delegations/${d.id}`, {
+    method: 'PATCH', token: reza.token,
+    body: {
+      subtasks: [
+        {id: 's1', title: 'جمع‌آوری داده', done: true},
+        {id: 's2', title: 'نوشتن خلاصه', done: false},
+        {id: 's3', title: 'بازبینی نهایی', done: false},
+      ],
+    },
+  });
+  assert.equal(p1.status, 200);
+  assert.equal(p1.data.delegation.status, 'in_progress');
+  assert.ok(p1.data.delegation.startedAt);
+  assert.equal(p1.data.delegation.subtasks[0].done, true);
+  assert.equal(p1.data.delegation.subtasks[0].doneBy, 'رضا اسدی');
+  assert.ok(p1.data.delegation.subtasks[0].doneAt);
+  assert.ok(pushed.some(p => p.payload.type === 'delegation-in-progress' && p.payload.subtaskDone === 1 && p.payload.subtaskTotal === 3));
+
+  // Recipient completes ALL subtasks -> status must STAY in_progress (no auto-close)
+  const p2 = await api(`/team/delegations/${d.id}`, {
+    method: 'PATCH', token: reza.token,
+    body: {
+      subtasks: [
+        {id: 's1', title: 'جمع‌آوری داده', done: true},
+        {id: 's2', title: 'نوشتن خلاصه', done: true},
+        {id: 's3', title: 'بازبینی نهایی', done: true},
+      ],
+    },
+  });
+  assert.equal(p2.status, 200);
+  assert.equal(p2.data.delegation.status, 'in_progress');
+  assert.equal(p2.data.delegation.completedAt, null);
+  assert.ok(pushed.some(p => p.payload.type === 'delegation-updated' && p.payload.subtaskDone === 3 && p.payload.subtaskTotal === 3));
+
+  // Sender can also update subtasks
+  const p3 = await api(`/team/delegations/${d.id}`, {
+    method: 'PATCH', token: lead.token,
+    body: {
+      subtasks: [
+        {id: 's1', title: 'جمع‌آوری داده', done: true},
+        {id: 's2', title: 'نوشتن خلاصه', done: true},
+        {id: 's3', title: 'بازبینی نهایی', done: true},
+        {id: 's4', title: 'ارسال به مدیرعامل', done: false},
+      ],
+    },
+  });
+  assert.equal(p3.status, 200);
+  assert.equal(p3.data.delegation.subtasks.length, 4);
+
+  // Rejects non-array and >40 items
+  assert.equal((await api(`/team/delegations/${d.id}`, {method: 'PATCH', token: reza.token, body: {subtasks: 'bad'}})).status, 400);
+  assert.equal((await api(`/team/delegations/${d.id}`, {method: 'PATCH', token: reza.token, body: {subtasks: Array.from({length: 41}, (_, i) => ({id: `x${i}`, title: `t${i}`, done: false}))}})).status, 400);
+});
+
+

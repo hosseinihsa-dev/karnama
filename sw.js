@@ -1,6 +1,6 @@
-const C = 'karnama-v156';
+const C = 'karnama-v157';
 const PUSH_CACHE = 'karnama-push-meta';
-const FILES = ['./', './index.html', './core.js?v=156', './memory.js?v=156', './behavior.js?v=156', './study.js?v=156', './graph.js?v=156', './decision.js?v=156', './clarify.js?v=156', './team.js?v=156', './report.js?v=156', './views.js?v=156', './style.css?v=156', './manifest.json?v=156', './icon-192.png?v=156', './icon-512.png?v=156', './icon-maskable.png?v=156', './logo-karnama.png?v=156'];
+const FILES = ['./', './index.html', './core.js?v=157', './memory.js?v=157', './behavior.js?v=157', './study.js?v=157', './graph.js?v=157', './decision.js?v=157', './clarify.js?v=157', './team.js?v=157', './report.js?v=157', './views.js?v=157', './style.css?v=157', './manifest.json?v=157', './icon-192.png?v=157', './icon-512.png?v=157', './icon-maskable.png?v=157', './logo-karnama.png?v=157'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))).then(() => self.skipWaiting()));
 });
@@ -36,7 +36,10 @@ async function showDelegationNotification(data) {
     if (data.rescheduleDecision === 'accepted') title = 'زمان پیشنهادی پذیرفته شد';
     else if (data.rescheduleDecision === 'rejected') title = 'زمان پیشنهادی رد شد';
     else if (data.rescheduleDecision === 'seen') title = 'پیام شما دیده شد';
-    else title = 'به‌روزرسانی کار تیمی';
+    else if (Number.isInteger(data.subtaskTotal) && data.subtaskTotal > 0) {
+      const done = Number.isInteger(data.subtaskDone) ? data.subtaskDone : 0;
+      title = `پیشرفت زیرتسک‌ها (${done}/${data.subtaskTotal})`;
+    } else title = 'به‌روزرسانی کار تیمی';
   } else if (data.type === 'delegation-deleted') {
     title = 'لغو کار تیمی';
   } else if (data.type === 'delegation-nudge') {

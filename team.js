@@ -588,6 +588,9 @@ async function createDelegation(payload) {
     priority: toServerPriority(payload?.priority),
   };
   if (payload?.projectId) body.projectId = String(payload.projectId).trim();
+  if (Array.isArray(payload?.subtasks) && payload.subtasks.length) {
+    body.subtasks = typeof normalizeSubtasks === 'function' ? normalizeSubtasks(payload.subtasks) : payload.subtasks;
+  }
   const data = await teamRequest('/team/delegations', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -638,6 +641,9 @@ function buildLocalTeamTask(payload, team, project) {
         teamId: String(dl.teamId || team?.id || payload?.teamId || ''),
       };
     }
+  }
+  if (Array.isArray(payload?.subtasks) && payload.subtasks.length) {
+    meta.subtasks = typeof normalizeSubtasks === 'function' ? normalizeSubtasks(payload.subtasks) : payload.subtasks;
   }
   return {
     id,
@@ -704,6 +710,9 @@ async function createTeamDelegation(payload) {
       body.toTeam = true;
     }
     if (projectId) body.projectId = projectId;
+    if (Array.isArray(payload?.subtasks) && payload.subtasks.length) {
+      body.subtasks = typeof normalizeSubtasks === 'function' ? normalizeSubtasks(payload.subtasks) : payload.subtasks;
+    }
     try {
       data = await teamRequest('/team/delegations', {
         method: 'POST',
@@ -840,6 +849,48 @@ async function updateDelegation(delegationId, patch) {
   saveTeam();
   rerenderTeam();
   return data.delegation;
+}
+
+async function updateDelegationSubtasks(delegationId, subtasks) {
+  const rawId = String(delegationId || '').replace(/^del-/, '');
+  const clean = typeof normalizeSubtasks === 'function' ? normalizeSubtasks(subtasks) : (Array.isArray(subtasks) ? subtasks : []);
+  const item = (TEAM.inbox || []).find(d => String(d.id) === rawId)
+    || (TEAM.outbox || []).find(d => String(d.id) === rawId);
+  const prevSubtasks = item ? (Array.isArray(item.subtasks) ? item.subtasks.map(x => ({ ...x })) : []) : [];
+  const prevStatus = item ? item.status : 'pending';
+  const prevStartedAt = item ? item.startedAt : null;
+  const now = new Date().toISOString();
+  if (item) {
+    item.subtasks = clean.map(x => ({ ...x }));
+    if (item.status === 'pending' && clean.some(x => x.done)) {
+      item.status = 'in_progress';
+      item.startedAt = item.startedAt || now;
+    }
+    saveTeam();
+    rerenderTeam();
+  }
+  try {
+    const data = await teamRequest('/team/delegations/' + encodeURIComponent(rawId), {
+      method: 'PATCH',
+      body: JSON.stringify({ subtasks: clean }),
+    });
+    if (data.delegation) syncDelegationItem(data.delegation);
+    saveTeam();
+    rerenderTeam();
+    return data.delegation;
+  } catch (err) {
+    if (item) {
+      item.subtasks = prevSubtasks;
+      item.status = prevStatus;
+      item.startedAt = prevStartedAt;
+      saveTeam();
+      rerenderTeam();
+    }
+    try {
+      if (typeof toast === 'function') toast('ذخیره زیرتسک در سرور انجام نشد؛ اتصال را بررسی کن.');
+    } catch {}
+    throw err;
+  }
 }
 
 async function deleteDelegation(delegationId) {
