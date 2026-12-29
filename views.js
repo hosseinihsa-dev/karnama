@@ -2855,7 +2855,12 @@ function openPrerequisitePicker(targetId,options={}){
 
 function delegatedTaskPicker(t){
   const d=t?.meta?.delegated;if(!d)return;
-  pk._onDismiss=null;pk.classList.remove('cat-mode');pkbx.classList.remove('cat-mode','memory-box');
+  pk._onDismiss=null;
+  pk.classList.remove('cat-mode');
+  pkbx.classList.remove('cat-mode','memory-box');
+  pk.classList.add('outbox-sheet-mode');
+  pkbx.classList.add('outbox-sheet-box');
+  const closeDelegatedSheet=()=>{pk.classList.remove('show','outbox-sheet-mode');pkbx.classList.remove('outbox-sheet-box')};
   const when=`${dlabel(t.date)}${t.time?' · '+fa(t.time):''}`;
   const hasReschedule=Boolean(d.rescheduleAt||d.rescheduleDate||d.rescheduleTime||d.rescheduleNote);
   const resText=hasReschedule
@@ -2864,17 +2869,17 @@ function delegatedTaskPicker(t){
   const isInProgress=!t.done&&d.status==='in_progress';
   const progressBtnHtml=t.done
     ? ''
-    : `<button class="op ${isInProgress?'progress-on':''}" id="delegated-progress">${isInProgress?'بازگرداندن به در انتظار':'شروع کردم (در حال انجام)'}</button>`;
+    : `<button class="op ${isInProgress?'progress-on':''}" id="delegated-progress">${isInProgress?'بازگرداندن به در انتظار':'شروع کردم'}</button>`;
   const prereqItems=typeof allTaskPrerequisiteDisplayItems==='function'?allTaskPrerequisiteDisplayItems(t):[];
   const openPrereqCount=prereqItems.filter(x=>!x.done).length;
   const prereqBtnHtml=t.done
     ? ''
-    : `<button class="op" id="delegated-prerequisite">${openPrereqCount?`پیش‌نیاز دارد (${fa(openPrereqCount)} باز)`:(prereqItems.length?`پیش‌نیازها (${fa(prereqItems.length)})`:'پیش‌نیاز دارد')}</button>`;
+    : `<button class="op" id="delegated-prerequisite">${openPrereqCount?`پیش‌نیاز (${fa(openPrereqCount)} باز)`:(prereqItems.length?`پیش‌نیازها (${fa(prereqItems.length)})`:'پیش‌نیاز دارد')}</button>`;
   const forwardBtnHtml=t.done
     ? ''
-    : `<button class="op" id="delegated-forward">ارجاع به هم‌تیمی دیگر</button>`;
+    : `<button class="op" id="delegated-forward">ارجاع به دیگری</button>`;
   const remBtnHtml=t.time&&!t.done
-    ? `<button class="op" id="delegated-reminder">یادآور من: ${esc(formatReminderLead(effectiveTaskReminderMinutes(t)))}</button>`
+    ? `<button class="op" id="delegated-reminder">یادآور: ${esc(formatReminderLead(effectiveTaskReminderMinutes(t)))}</button>`
     : '';
   const currentSubtasks=typeof normalizeSubtasks==='function'?normalizeSubtasks(d.subtasks):[];
   const subtasksHtml=renderSubtaskChecklistHtml({
@@ -2883,20 +2888,25 @@ function delegatedTaskPicker(t){
     showCompletePrompt:true,
     taskDone:Boolean(t.done),
   });
-  pkbx.innerHTML=`<div class="clarify-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
-    <h4>${esc(t.title)}</h4>
+  pkbx.innerHTML=`<div class="outbox-sheet-grab" aria-hidden="true"></div>
+    <div class="outbox-sheet-head outbox-sheet-head-top">
+      <div class="outbox-sheet-title-wrap">
+        <div class="outbox-sheet-kicker">کار ارجاع‌شده${d.teamName?' · تیم '+esc(teamTitleName(d.teamName)):''}</div>
+        <h3>${esc(t.title)}</h3>
+      </div>
+      <button type="button" class="delegated-sheet-close" id="delegated-close" aria-label="بستن">×</button>
+    </div>
     <div class="delegated-meta"><span>از طرف ${esc(d.fromName||'هم‌تیمی')}</span><span>${when}</span></div>
     ${t.note&&t.note!==t.title?`<div class="delegated-note">${esc(t.note)}</div>`:''}
     ${subtasksHtml}
     ${resText}
     <div class="delegated-actions">
+      <button class="op delegated-action-full ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
       ${progressBtnHtml}
-      <button class="op ${t.done?'':'on'}" id="delegated-toggle">${t.done?'بازگرداندن به در انتظار':'✓ انجام شد'}</button>
       ${remBtnHtml}
       ${forwardBtnHtml}
       ${prereqBtnHtml}
       <button class="op" id="delegated-reschedule">پیشنهاد تغییر زمان</button>
-      <button class="op" id="delegated-close">بستن</button>
     </div>`;
   bindSubtaskChecklist(pkbx,()=>d.subtasks||[],next=>{
     d.subtasks=next;
@@ -2911,7 +2921,7 @@ function delegatedTaskPicker(t){
     }
   },{
     onCompleteMain:()=>{
-      pk.classList.remove('show');
+      closeDelegatedSheet();
       toggle(t.id,t.date||TODAY());
     },
   });
@@ -2930,7 +2940,7 @@ function delegatedTaskPicker(t){
   const progressBtn=pkbx.querySelector('#delegated-progress');
   if(progressBtn){
     progressBtn.onclick=()=>{
-      pk.classList.remove('show');
+      closeDelegatedSheet();
       const nextStatus=isInProgress?'pending':'in_progress';
       if(typeof setDelegatedStatus==='function'){
         Promise.resolve(setDelegatedStatus(t.id,nextStatus)).catch(()=>{});
@@ -2939,17 +2949,23 @@ function delegatedTaskPicker(t){
   }
   const forwardBtn=pkbx.querySelector('#delegated-forward');
   if(forwardBtn)forwardBtn.onclick=()=>{
-    pk.classList.remove('show');
+    closeDelegatedSheet();
     openForwardDelegatedSheet(t);
   };
   const prereqBtn=pkbx.querySelector('#delegated-prerequisite');
-  if(prereqBtn)prereqBtn.onclick=()=>openPrerequisitePicker(t.id);
+  if(prereqBtn)prereqBtn.onclick=()=>{
+    pk.classList.remove('outbox-sheet-mode');pkbx.classList.remove('outbox-sheet-box');
+    openPrerequisitePicker(t.id);
+  };
   pkbx.querySelector('#delegated-toggle').onclick=()=>{
-    pk.classList.remove('show');
+    closeDelegatedSheet();
     toggle(t.id,t.date||TODAY());
   };
-  pkbx.querySelector('#delegated-reschedule').onclick=()=>delegatedReschedulePicker(t);
-  pkbx.querySelector('#delegated-close').onclick=()=>pk.classList.remove('show');
+  pkbx.querySelector('#delegated-reschedule').onclick=()=>{
+    pk.classList.remove('outbox-sheet-mode');pkbx.classList.remove('outbox-sheet-box');
+    delegatedReschedulePicker(t);
+  };
+  pkbx.querySelector('#delegated-close').onclick=closeDelegatedSheet;
   pk.classList.add('show');
 }
 
