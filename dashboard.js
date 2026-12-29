@@ -15,7 +15,9 @@
     activeSessionId: '',
     items: [],
     members: [],
-    mode: 'person', // 'person' | 'all'
+    projects: [],
+    mode: 'person', // 'person' | 'projects' | 'all'
+    focusUserId: '',
     statusFilter: 'all',
     search: '',
     demo: false,
@@ -40,11 +42,18 @@
       { id: 'demo-s2', teamId: 'demo-team', title: 'جلسه هفتگی مدیران (امروز)', meetingDate: shiftIso(0), status: 'open', createdBy: 'dm-1', createdAt: new Date().toISOString(), closedAt: null },
       { id: 'demo-s1', teamId: 'demo-team', title: 'جلسه هفته قبل', meetingDate: shiftIso(-7), status: 'closed', createdBy: 'dm-1', createdAt: new Date(Date.now() - 7 * 86400_000).toISOString(), closedAt: new Date().toISOString() },
     ];
+    const projects = [
+      { id: 'dp-inv', name: 'انبارداری', color: '#7FB2E8' },
+      { id: 'dp-chika', name: 'چیکاکو', color: '#B5DA32' },
+      { id: 'dp-sales', name: 'کمپین فروش دی‌ماه', color: '#F4B860' },
+      { id: 'dp-hr', name: 'تیم و پشتیبانی', color: '#C9ADFF' },
+    ];
     const items = [
       {
         id: 'di-1', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        projectId: 'dp-inv', projectName: 'انبارداری', projectColor: '#7FB2E8',
         title: 'نهایی‌سازی داشبورد انبارداری و تست ترازو', note: 'نسخه آزمایشی باید قبل از جلسه بعدی روی سرور تست بالا باشد.',
-        date: shiftIso(-2), time: '16:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 2,
+        date: shiftIso(-2), time: '16:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 2, isPublished: true,
         subtasks: [
           { id: 'st1', title: 'اصلاح فرمول محاسبه ترازو', done: true },
           { id: 'st2', title: 'تست اتصال بارکدخوان', done: true },
@@ -54,8 +63,9 @@
       },
       {
         id: 'di-2', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        projectId: 'dp-chika', projectName: 'چیکاکو', projectColor: '#B5DA32',
         title: 'بررسی خطای سینک گزارش روز روی آیفون', note: '',
-        date: shiftIso(3), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        date: shiftIso(3), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: false,
         subtasks: [
           { id: 'st5', title: 'بازتولید خطا روی Safari', done: false },
           { id: 'st6', title: 'ارسال فیکس به main', done: false },
@@ -63,8 +73,9 @@
       },
       {
         id: 'di-3', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-3', toName: 'سارا محمدی',
+        projectId: 'dp-sales', projectName: 'کمپین فروش دی‌ماه', projectColor: '#F4B860',
         title: 'ارسال گزارش کمپین فروش دی‌ماه', note: 'شامل هزینه جذب مشتری و نرخ تبدیل به تفکیک کانال.',
-        date: shiftIso(-1), time: '11:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1,
+        date: shiftIso(-1), time: '11:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1, isPublished: true,
         subtasks: [
           { id: 'st7', title: 'جمع‌آوری آمار تبلیغات', done: true },
           { id: 'st8', title: 'تنظیم اسلاید مقایسه ماه قبل', done: true },
@@ -73,8 +84,9 @@
       },
       {
         id: 'di-4', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-3', toName: 'سارا محمدی',
+        projectId: 'dp-sales', projectName: 'کمپین فروش دی‌ماه', projectColor: '#F4B860',
         title: 'تایید متن پیامک یادآوری تمدید قرارداد', note: '',
-        date: shiftIso(2), time: '14:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        date: shiftIso(2), time: '14:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: true,
         subtasks: [
           { id: 'st10', title: 'نوشتن ۲ نسخه متن', done: true },
           { id: 'st11', title: 'تایید مدیر فروش', done: true },
@@ -82,8 +94,9 @@
       },
       {
         id: 'di-5', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-4', toName: 'امیر کریمی',
+        projectId: 'dp-chika', projectName: 'چیکاکو', projectColor: '#B5DA32',
         title: 'انتقال API چیکاکو به سرور آلمان', note: 'راه‌اندازی Nginx و SSL روی api.chikako.ir',
-        date: shiftIso(1), time: '10:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1,
+        date: shiftIso(1), time: '10:00', status: 'in_progress', meetingSessionId: 'demo-s2', carryOverCount: 1, isPublished: true,
         subtasks: [
           { id: 'st12', title: 'خرید و دریافت IP سرور', done: true },
           { id: 'st13', title: 'تنظیم رکورد A دامنه', done: false },
@@ -92,14 +105,16 @@
       },
       {
         id: 'di-6', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-4', toName: 'امیر کریمی',
-        title: 'پشتیبان‌گیری خودکار هفتگی از دیتابیس', note: '',
-        date: shiftIso(4), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        projectId: 'dp-inv', projectName: 'انبارداری', projectColor: '#7FB2E8',
+        title: 'پشتیبان‌گیری خودکار هفتگی از دیتابیس انبار', note: '',
+        date: shiftIso(4), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: false,
         subtasks: [],
       },
       {
         id: 'di-7', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-5', toName: 'نگار موسوی',
+        projectId: 'dp-hr', projectName: 'تیم و پشتیبانی', projectColor: '#C9ADFF',
         title: 'مصاحبه با ۲ گزینه تیم پشتیبانی', note: 'ارسال جمع‌بندی کوتاه بعد از هر مصاحبه.',
-        date: shiftIso(0), time: '15:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        date: shiftIso(0), time: '15:00', status: 'done', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: true,
         subtasks: [
           { id: 'st15', title: 'مصاحبه نفر اول', done: true },
           { id: 'st16', title: 'مصاحبه نفر دوم', done: true },
@@ -107,8 +122,9 @@
       },
       {
         id: 'di-8', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-5', toName: 'نگار موسوی',
+        projectId: 'dp-hr', projectName: 'تیم و پشتیبانی', projectColor: '#C9ADFF',
         title: 'تدوین چک‌لیست آنبوردینگ همکاران جدید', note: '',
-        date: shiftIso(5), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        date: shiftIso(5), time: null, status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: false,
         subtasks: [
           { id: 'st17', title: 'ثبت دسترسی‌های مورد نیاز', done: false },
           { id: 'st18', title: 'افزودن لینک آموزش چیکا', done: false },
@@ -116,14 +132,16 @@
       },
       {
         id: 'di-9', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-1', toName: 'علیرضا حسینی',
+        projectId: 'dp-sales', projectName: 'کمپین فروش دی‌ماه', projectColor: '#F4B860',
         title: 'تصویب سقف بودجه تبلیغات بهمن‌ماه', note: 'پس از دریافت گزارش خانم محمدی.',
-        date: shiftIso(2), time: '12:00', status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0,
+        date: shiftIso(2), time: '12:00', status: 'pending', meetingSessionId: 'demo-s2', carryOverCount: 0, isPublished: true,
         subtasks: [],
       },
       {
         id: 'di-old-1', teamId: 'demo-team', fromUserId: 'dm-1', fromName: 'علیرضا حسینی', toUserId: 'dm-2', toName: 'رضا اسدی',
+        projectId: 'dp-chika', projectName: 'چیکاکو', projectColor: '#B5DA32',
         title: 'راه‌اندازی گزارش ربع‌ساعتی صوتی', note: '',
-        date: shiftIso(-8), time: null, status: 'done', meetingSessionId: 'demo-s1', carryOverCount: 0,
+        date: shiftIso(-8), time: null, status: 'done', meetingSessionId: 'demo-s1', carryOverCount: 0, isPublished: true,
         subtasks: [{ id: 'st19', title: 'دیپلوی روی کلودفلر', done: true }],
       },
     ];
@@ -131,6 +149,7 @@
       user: members[0],
       teams: [{ id: 'demo-team', name: 'مدیریت (نمایشی)' }],
       members,
+      projects,
       sessions,
       items,
     };
@@ -145,6 +164,7 @@
     state.teamId = 'demo-team';
     state.canManage = true;
     state.members = demo.members;
+    state.projects = demo.projects;
     state.sessions = demo.sessions;
     state.activeSessionId = 'demo-s2';
     state.selectedSessionId = 'demo-s2';
@@ -254,8 +274,14 @@
         state.activeSessionId = id;
         return { session: sess, carriedOverCount };
       }
+      if (/\/team\/meetings\/[^/]+\/publish$/.test(path) && method === 'POST') {
+        const drafts = state.items.filter(it => it.meetingSessionId === state.selectedSessionId && it.isPublished === false);
+        drafts.forEach(it => { it.isPublished = true; });
+        return { publishedCount: drafts.length, items: drafts };
+      }
       if (/\/team\/meetings\/[^/]+\/items$/.test(path) && method === 'POST') {
         const member = state.members.find(m => m.userId === body.toUserId) || state.members[0];
+        const proj = state.projects.find(p => p.id === body.projectId) || null;
         const item = {
           id: 'di-' + Date.now().toString(36),
           teamId: state.teamId,
@@ -263,6 +289,9 @@
           fromName: state.user.displayName,
           toUserId: member.userId,
           toName: member.displayName,
+          projectId: proj ? proj.id : null,
+          projectName: proj ? proj.name : null,
+          projectColor: proj ? proj.color : null,
           title: body.title,
           note: body.note || '',
           date: body.date || null,
@@ -270,6 +299,7 @@
           status: 'pending',
           meetingSessionId: state.selectedSessionId,
           carryOverCount: 0,
+          isPublished: false,
           subtasks: Array.isArray(body.subtasks) ? body.subtasks : [],
         };
         state.items.unshift(item);
@@ -365,6 +395,7 @@
     state.activeSessionId = data.activeSessionId || '';
     state.items = Array.isArray(data.items) ? data.items : [];
     state.members = Array.isArray(data.members) ? data.members : [];
+    state.projects = Array.isArray(data.projects) ? data.projects : [];
     if (!state.selectedSessionId || !state.sessions.some(s => s.id === state.selectedSessionId)) {
       state.selectedSessionId = state.activeSessionId || (state.sessions[0]?.id || '');
     }
@@ -400,6 +431,7 @@
   function filteredItems(list) {
     const q = state.search.trim().toLowerCase();
     return list.filter(item => {
+      if (state.statusFilter === 'draft' && item.isPublished !== false) return false;
       if (state.statusFilter === 'open' && item.status === 'done') return false;
       if (state.statusFilter === 'overdue' && !isOverdue(item)) return false;
       if (state.statusFilter === 'carry' && !(item.carryOverCount > 0 && item.status !== 'done')) return false;
@@ -420,34 +452,99 @@
     return '<span class="pill pill-wait">در انتظار</span>';
   }
 
+  function itemProgressPct(item) {
+    if (!item) return 0;
+    if (item.status === 'done') return 100;
+    const st = subtaskStats(item.subtasks);
+    if (st.total > 0) return st.pct;
+    return item.status === 'in_progress' ? 50 : 0;
+  }
+
   function renderItemCard(item, { showAssignee = false } = {}) {
     const late = isOverdue(item);
     const done = item.status === 'done';
+    const isDraft = item.isPublished === false;
+    const dotCls = done ? 'done' : (late ? 'late' : (item.status === 'in_progress' ? 'prog' : 'wait'));
     const st = subtaskStats(item.subtasks);
-    const carryPill = item.carryOverCount > 0
-      ? `<span class="pill pill-carry">انتقال از ${fa(item.carryOverCount)} جلسه قبل</span>`
+    const carryMini = item.carryOverCount > 0
+      ? `<span class="carry-mini" title="انتقال از ${fa(item.carryOverCount)} جلسه قبل">↻${fa(item.carryOverCount)}</span>`
       : '';
+    const draftMini = isDraft ? '<span class="draft-mini">پیش‌نویس</span>' : '';
     const progHtml = st.total > 0
-      ? `<div class="prog-row"><div class="prog-bar"><i style="width:${st.pct}%"></i></div><span class="prog-txt">${fa(st.pct)}٪ · ${fa(st.done)}/${fa(st.total)}</span></div>`
+      ? `<div class="prog-row"><div class="prog-bar"><i style="width:${st.pct}%"></i></div><span class="prog-txt">${fa(st.pct)}٪</span></div>`
+      : (showAssignee ? `<span class="item-assignee">${esc(item.toName || '—')}</span>` : '<span></span>');
+    const projHtml = item.projectName
+      ? `<span class="item-proj"><i style="background:${esc(item.projectColor || '#B5DA32')}"></i>${esc(item.projectName)}</span>`
       : '';
-    const metaParts = [];
-    if (showAssignee) metaParts.push(`مسئول: ${esc(item.toName || '—')}`);
-    if (item.date) metaParts.push(`سررسید: ${esc(jdate(item.date))}`);
-    if (item.time) metaParts.push(`ساعت ${fa(item.time)}`);
-    return `<article class="item-card${done ? ' done' : ''}${late ? ' late' : ''}" data-item-id="${esc(item.id)}">
-      <div class="item-top">
+    const row2Right = (st.total > 0 && showAssignee)
+      ? `<span class="item-assignee">${esc(item.toName || '—')}</span>`
+      : projHtml;
+    return `<article class="item-card${done ? ' done' : ''}${late ? ' late' : ''}${isDraft ? ' is-draft' : ''}" data-item-id="${esc(item.id)}">
+      <div class="item-row1">
+        <span class="st-dot ${dotCls}" aria-hidden="true"></span>
         <div class="item-title">${esc(item.title)}</div>
-        ${statusPill(item)}
+        ${draftMini}${carryMini}
       </div>
-      <div class="item-meta">
-        ${metaParts.length ? `<span>${metaParts.join(' · ')}</span>` : ''}
-        ${carryPill}
+      <div class="item-row2">
+        <div class="item-row2-left">${progHtml}</div>
+        ${row2Right}
       </div>
-      ${progHtml}
     </article>`;
   }
 
+  function updatePublishButton() {
+    const btn = $('btn-publish-all');
+    if (!btn) return;
+    const drafts = sessionItems().filter(x => x.isPublished === false);
+    if (state.canManage && drafts.length > 0) {
+      btn.hidden = false;
+      btn.textContent = `پخش کارها (${fa(drafts.length)})`;
+    } else {
+      btn.hidden = true;
+    }
+  }
+
+  function openPublishModal() {
+    const drafts = sessionItems().filter(x => x.isPublished === false);
+    if (!drafts.length) return;
+    const byPerson = new Map();
+    for (const d of drafts) {
+      const name = d.toName || 'هم‌تیمی';
+      byPerson.set(name, (byPerson.get(name) || 0) + 1);
+    }
+    openModal(`
+      <div class="modal-head">
+        <h2>پخش نهایی مصوبات جلسه</h2>
+        <button type="button" class="modal-close" id="m-close" aria-label="بستن">×</button>
+      </div>
+      <div class="muted" style="line-height:1.7">با تأیید نهایی، این <b>${fa(drafts.length)}</b> مصوبه به‌صورت رسمی از طرف شما برای همکاران ارسال می‌شود و روی گوشی‌شان ظاهر خواهد شد:</div>
+      <div class="broadcast-list">
+        ${[...byPerson.entries()].map(([name, cnt]) => `<div class="broadcast-row"><b>${esc(name)}</b><span>${fa(cnt)} کار</span></div>`).join('')}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="m-cancel">بازبینی دوباره</button>
+        <button type="button" class="btn-primary" id="pub-confirm">تأیید و ارسال به گوشی‌ها</button>
+      </div>
+    `);
+    $('m-close').onclick = closeModal;
+    $('m-cancel').onclick = closeModal;
+    $('pub-confirm').onclick = async () => {
+      const btn = $('pub-confirm');
+      btn.disabled = true;
+      try {
+        const res = await api(`/team/meetings/${encodeURIComponent(state.selectedSessionId)}/publish`, { method: 'POST', body: {} });
+        closeModal();
+        await loadMeetings();
+        showToast(`${fa(res.publishedCount || drafts.length)} مصوبه برای اعضای تیم پخش شد.`);
+      } catch {
+        btn.disabled = false;
+        showToast('ارسال مصوبات انجام نشد؛ اتصال را بررسی کن.');
+      }
+    };
+  }
+
   function renderBoard() {
+    updatePublishButton();
     const allInSession = sessionItems();
     const total = allInSession.length;
     const doneCount = allInSession.filter(x => x.status === 'done').length;
@@ -485,7 +582,71 @@
       return;
     }
 
-    if (state.mode === 'person') {
+    if (state.focusUserId) {
+      const byPerson = new Map();
+      for (const m of state.members) byPerson.set(m.userId, { userId: m.userId, name: m.displayName, items: [] });
+      for (const item of list) {
+        if (!byPerson.has(item.toUserId)) byPerson.set(item.toUserId, { userId: item.toUserId, name: item.toName || 'هم‌تیمی', items: [] });
+        byPerson.get(item.toUserId).items.push(item);
+      }
+      const cols = [...byPerson.values()].filter(g => g.items.length > 0);
+      const idx = Math.max(0, cols.findIndex(c => c.userId === state.focusUserId));
+      const cur = cols[idx];
+      if (!cur) { state.focusUserId = ''; return renderBoard(); }
+      const ordered = [...cur.items].sort((a, b) => {
+        const score = x => x.status === 'done' ? 3 : (isOverdue(x) ? 0 : (x.status === 'in_progress' ? 1 : 2));
+        return score(a) - score(b);
+      });
+      $('board-content').innerHTML = `<div class="focus-wrap">
+        <div class="focus-head">
+          <div>
+            <div class="muted">مرور نفر به نفر (${fa(idx + 1)} از ${fa(cols.length)})</div>
+            <h2>${esc(cur.name)}</h2>
+          </div>
+          <div class="focus-nav">
+            ${state.canManage ? `<button type="button" class="btn-primary" id="focus-add">+ مصوبه برای ${esc(cur.name)}</button>` : ''}
+            <button type="button" class="btn-ghost" id="focus-prev" ${idx <= 0 ? 'disabled' : ''}>قبلی</button>
+            <button type="button" class="btn-ghost" id="focus-next" ${idx >= cols.length - 1 ? 'disabled' : ''}>بعدی</button>
+            <button type="button" class="btn-ghost" id="focus-exit">بازگشت</button>
+          </div>
+        </div>
+        <div class="person-items">${ordered.map(it => renderItemCard(it)).join('')}</div>
+      </div>`;
+      $('focus-exit').onclick = () => { state.focusUserId = ''; renderBoard(); };
+      const pBtn = $('focus-prev'); if (pBtn) pBtn.onclick = () => { state.focusUserId = cols[idx - 1].userId; renderBoard(); };
+      const nBtn = $('focus-next'); if (nBtn) nBtn.onclick = () => { state.focusUserId = cols[idx + 1].userId; renderBoard(); };
+      const aBtn = $('focus-add'); if (aBtn) aBtn.onclick = () => openNewItemModal(cur.userId);
+    } else if (state.mode === 'projects') {
+      const pMap = new Map();
+      for (const p of state.projects) pMap.set(p.id, { id: p.id, name: p.name, color: p.color || '#B5DA32', items: [] });
+      for (const item of list) {
+        const key = item.projectId || '__none__';
+        if (!pMap.has(key)) {
+          pMap.set(key, {
+            id: key,
+            name: item.projectName || 'بدون پروژه',
+            color: item.projectColor || '#7C7F87',
+            items: [],
+          });
+        }
+        pMap.get(key).items.push(item);
+      }
+      const groups = [...pMap.values()].filter(g => g.items.length > 0);
+      $('board-content').innerHTML = `<div class="projects-grid">${groups.map(g => {
+        const avg = Math.round(g.items.reduce((s, it) => s + itemProgressPct(it), 0) / g.items.length);
+        const openN = g.items.filter(x => x.status !== 'done').length;
+        const lateN = g.items.filter(isOverdue).length;
+        return `<section class="project-card">
+          <div class="project-head">
+            <div class="project-title-wrap"><span class="project-dot" style="background:${esc(g.color)}"></span><b>${esc(g.name)}</b></div>
+            <span class="project-pct">${fa(avg)}٪</span>
+          </div>
+          <div class="project-bar"><i style="width:${avg}%;background:${esc(g.color)}"></i></div>
+          <div class="project-stats"><span>${fa(g.items.length)} مصوبه</span><span>${fa(openN)} باز</span>${lateN ? `<span style="color:#EF9A9A">${fa(lateN)} عقب‌افتاده</span>` : ''}</div>
+          <div class="project-items">${g.items.map(it => renderItemCard(it, { showAssignee: true })).join('')}</div>
+        </section>`;
+      }).join('')}</div>`;
+    } else if (state.mode === 'person') {
       const byPerson = new Map();
       for (const m of state.members) {
         byPerson.set(m.userId, { userId: m.userId, name: m.displayName, items: [] });
@@ -512,16 +673,19 @@
           return score(a) - score(b);
         });
         return `<section class="person-col">
-          <div class="person-head">
+          <div class="person-head person-head-click" data-focus-user="${esc(g.userId)}" title="کلیک برای مرور اختصاصی">
             <div class="person-head-name">
               <b>${esc(g.name)}</b>
               <span>${fa(g.items.length)} مصوبه${gLate ? ` · ${fa(gLate)} عقب‌افتاده` : ''}</span>
             </div>
-            <span class="person-pct">${fa(gPct)}٪ انجام</span>
+            <span class="person-pct">${fa(gPct)}٪</span>
           </div>
           <div class="person-items">${ordered.map(it => renderItemCard(it)).join('')}</div>
         </section>`;
       }).join('')}</div>`;
+      $('board-content').querySelectorAll('[data-focus-user]').forEach(hd => {
+        hd.onclick = () => { state.focusUserId = hd.dataset.focusUser; renderBoard(); };
+      });
     } else {
       const carry = list.filter(x => x.status !== 'done' && x.carryOverCount > 0);
       const fresh = list.filter(x => x.status !== 'done' && !(x.carryOverCount > 0));
@@ -603,9 +767,10 @@
     };
   }
 
-  function openNewItemModal() {
+  function openNewItemModal(preselectUserId = '') {
     if (!state.selectedSessionId) return;
-    const memberOpts = state.members.map(m => `<option value="${esc(m.userId)}">${esc(m.displayName)}</option>`).join('');
+    const memberOpts = state.members.map(m => `<option value="${esc(m.userId)}" ${m.userId === preselectUserId ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('');
+    const projOpts = ['<option value="">بدون پروژه</option>', ...state.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)].join('');
     const draftSubtasks = [];
     const defaultDue = (() => {
       const d = new Date();
@@ -636,6 +801,10 @@
             <input id="ni-date" type="date" value="${esc(defaultDue)}">
           </label>
         </div>
+        <label class="field">
+          <span>پروژه (اختیاری)</span>
+          <select id="ni-project">${projOpts}</select>
+        </label>
         <label class="field">
           <span>توضیحات (اختیاری)</span>
           <textarea id="ni-note" rows="2" placeholder="جزئیات یا خروجی مورد انتظار..."></textarea>
@@ -707,6 +876,7 @@
           body: {
             title: $('ni-title').value.trim(),
             toUserId: $('ni-user').value,
+            projectId: $('ni-project').value || null,
             date: $('ni-date').value || null,
             note: $('ni-note').value.trim(),
             subtasks: draftSubtasks,
@@ -714,7 +884,7 @@
         });
         closeModal();
         await loadMeetings();
-        showToast('مصوبه ثبت و برای مسئولش ارسال شد.');
+        showToast('مصوبه به‌عنوان پیش‌نویس ثبت شد؛ پایان جلسه «پخش کارها» را بزن.');
       } catch {
         btn.disabled = false;
         showToast('ثبت مصوبه انجام نشد؛ اتصال را بررسی کن.');
@@ -936,7 +1106,18 @@
       }
     };
     $('btn-new-session').onclick = openNewSessionModal;
-    $('btn-new-item').onclick = openNewItemModal;
+    $('btn-new-item').onclick = () => openNewItemModal();
+    $('btn-publish-all').onclick = openPublishModal;
+    $('btn-focus-mode').onclick = () => {
+      if (state.focusUserId) { state.focusUserId = ''; renderBoard(); return; }
+      const first = document.querySelector('[data-focus-user]')?.dataset?.focusUser
+        || state.members[0]?.userId
+        || sessionItems()[0]?.toUserId
+        || '';
+      if (!first) return;
+      state.focusUserId = first;
+      renderBoard();
+    };
     $('btn-demo-mode').onclick = enterDemoMode;
     $('btn-logout').onclick = () => {
       if (state.demo) {
@@ -951,6 +1132,7 @@
     document.querySelectorAll('.tab-btn[data-mode]').forEach(btn => {
       btn.onclick = () => {
         state.mode = btn.dataset.mode;
+        state.focusUserId = '';
         document.querySelectorAll('.tab-btn[data-mode]').forEach(b => b.classList.toggle('on', b === btn));
         renderBoard();
       };

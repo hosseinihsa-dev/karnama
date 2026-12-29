@@ -2070,6 +2070,22 @@ test('meeting sessions: shared board, automatic carry-over, self-assign, defer, 
   assert.equal(deferred.status, 200);
   assert.equal(deferred.data.item.carryOverCount, 2);
   assert.equal(deferred.data.item.date, '2027-01-04');
+
+  // Draft meeting items stay hidden from phone inbox until published
+  assert.equal(it1.isPublished, false);
+  const inboxBefore = (await api('/team/delegations', {token: mgr.token})).data.inbox;
+  assert.equal(inboxBefore.length, 0);
+
+  // One-click publish broadcasts all drafts in the session
+  const pubRes = await api(`/team/meetings/${s2Res.data.session.id}/publish`, {
+    method: 'POST', token: ceo.token, body: {},
+  });
+  assert.equal(pubRes.status, 200);
+  assert.equal(pubRes.data.publishedCount, 1);
+  const inboxAfter = (await api('/team/delegations', {token: mgr.token})).data.inbox;
+  assert.equal(inboxAfter.length, 1);
+  assert.equal(inboxAfter[0].id, it1.id);
+  assert.equal(inboxAfter[0].isPublished, true);
 });
 
 

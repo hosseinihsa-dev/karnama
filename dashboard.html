@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0D0E12">
 <title>chika · داشبورد جلسه مدیران</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=157">
-<link rel="stylesheet" href="dashboard.css?v=4">
+<link rel="stylesheet" href="dashboard.css?v=5">
 </head>
 <body>
 <div id="app">
@@ -53,6 +53,7 @@
         <select id="session-select" class="ctrl-select" aria-label="انتخاب جلسه"></select>
         <button type="button" class="btn-ghost" id="btn-refresh" title="به‌روزرسانی">به‌روزرسانی</button>
         <button type="button" class="btn-ghost" id="btn-copy-minutes">کپی صورت‌جلسه</button>
+        <button type="button" class="btn-broadcast" id="btn-publish-all" hidden>پخش کارها</button>
         <button type="button" class="btn-primary" id="btn-new-session" hidden>+ جلسه جدید</button>
         <button type="button" class="btn-ghost danger-text" id="btn-logout">خروج</button>
       </div>
@@ -64,18 +65,21 @@
       <div class="toolbar">
         <div class="view-tabs" role="tablist" aria-label="حالت نمایش">
           <button type="button" class="tab-btn on" data-mode="person">فرد به فرد</button>
+          <button type="button" class="tab-btn" data-mode="projects">پروژه‌ها</button>
           <button type="button" class="tab-btn" data-mode="all">همه مصوبات</button>
         </div>
         <div class="toolbar-filters">
           <input type="search" id="search-input" class="ctrl-input" placeholder="جست‌وجو در عنوان مصوبه یا نام فرد...">
           <select id="status-filter" class="ctrl-select" aria-label="فیلتر وضعیت">
             <option value="all">همه وضعیت‌ها</option>
+            <option value="draft">پیش‌نویس‌ها</option>
             <option value="open">فقط بازها</option>
             <option value="overdue">عقب‌افتاده</option>
             <option value="carry">انتقالی از قبل</option>
             <option value="in_progress">در حال انجام</option>
             <option value="done">انجام‌شده</option>
           </select>
+          <button type="button" class="btn-ghost" id="btn-focus-mode">مرور نفر به نفر</button>
           <button type="button" class="btn-primary" id="btn-new-item" hidden>+ مصوبه جدید</button>
         </div>
       </div>
@@ -94,6 +98,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="dashboard.js?v=4"></script>
+<script src="dashboard.js?v=5"></script>
 </body>
 </html>

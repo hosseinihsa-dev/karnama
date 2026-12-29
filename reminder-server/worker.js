@@ -226,6 +226,9 @@ async function ensureMeetingSchema(db) {
     if (!cols.has('carry_over_count')) {
       await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN carry_over_count INTEGER NOT NULL DEFAULT 0').run();
     }
+    if (!cols.has('is_published')) {
+      await db.prepare('ALTER TABLE delegated_tasks ADD COLUMN is_published INTEGER NOT NULL DEFAULT 1').run();
+    }
     meetingSchemaCheckedDbs.add(db);
   } catch {}
 }
@@ -285,6 +288,7 @@ function formatDelegation(row) {
     subtasks: parseSubtasksJson(row.subtasks_json),
     meetingSessionId: row.meeting_session_id || null,
     carryOverCount: Number.isFinite(Number(row.carry_over_count)) ? Number(row.carry_over_count) : 0,
+    isPublished: row.is_published === undefined || row.is_published === null ? true : Boolean(Number(row.is_published)),
   };
 }
 
@@ -1008,9 +1012,9 @@ async function handleTeamPush(request, db, user, tokenHash) {
 async function handleDelegationsCollection(request, db, env, user) {
   await ensureMeetingSchema(db);
   if (request.method === 'GET') {
-    const {results: inboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.to_user_id = ? ORDER BY dt.created_at DESC`)
+    const {results: inboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.to_user_id = ? AND COALESCE(dt.is_published, 1) = 1 ORDER BY dt.created_at DESC`)
       .bind(user.id).all();
-    const {results: outboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.from_user_id = ? ORDER BY dt.created_at DESC`)
+    const {results: outboxRows} = await db.prepare(`${DELEGATION_SELECT} WHERE dt.from_user_id = ? AND COALESCE(dt.is_published, 1) = 1 ORDER BY dt.created_at DESC`)
       .bind(user.id).all();
     return json({
       inbox: (inboxRows || []).map(formatDelegation),
@@ -1822,6 +1826,11 @@ async function handleMeetingsCollection(request, db, env, user, url) {
       isCreator: m.user_id === perm.team.created_by,
     }));
 
+    const {results: projectRows} = await db.prepare(
+      'SELECT id, name, color FROM team_projects WHERE team_id = ? ORDER BY created_at ASC'
+    ).bind(teamId).all();
+    const projects = (projectRows || []).map(p => ({id: p.id, name: p.name, color: p.color || '#B5DA32'}));
+
     return json({
       teamId,
       teamName: perm.team.name,
@@ -1830,6 +1839,7 @@ async function handleMeetingsCollection(request, db, env, user, url) {
       activeSessionId: openSession ? openSession.id : null,
       items,
       members,
+      projects,
     });
   }
 
@@ -1952,19 +1962,20 @@ async function handleMeetingCreateActionItem(request, db, env, user, sessionId) 
     : {ok: true, list: [], json: null};
   if (!subtasksRes.ok) return json({error: subtasksRes.error}, 400);
 
+  const publishNow = body.publishNow === true;
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO delegated_tasks
-     (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, meeting_session_id, carry_over_count, created_at, updated_at)
-     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?, 0, ?, ?)`
+     (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, meeting_session_id, carry_over_count, is_published, created_at, updated_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?, 0, ?, ?, ?)`
   ).bind(
     id, sess.team_id, user.id, toUserId,
     projectRes.project?.id || null, projectRes.project?.name || null, projectRes.project?.color || null,
-    title, note, parsedDate.value, parsedTime.value, priority, subtasksRes.json, sessionId, now, now
+    title, note, parsedDate.value, parsedTime.value, priority, subtasksRes.json, sessionId, publishNow ? 1 : 0, now, now
   ).run();
 
   const delegation = formatDelegation(await getDelegationById(db, id));
-  if (toUserId !== user.id) {
+  if (publishNow && toUserId !== user.id) {
     await pushToUserDevices(db, env, [toUserId], {
       type: 'delegation',
       id: delegation.id,
@@ -1974,8 +1985,49 @@ async function handleMeetingCreateActionItem(request, db, env, user, sessionId) 
       teamName: delegation.teamName,
     }).catch(() => {});
   }
-  await syncDelegationsToGoogleCalendar(db, env, [delegation]);
+  if (publishNow) await syncDelegationsToGoogleCalendar(db, env, [delegation]);
   return json({item: delegation}, 201);
+}
+
+async function handleMeetingPublishSession(request, db, env, user, sessionId) {
+  await ensureMeetingSchema(db);
+  if (request.method !== 'POST') return json({}, 405);
+  const sess = await db.prepare('SELECT * FROM meeting_sessions WHERE id = ?').bind(sessionId).first();
+  if (!sess) return json({error: 'not_found'}, 404);
+  const perm = await isTeamManager(db, sess.team_id, user.id);
+  if (!perm.canManage) return json({error: 'forbidden'}, 403);
+
+  const {results: draftRows} = await db.prepare(
+    `${DELEGATION_SELECT} WHERE dt.meeting_session_id = ? AND COALESCE(dt.is_published, 1) = 0`
+  ).bind(sessionId).all();
+  if (!draftRows?.length) {
+    return json({publishedCount: 0, items: []});
+  }
+
+  const now = new Date().toISOString();
+  await db.prepare(
+    `UPDATE delegated_tasks SET is_published = 1, updated_at = ? WHERE meeting_session_id = ? AND COALESCE(is_published, 1) = 0`
+  ).bind(now, sessionId).run();
+
+  const ids = draftRows.map(r => r.id);
+  const placeholders = ids.map(() => '?').join(', ');
+  const {results: publishedRows} = await db.prepare(
+    `${DELEGATION_SELECT} WHERE dt.id IN (${placeholders})`
+  ).bind(...ids).all();
+  const items = (publishedRows || []).map(formatDelegation);
+
+  await Promise.allSettled(
+    items.filter(d => d.toUserId !== user.id).map(d => pushToUserDevices(db, env, [d.toUserId], {
+      type: 'delegation',
+      id: d.id,
+      fromName: d.fromName,
+      toName: d.toName,
+      title: d.title,
+      teamName: d.teamName,
+    }))
+  );
+  await syncDelegationsToGoogleCalendar(db, env, items);
+  return json({publishedCount: items.length, items});
 }
 
 async function handleMeetingDeferItem(request, db, env, user, itemId) {
@@ -2098,6 +2150,12 @@ async function handleTeamRequest(request, env, path) {
     const idRes = decodeRouteParam(meetingDeferMatch[1]);
     if (!idRes.ok) return json({error: 'invalid_id'}, 400);
     return handleMeetingDeferItem(request, db, env, user, idRes.value);
+  }
+  const meetingPublishMatch = /^\/team\/meetings\/([^/]+)\/publish$/.exec(path);
+  if (meetingPublishMatch) {
+    const idRes = decodeRouteParam(meetingPublishMatch[1]);
+    if (!idRes.ok) return json({error: 'invalid_id'}, 400);
+    return handleMeetingPublishSession(request, db, env, user, idRes.value);
   }
   const meetingItemsMatch = /^\/team\/meetings\/([^/]+)\/items$/.exec(path);
   if (meetingItemsMatch) {

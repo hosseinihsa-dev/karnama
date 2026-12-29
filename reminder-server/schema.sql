@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS delegated_tasks (
   last_nudged_at TEXT,
   subtasks_json TEXT,
   meeting_session_id TEXT,
-  carry_over_count INTEGER NOT NULL DEFAULT 0
+  carry_over_count INTEGER NOT NULL DEFAULT 0,
+  is_published INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_delegated_tasks_to_user ON delegated_tasks(to_user_id);

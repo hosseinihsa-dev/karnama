@@ -1,0 +1,1 @@
+ALTER TABLE delegated_tasks ADD COLUMN is_published INTEGER NOT NULL DEFAULT 1;
