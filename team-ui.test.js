@@ -4310,3 +4310,59 @@ test('subtasks & progress percentage across personal tasks, sender outbox detail
   assert.match(pick.querySelector('.bx').innerHTML, /همه‌ی زیرتسک‌ها انجام شد/);
 });
 
+test('forwarding a delegated task pre-fills only unchecked subtasks and removing one leaves original task untouched', async () => {
+  const today = '2026-12-29';
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u-b', displayName: 'رضا' },
+      token: 'tok-fwd-st',
+      teams: [{ id: 't1', name: 'محصول', createdBy: 'u-a', members: [{ userId: 'u-a', displayName: 'مدیر' }, { userId: 'u-b', displayName: 'رضا' }, { userId: 'u-c', displayName: 'سارا' }] }],
+      teammates: [
+        { userId: 'u-a', displayName: 'مدیر', teamId: 't1', teamName: 'محصول' },
+        { userId: 'u-c', displayName: 'سارا', teamId: 't1', teamName: 'محصول' },
+      ],
+      inbox: [
+        {
+          id: 'in-fwd-4',
+          teamId: 't1',
+          teamName: 'محصول',
+          fromUserId: 'u-a',
+          fromName: 'مدیر',
+          toUserId: 'u-b',
+          toName: 'رضا',
+          title: 'لانچ نسخه جدید',
+          note: '',
+          date: today,
+          time: null,
+          slot: 1,
+          priority: 2,
+          status: 'in_progress',
+          subtasks: [
+            { id: 's1', title: 'بک‌اند', done: true },
+            { id: 's2', title: 'دیتابیس', done: true },
+            { id: 's3', title: 'تست خودم', done: false },
+            { id: 's4', title: 'طراحی بنر', done: false },
+          ],
+        },
+      ],
+      outbox: [],
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  h.eval('openForwardDelegatedSheet(delegatedInboxTasks()[0]);');
+
+  // Pre-fills ONLY the 2 unchecked subtasks
+  const prefilled = JSON.parse(h.eval('JSON.stringify(S.sheetSubtasks.map(x => x.title))'));
+  assert.deepEqual(prefilled, ['تست خودم', 'طراحی بنر']);
+  assert.match(h.doc.getElementById('sheet-subtasks-editor').innerHTML, /حذف از اینجا روی کار اصلی تو اثری ندارد/);
+
+  // Remove "تست خودم" (index 0) from forward sheet draft
+  h.doc.querySelector('#sheet-subtasks-editor [data-st-del="0"]').click();
+  assert.deepEqual(JSON.parse(h.eval('JSON.stringify(S.sheetSubtasks.map(x => x.title))')), ['طراحی بنر']);
+
+  // Original inbox task keeps ALL 4 subtasks untouched
+  assert.equal(h.eval('TEAM.inbox[0].subtasks.length'), 4);
+  assert.equal(h.eval('TEAM.inbox[0].subtasks[2].title'), 'تست خودم');
+});
+
+

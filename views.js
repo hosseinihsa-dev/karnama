@@ -125,7 +125,10 @@ function renderSheetSubtasksEditor({open}={}){
   else if(list.length>0)wrap.hidden=false;
   updateSheetSubtasksToggleLabel();
   if(wrap.hidden){host.innerHTML='';return}
-  host.innerHTML=renderSubtaskChecklistHtml({subtasks:list,emptyText:'زیرتسک اول را اضافه کن (اختیاری).'});
+  const fwdHint=(S.forwardingFrom&&list.length>0)
+    ? '<div class="subtask-empty" style="margin-bottom:4px;color:#B8BDC7">فقط زیرتسک‌هایی که برای هم‌تیمی است را نگه دار؛ حذف از اینجا روی کار اصلی تو اثری ندارد.</div>'
+    : '';
+  host.innerHTML=fwdHint+renderSubtaskChecklistHtml({subtasks:list,emptyText:'زیرتسک اول را اضافه کن (اختیاری).'});
   bindSubtaskChecklist(host,()=>S.sheetSubtasks||[],next=>{
     S.sheetSubtasks=next;
     renderSheetSubtasksEditor({open:true});
@@ -1422,6 +1425,11 @@ function openForwardDelegatedSheet(t){
   S.sheetTeamProject=matchedTp;
   S.sheetProjectManual=Boolean(matchedTp);
   resetSheetAssigneeState(true);
+  const remainingSubtasks=(typeof normalizeSubtasks==='function'?normalizeSubtasks(d.subtasks):[])
+    .filter(st=>!st.done)
+    .map((st,idx)=>({id:`fwd-${Date.now().toString(36)}-${idx}`,title:st.title,done:false,doneAt:null,doneBy:null}));
+  S.sheetSubtasks=remainingSubtasks;
+  renderSheetSubtasksEditor({open:remainingSubtasks.length>0});
   S.sheetRawInput='';
   const existingNote=(t.note&&t.note!==t.title)?t.note:'';
   S.sheetNoteManual=Boolean(existingNote);
