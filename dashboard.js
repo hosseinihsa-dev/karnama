@@ -187,16 +187,125 @@
     d.setHours(12, 0, 0, 0);
     return d.toISOString().slice(0, 10);
   };
+  const WD = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
+  const WDS = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
+  const JM = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
+  const isoOf = d => {
+    const z = new Date(d);
+    z.setHours(12, 0, 0, 0);
+    return z.toISOString().slice(0, 10);
+  };
+  const fromIso = s => {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(y, m - 1, d, 12);
+  };
+  const addDays = (s, n) => {
+    const d = fromIso(s);
+    d.setDate(d.getDate() + n);
+    return isoOf(d);
+  };
+  const wdIndex = s => (fromIso(s).getDay() + 1) % 7;
+  const jparts = (() => {
+    try {
+      const f = new Intl.DateTimeFormat('en-u-ca-persian', { year: 'numeric', month: 'numeric', day: 'numeric' });
+      return s => {
+        const o = {};
+        f.formatToParts(fromIso(s)).forEach(x => { o[x.type] = x.value; });
+        return { y: parseInt(o.year, 10), m: parseInt(o.month, 10), d: parseInt(o.day, 10) };
+      };
+    } catch {
+      return s => {
+        const d = fromIso(s);
+        return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+      };
+    }
+  })();
+  const endOfJMonth = s => {
+    let x = s;
+    const m = jparts(s).m;
+    for (let i = 0; i < 32; i++) {
+      const n = addDays(x, 1);
+      if (jparts(n).m !== m) break;
+      x = n;
+    }
+    return x;
+  };
   const jdate = isoStr => {
     if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return 'بدون تاریخ';
     try {
-      const [y, m, d] = isoStr.split('-').map(Number);
-      const dt = new Date(y, m - 1, d, 12);
-      return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { day: 'numeric', month: 'long' }).format(dt);
+      const p = jparts(isoStr);
+      return `${fa(p.d)} ${JM[p.m - 1] || ''}`.trim();
     } catch {
       return fa(isoStr);
     }
   };
+  const jfull = isoStr => {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return 'انتخاب تاریخ شمسی';
+    try {
+      const p = jparts(isoStr);
+      return `${WD[wdIndex(isoStr)]} ${fa(p.d)} ${JM[p.m - 1] || ''} ${fa(p.y)}`;
+    } catch {
+      return fa(isoStr);
+    }
+  };
+
+  function mountJalaliDatePicker(container, { value, startOpen = false, onChange } = {}) {
+    if (!container) return { getValue: () => value || '' };
+    const today = todayIso();
+    let selected = (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) ? value : today;
+    let anchor = selected;
+    let open = Boolean(startOpen);
+
+    const draw = () => {
+      const p = jparts(anchor);
+      const first = addDays(anchor, 1 - p.d);
+      const last = endOfJMonth(anchor);
+      const monthLabel = `${JM[p.m - 1] || ''} ${fa(p.y)}`;
+      let cells = WDS.map(w => `<div class="jcal-wd">${w}</div>`).join('');
+      for (let i = 0; i < wdIndex(first); i++) cells += '<div class="jcal-cell blank"></div>';
+      for (let d = first; d <= last; d = addDays(d, 1)) {
+        const cls = `jcal-cell${d === today ? ' today' : ''}${d === selected ? ' on' : ''}`;
+        cells += `<button type="button" class="${cls}" data-jc-day="${d}">${fa(jparts(d).d)}</button>`;
+      }
+      const tomorrow = addDays(today, 1);
+      const nextWeek = addDays(today, 7);
+      container.innerHTML = `
+        <button type="button" class="jcal-trigger${open ? ' open' : ''}" data-jc-toggle="1">
+          <span>${esc(jfull(selected))}</span>
+          <small>${open ? 'بستن تقویم ▴' : 'تغییر تاریخ ▾'}</small>
+        </button>
+        ${open ? `<div class="jcal-panel">
+          <div class="jcal-quick">
+            <button type="button" class="${selected === today ? 'on' : ''}" data-jc-day="${today}">امروز</button>
+            <button type="button" class="${selected === tomorrow ? 'on' : ''}" data-jc-day="${tomorrow}">فردا</button>
+            <button type="button" class="${selected === nextWeek ? 'on' : ''}" data-jc-day="${nextWeek}">هفته بعد</button>
+          </div>
+          <div class="jcal-head">
+            <button type="button" class="jcal-nav" data-jc-nav="${addDays(first, -1)}" aria-label="ماه قبل">›</button>
+            <b>${esc(monthLabel)}</b>
+            <button type="button" class="jcal-nav" data-jc-nav="${addDays(last, 1)}" aria-label="ماه بعد">‹</button>
+          </div>
+          <div class="jcal-grid">${cells}</div>
+        </div>` : ''}`;
+
+      const tBtn = container.querySelector('[data-jc-toggle]');
+      if (tBtn) tBtn.onclick = () => { open = !open; draw(); };
+      container.querySelectorAll('[data-jc-nav]').forEach(btn => {
+        btn.onclick = () => { anchor = btn.dataset.jcNav; draw(); };
+      });
+      container.querySelectorAll('[data-jc-day]').forEach(btn => {
+        btn.onclick = () => {
+          selected = btn.dataset.jcDay;
+          anchor = selected;
+          if (!startOpen) open = false;
+          draw();
+          if (typeof onChange === 'function') onChange(selected);
+        };
+      });
+    };
+    draw();
+    return { getValue: () => selected };
+  }
   const subtaskStats = list => {
     const arr = Array.isArray(list) ? list : [];
     const total = arr.length;
@@ -713,6 +822,8 @@
 
   function openNewSessionModal() {
     const today = todayIso();
+    let meetingDate = today;
+    let titleEdited = false;
     const defaultTitle = `جلسه ${jdate(today)}`;
     openModal(`
       <div class="modal-head">
@@ -724,10 +835,10 @@
           <span>عنوان جلسه</span>
           <input id="ns-title" type="text" required value="${esc(defaultTitle)}">
         </label>
-        <label class="field">
-          <span>تاریخ جلسه</span>
-          <input id="ns-date" type="date" required value="${esc(today)}">
-        </label>
+        <div class="field">
+          <span>تاریخ جلسه (شمسی)</span>
+          <div id="ns-date-picker"></div>
+        </div>
         <label class="field" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer">
           <input id="ns-carry" type="checkbox" checked style="width:18px;height:18px;min-height:18px">
           <span>انتقال خودکار همه مصوبات انجام‌نشده از جلسه قبل</span>
@@ -738,6 +849,16 @@
         </div>
       </form>
     `);
+    const titleInput = $('ns-title');
+    if (titleInput) titleInput.oninput = () => { titleEdited = true; };
+    mountJalaliDatePicker($('ns-date-picker'), {
+      value: meetingDate,
+      startOpen: true,
+      onChange: picked => {
+        meetingDate = picked;
+        if (!titleEdited && titleInput) titleInput.value = `جلسه ${jdate(picked)}`;
+      },
+    });
     $('m-close').onclick = closeModal;
     $('m-cancel').onclick = closeModal;
     $('new-session-form').onsubmit = async e => {
@@ -750,7 +871,7 @@
           body: {
             teamId: state.teamId,
             title: $('ns-title').value.trim(),
-            meetingDate: $('ns-date').value,
+            meetingDate,
             carryOver: $('ns-carry').checked,
           },
         });
@@ -772,12 +893,8 @@
     const memberOpts = state.members.map(m => `<option value="${esc(m.userId)}" ${m.userId === preselectUserId ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('');
     const projOpts = ['<option value="">بدون پروژه</option>', ...state.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)].join('');
     const draftSubtasks = [];
-    const defaultDue = (() => {
-      const d = new Date();
-      d.setHours(12, 0, 0, 0);
-      d.setDate(d.getDate() + 7);
-      return d.toISOString().slice(0, 10);
-    })();
+    const defaultDue = addDays(todayIso(), 7);
+    let dueDate = defaultDue;
     openModal(`
       <div class="modal-head">
         <h2>ثبت مصوبه جدید</h2>
@@ -797,14 +914,14 @@
             <select id="ni-user" required>${memberOpts}</select>
           </label>
           <label class="field">
-            <span>تاریخ سررسید</span>
-            <input id="ni-date" type="date" value="${esc(defaultDue)}">
+            <span>پروژه (اختیاری)</span>
+            <select id="ni-project">${projOpts}</select>
           </label>
         </div>
-        <label class="field">
-          <span>پروژه (اختیاری)</span>
-          <select id="ni-project">${projOpts}</select>
-        </label>
+        <div class="field">
+          <span>تاریخ سررسید (شمسی)</span>
+          <div id="ni-date-picker"></div>
+        </div>
         <label class="field">
           <span>توضیحات (اختیاری)</span>
           <textarea id="ni-note" rows="2" placeholder="جزئیات یا خروجی مورد انتظار..."></textarea>
@@ -825,6 +942,11 @@
     `);
     $('m-close').onclick = closeModal;
     $('m-cancel').onclick = closeModal;
+    mountJalaliDatePicker($('ni-date-picker'), {
+      value: dueDate,
+      startOpen: false,
+      onChange: picked => { dueDate = picked; },
+    });
     const renderDraftSt = () => {
       $('ni-st-count').textContent = `${fa(draftSubtasks.length)} مورد`;
       $('ni-st-list').innerHTML = draftSubtasks.map((st, idx) => `<div class="st-row"><span class="st-title">${esc(st.title)}</span><button type="button" class="st-del" data-dst-del="${idx}">×</button></div>`).join('');
@@ -877,7 +999,7 @@
             title: $('ni-title').value.trim(),
             toUserId: $('ni-user').value,
             projectId: $('ni-project').value || null,
-            date: $('ni-date').value || null,
+            date: dueDate || null,
             note: $('ni-note').value.trim(),
             subtasks: draftSubtasks,
           },
