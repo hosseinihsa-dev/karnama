@@ -2086,6 +2086,31 @@ test('meeting sessions: shared board, automatic carry-over, self-assign, defer, 
   assert.equal(inboxAfter.length, 1);
   assert.equal(inboxAfter[0].id, it1.id);
   assert.equal(inboxAfter[0].isPublished, true);
+
+  // Multi-select toUserIds creates 1 draft per recipient sharing a batchId
+  const multi = await api(`/team/meetings/${s2Res.data.session.id}/items`, {
+    method: 'POST', token: ceo.token,
+    body: {title: 'همکاری مشترک', toUserIds: [lead.user.id, mgr.user.id], date: '2027-01-05'},
+  });
+  assert.equal(multi.status, 201);
+  assert.equal(multi.data.items.length, 2);
+  assert.ok(multi.data.batchId);
+  assert.equal(multi.data.items[0].batchId, multi.data.items[1].batchId);
+  assert.equal(multi.data.items[0].isPublished, false);
+
+  // Meeting lead can edit draft title/date/toUserId and delete a draft
+  const draftId = multi.data.items[0].id;
+  const edited = await api(`/team/delegations/${draftId}`, {
+    method: 'PATCH', token: lead.token,
+    body: {title: 'همکاری ویرایش‌شده', toUserId: ceo.user.id, date: '2027-01-06'},
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.delegation.title, 'همکاری ویرایش‌شده');
+  assert.equal(edited.data.delegation.toUserId, ceo.user.id);
+  assert.equal(edited.data.delegation.date, '2027-01-06');
+
+  const delDraft = await api(`/team/delegations/${draftId}`, {method: 'DELETE', token: lead.token});
+  assert.equal(delDraft.status, 200);
 });
 
 

@@ -198,6 +198,14 @@ a:hover{text-decoration:underline}
 .jcal-cell.on{background:#B5DA32;border-color:#B5DA32;color:#0D0E12;font-weight:800}
 .jcal-cell.blank{cursor:default;pointer-events:none}
 
+/* Multi-select assignee chips */
+.ms-chips{display:flex;flex-wrap:wrap;gap:7px}
+.ms-chip{min-height:36px;padding:6px 12px;border-radius:999px;background:#101116;border:1px solid #2E313B;color:#C4C7CE;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:border-color .15s,background .15s,color .15s}
+.ms-chip:hover{border-color:#4A5064}
+.ms-chip.on{background:rgba(181,218,50,.15);border-color:#B5DA32;color:#D7F56B;font-weight:700}
+.ms-chip.ms-all{border-style:dashed}
+.ms-hint{font-size:11px;color:#8E929B;margin-top:2px}
+
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:80;background:#1F232C;border:1px solid #3A4050;color:#F2F0EB;padding:10px 16px;border-radius:999px;font-size:12.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .toast[hidden]{display:none!important}
 

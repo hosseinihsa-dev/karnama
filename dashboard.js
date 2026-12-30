@@ -389,30 +389,39 @@
         return { publishedCount: drafts.length, items: drafts };
       }
       if (/\/team\/meetings\/[^/]+\/items$/.test(path) && method === 'POST') {
-        const member = state.members.find(m => m.userId === body.toUserId) || state.members[0];
+        const ids = Array.isArray(body.toUserIds) && body.toUserIds.length
+          ? [...new Set(body.toUserIds)]
+          : (body.toUserId ? [body.toUserId] : [state.members[0]?.userId]);
         const proj = state.projects.find(p => p.id === body.projectId) || null;
-        const item = {
-          id: 'di-' + Date.now().toString(36),
-          teamId: state.teamId,
-          fromUserId: state.user.id,
-          fromName: state.user.displayName,
-          toUserId: member.userId,
-          toName: member.displayName,
-          projectId: proj ? proj.id : null,
-          projectName: proj ? proj.name : null,
-          projectColor: proj ? proj.color : null,
-          title: body.title,
-          note: body.note || '',
-          date: body.date || null,
-          time: null,
-          status: 'pending',
-          meetingSessionId: state.selectedSessionId,
-          carryOverCount: 0,
-          isPublished: false,
-          subtasks: Array.isArray(body.subtasks) ? body.subtasks : [],
-        };
-        state.items.unshift(item);
-        return { item };
+        const batchId = ids.length > 1 ? 'demo-b-' + Date.now().toString(36) : null;
+        const created = [];
+        ids.forEach((uid, i) => {
+          const member = state.members.find(m => m.userId === uid) || state.members[0];
+          const item = {
+            id: 'di-' + Date.now().toString(36) + '-' + i,
+            batchId,
+            teamId: state.teamId,
+            fromUserId: state.user.id,
+            fromName: state.user.displayName,
+            toUserId: member.userId,
+            toName: member.displayName,
+            projectId: proj ? proj.id : null,
+            projectName: proj ? proj.name : null,
+            projectColor: proj ? proj.color : null,
+            title: body.title,
+            note: body.note || '',
+            date: body.date || null,
+            time: null,
+            status: 'pending',
+            meetingSessionId: state.selectedSessionId,
+            carryOverCount: 0,
+            isPublished: false,
+            subtasks: Array.isArray(body.subtasks) ? body.subtasks.map(s => ({ ...s })) : [],
+          };
+          state.items.unshift(item);
+          created.push(item);
+        });
+        return { item: created[0], items: created, batchId };
       }
       const deferMatch = /^\/team\/meetings\/items\/([^/]+)\/defer$/.exec(path);
       if (deferMatch && method === 'POST') {
@@ -428,9 +437,30 @@
         return { item: it };
       }
       const patchMatch = /^\/team\/delegations\/([^/]+)$/.exec(path);
+      if (patchMatch && method === 'DELETE') {
+        const id = decodeURIComponent(patchMatch[1]);
+        state.items = state.items.filter(x => String(x.id) !== id);
+        return { ok: true, id };
+      }
       if (patchMatch && method === 'PATCH') {
         const it = state.items.find(x => String(x.id) === decodeURIComponent(patchMatch[1]));
         if (it) {
+          if (body.title !== undefined) it.title = String(body.title).trim();
+          if (body.note !== undefined) it.note = String(body.note);
+          if (body.date !== undefined) it.date = body.date || null;
+          if (body.projectId !== undefined) {
+            const proj = state.projects.find(p => p.id === body.projectId) || null;
+            it.projectId = proj ? proj.id : null;
+            it.projectName = proj ? proj.name : null;
+            it.projectColor = proj ? proj.color : null;
+          }
+          if (body.toUserId !== undefined) {
+            const mem = state.members.find(m => m.userId === body.toUserId);
+            if (mem) {
+              it.toUserId = mem.userId;
+              it.toName = mem.displayName;
+            }
+          }
           if (body.subtasks !== undefined) {
             it.subtasks = body.subtasks;
             if (it.status === 'pending' && body.subtasks.some(s => s.done)) it.status = 'in_progress';
@@ -890,7 +920,9 @@
 
   function openNewItemModal(preselectUserId = '') {
     if (!state.selectedSessionId) return;
-    const memberOpts = state.members.map(m => `<option value="${esc(m.userId)}" ${m.userId === preselectUserId ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('');
+    const selectedUserIds = new Set();
+    if (preselectUserId) selectedUserIds.add(String(preselectUserId));
+    else if (state.members[0]) selectedUserIds.add(String(state.members[0].userId));
     const projOpts = ['<option value="">بدون پروژه</option>', ...state.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)].join('');
     const draftSubtasks = [];
     const defaultDue = addDays(todayIso(), 7);
@@ -908,16 +940,15 @@
             <button type="button" class="voice-btn" id="ni-voice">صوت</button>
           </div>
         </label>
-        <div class="modal-grid-2">
-          <label class="field">
-            <span>مسئول انجام</span>
-            <select id="ni-user" required>${memberOpts}</select>
-          </label>
-          <label class="field">
-            <span>پروژه (اختیاری)</span>
-            <select id="ni-project">${projOpts}</select>
-          </label>
+        <div class="field">
+          <span>مسئول انجام (قابل انتخاب چند نفر)</span>
+          <div class="ms-chips" id="ni-users"></div>
+          <div class="ms-hint" id="ni-users-hint"></div>
         </div>
+        <label class="field">
+          <span>پروژه (اختیاری)</span>
+          <select id="ni-project">${projOpts}</select>
+        </label>
         <div class="field">
           <span>تاریخ سررسید (شمسی)</span>
           <div id="ni-date-picker"></div>
@@ -936,10 +967,53 @@
         </div>
         <div class="modal-actions">
           <button type="button" class="btn-ghost" id="m-cancel">انصراف</button>
-          <button type="submit" class="btn-primary" id="ni-submit">ثبت و ارجاع</button>
+          <button type="submit" class="btn-primary" id="ni-submit">ثبت پیش‌نویس</button>
         </div>
       </form>
     `);
+    const renderUserChips = () => {
+      const host = $('ni-users');
+      const hint = $('ni-users-hint');
+      if (!host) return;
+      const allSelected = state.members.length > 0 && state.members.every(m => selectedUserIds.has(String(m.userId)));
+      const allBtn = state.members.length > 1
+        ? `<button type="button" class="ms-chip ms-all${allSelected ? ' on' : ''}" data-ni-all="1">${allSelected ? '✓ همه' : 'همه اعضا'}</button>`
+        : '';
+      const chips = state.members.map(m => {
+        const uid = String(m.userId);
+        const on = selectedUserIds.has(uid);
+        return `<button type="button" class="ms-chip${on ? ' on' : ''}" data-ni-uid="${esc(uid)}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(m.displayName)}</button>`;
+      }).join('');
+      host.innerHTML = allBtn + chips;
+      if (hint) {
+        hint.textContent = selectedUserIds.size
+          ? `${fa(selectedUserIds.size)} نفر انتخاب شده`
+          : 'حداقل یک نفر را انتخاب کن.';
+      }
+      host.querySelectorAll('[data-ni-all]').forEach(btn => {
+        btn.onclick = () => {
+          if (allSelected) {
+            selectedUserIds.clear();
+            if (state.members[0]) selectedUserIds.add(String(state.members[0].userId));
+          } else {
+            state.members.forEach(m => selectedUserIds.add(String(m.userId)));
+          }
+          renderUserChips();
+        };
+      });
+      host.querySelectorAll('[data-ni-uid]').forEach(btn => {
+        btn.onclick = () => {
+          const uid = btn.dataset.niUid;
+          if (selectedUserIds.has(uid)) {
+            if (selectedUserIds.size > 1) selectedUserIds.delete(uid);
+          } else {
+            selectedUserIds.add(uid);
+          }
+          renderUserChips();
+        };
+      });
+    };
+    renderUserChips();
     $('m-close').onclick = closeModal;
     $('m-cancel').onclick = closeModal;
     mountJalaliDatePicker($('ni-date-picker'), {
@@ -990,6 +1064,11 @@
 
     $('new-item-form').onsubmit = async e => {
       e.preventDefault();
+      const targetIds = [...selectedUserIds];
+      if (!targetIds.length) {
+        showToast('حداقل یک مسئول را انتخاب کن.');
+        return;
+      }
       const btn = $('ni-submit');
       btn.disabled = true;
       try {
@@ -997,7 +1076,7 @@
           method: 'POST',
           body: {
             title: $('ni-title').value.trim(),
-            toUserId: $('ni-user').value,
+            toUserIds: targetIds,
             projectId: $('ni-project').value || null,
             date: dueDate || null,
             note: $('ni-note').value.trim(),
@@ -1006,10 +1085,87 @@
         });
         closeModal();
         await loadMeetings();
-        showToast('مصوبه به‌عنوان پیش‌نویس ثبت شد؛ پایان جلسه «پخش کارها» را بزن.');
+        showToast(targetIds.length > 1
+          ? `مصوبه برای ${fa(targetIds.length)} نفر به‌عنوان پیش‌نویس ثبت شد.`
+          : 'مصوبه به‌عنوان پیش‌نویس ثبت شد؛ پایان جلسه «پخش کارها» را بزن.');
       } catch {
         btn.disabled = false;
         showToast('ثبت مصوبه انجام نشد؛ اتصال را بررسی کن.');
+      }
+    };
+  }
+
+  function openEditItemModal(item) {
+    if (!item) return;
+    const memberOpts = state.members.map(m => `<option value="${esc(m.userId)}" ${String(m.userId) === String(item.toUserId) ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('');
+    const projOpts = ['<option value="">بدون پروژه</option>', ...state.projects.map(p => `<option value="${esc(p.id)}" ${String(p.id) === String(item.projectId || '') ? 'selected' : ''}>${esc(p.name)}</option>`)].join('');
+    let nextDate = item.date || '';
+    openModal(`
+      <div class="modal-head">
+        <h2>ویرایش مصوبه</h2>
+        <button type="button" class="modal-close" id="m-close" aria-label="بستن">×</button>
+      </div>
+      <form id="edit-item-form" class="login-form">
+        <label class="field">
+          <span>عنوان مصوبه</span>
+          <input id="ei-title" type="text" required value="${esc(item.title || '')}">
+        </label>
+        <div class="modal-grid-2">
+          <label class="field">
+            <span>مسئول انجام</span>
+            <select id="ei-user" required>${memberOpts}</select>
+          </label>
+          <label class="field">
+            <span>پروژه (اختیاری)</span>
+            <select id="ei-project">${projOpts}</select>
+          </label>
+        </div>
+        <div class="field">
+          <span>تاریخ سررسید (شمسی)</span>
+          <div id="ei-date-picker"></div>
+        </div>
+        <label class="field">
+          <span>توضیحات (اختیاری)</span>
+          <textarea id="ei-note" rows="2">${esc(item.note || '')}</textarea>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="ei-back">بازگشت</button>
+          <button type="submit" class="btn-primary" id="ei-submit">ذخیره تغییرات</button>
+        </div>
+      </form>
+    `);
+    $('m-close').onclick = closeModal;
+    $('ei-back').onclick = () => openItemModal(item.id);
+    mountJalaliDatePicker($('ei-date-picker'), {
+      value: nextDate || todayIso(),
+      startOpen: false,
+      onChange: picked => { nextDate = picked; },
+    });
+    $('edit-item-form').onsubmit = async e => {
+      e.preventDefault();
+      const btn = $('ei-submit');
+      btn.disabled = true;
+      try {
+        const res = await api(`/team/delegations/${encodeURIComponent(item.id)}`, {
+          method: 'PATCH',
+          body: {
+            title: $('ei-title').value.trim(),
+            toUserId: $('ei-user').value,
+            projectId: $('ei-project').value || null,
+            date: nextDate || null,
+            note: $('ei-note').value.trim(),
+          },
+        });
+        if (res.delegation) {
+          const idx = state.items.findIndex(x => String(x.id) === String(item.id));
+          if (idx >= 0) state.items[idx] = res.delegation;
+        }
+        renderBoard();
+        openItemModal(item.id);
+        showToast('تغییرات مصوبه ذخیره شد.');
+      } catch {
+        btn.disabled = false;
+        showToast('ذخیره تغییرات انجام نشد؛ اتصال را بررسی کن.');
       }
     };
   }
@@ -1045,6 +1201,8 @@
         ${canEdit ? `<div class="st-add"><input type="text" id="dm-st-input" placeholder="افزودن زیرتسک جدید..."><button type="button" class="btn-ghost" id="dm-st-add">+</button></div>` : ''}
       </div>
       <div class="modal-actions">
+        ${state.canManage && item.isPublished === false ? '<button type="button" class="btn-danger" id="dm-del">حذف پیش‌نویس</button>' : ''}
+        ${state.canManage ? '<button type="button" class="btn-ghost" id="dm-edit">ویرایش</button>' : ''}
         ${state.canManage && !isDone ? '<button type="button" class="btn-ghost" id="dm-defer">ارجاع به جلسه بعدی (+۷ روز)</button>' : ''}
         ${canEdit ? `<button type="button" class="btn-primary" id="dm-toggle-done">${isDone ? 'بازگردانی به در انتظار' : '✓ انجام شد'}</button>` : ''}
         <button type="button" class="btn-ghost" id="m-cancel">بستن</button>
@@ -1112,6 +1270,26 @@
           showToast(isDone ? 'مصوبه به در انتظار بازگردانده شد.' : 'مصوبه انجام‌شده ثبت شد.');
         } catch {
           showToast('تغییر وضعیت انجام نشد.');
+        }
+      };
+    }
+
+    const editBtn = $('dm-edit');
+    if (editBtn) editBtn.onclick = () => openEditItemModal(item);
+
+    const delBtn = $('dm-del');
+    if (delBtn) {
+      delBtn.onclick = async () => {
+        delBtn.disabled = true;
+        try {
+          await api(`/team/delegations/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+          state.items = state.items.filter(x => String(x.id) !== String(item.id));
+          closeModal();
+          renderBoard();
+          showToast('پیش‌نویس حذف شد.');
+        } catch {
+          delBtn.disabled = false;
+          showToast('حذف انجام نشد؛ اتصال را بررسی کن.');
         }
       };
     }

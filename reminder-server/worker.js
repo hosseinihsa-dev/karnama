@@ -1392,25 +1392,28 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
   const isSender = existing.from_user_id === user.id;
   const isRecipient = existing.to_user_id === user.id;
   let isMeetingLead = false;
-  if (!isSender && !isRecipient && existing.meeting_session_id) {
+  if (!isSender && existing.meeting_session_id) {
     const perm = await isTeamManager(db, existing.team_id, user.id);
     isMeetingLead = Boolean(perm.canManage);
   }
   if (!isSender && !isRecipient && !isMeetingLead) return json({error: 'forbidden'}, 403);
 
   if (request.method === 'DELETE') {
-    if (!isSender) return json({error: 'forbidden'}, 403);
+    if (!isSender && !isMeetingLead) return json({error: 'forbidden'}, 403);
     await db.prepare('DELETE FROM delegated_tasks WHERE id = ?').bind(delegationId).run();
-    await pushToUserDevices(db, env, [existing.to_user_id], {
-      type: 'delegation-deleted',
-      id: existing.id,
-      batchId: existing.batch_id || null,
-      fromName: existing.from_name,
-      toName: existing.to_name,
-      title: existing.title,
-      teamName: existing.team_name,
-    }).catch(() => {});
-    await deleteDelegationCalendarEvent(db, env, existing.to_user_id, delegationId);
+    const wasPublished = existing.is_published === undefined || existing.is_published === null || Boolean(Number(existing.is_published));
+    if (wasPublished) {
+      await pushToUserDevices(db, env, [existing.to_user_id], {
+        type: 'delegation-deleted',
+        id: existing.id,
+        batchId: existing.batch_id || null,
+        fromName: existing.from_name,
+        toName: existing.to_name,
+        title: existing.title,
+        teamName: existing.team_name,
+      }).catch(() => {});
+      await deleteDelegationCalendarEvent(db, env, existing.to_user_id, delegationId);
+    }
     return json({ok: true, id: delegationId});
   }
 
@@ -1574,6 +1577,15 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
     senderSubtaskDone = sRes.list.filter(s => s.done).length;
   }
 
+  if (existing.meeting_session_id && typeof body.toUserId === 'string' && body.toUserId.trim() && body.toUserId.trim() !== existing.to_user_id) {
+    const nextUid = body.toUserId.trim();
+    const memberOk = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
+      .bind(existing.team_id, nextUid).first();
+    if (!memberOk) return json({error: 'not_team_member'}, 403);
+    patch.sets.push('to_user_id = ?');
+    patch.binds.push(nextUid);
+  }
+
   if (body.status !== undefined) {
     if (!['done', 'pending', 'in_progress'].includes(body.status)) return json({error: 'invalid_status'}, 400);
     if (body.status === 'done') {
@@ -1603,18 +1615,20 @@ async function handleDelegationItem(request, db, env, user, delegationId) {
 
   const updated = formatDelegation(await getDelegationById(db, delegationId));
   const decision = ['accepted', 'rejected', 'seen'].includes(body.rescheduleDecision) ? body.rescheduleDecision : null;
-  await pushToUserDevices(db, env, [updated.toUserId], {
-    type: 'delegation-updated',
-    id: updated.id,
-    batchId: updated.batchId || null,
-    fromName: updated.fromName,
-    toName: updated.toName,
-    title: updated.title,
-    teamName: updated.teamName,
-    ...(decision ? {rescheduleDecision: decision} : {}),
-    ...(senderHasSubtasks ? {subtaskDone: senderSubtaskDone, subtaskTotal: senderSubtaskTotal} : {}),
-  }).catch(() => {});
-  await syncDelegationsToGoogleCalendar(db, env, [updated]);
+  if (updated.isPublished !== false) {
+    await pushToUserDevices(db, env, [updated.toUserId], {
+      type: 'delegation-updated',
+      id: updated.id,
+      batchId: updated.batchId || null,
+      fromName: updated.fromName,
+      toName: updated.toName,
+      title: updated.title,
+      teamName: updated.teamName,
+      ...(decision ? {rescheduleDecision: decision} : {}),
+      ...(senderHasSubtasks ? {subtaskDone: senderSubtaskDone, subtaskTotal: senderSubtaskTotal} : {}),
+    }).catch(() => {});
+    await syncDelegationsToGoogleCalendar(db, env, [updated]);
+  }
   return json({delegation: updated});
 }
 
@@ -1937,12 +1951,17 @@ async function handleMeetingCreateActionItem(request, db, env, user, sessionId) 
   if (!parsed.ok) return json({}, parsed.status);
   const body = parsed.data || {};
   const title = typeof body.title === 'string' ? body.title.trim() : '';
-  const toUserId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
-  if (!title || title.length > 500 || !toUserId) return json({error: 'invalid_delegation'}, 400);
+  const rawIds = Array.isArray(body.toUserIds)
+    ? [...new Set(body.toUserIds.map(id => (typeof id === 'string' ? id.trim() : '')).filter(Boolean))]
+    : [];
+  const singleId = typeof body.toUserId === 'string' ? body.toUserId.trim() : '';
+  const targetUserIds = rawIds.length ? rawIds : (singleId ? [singleId] : []);
+  if (!title || title.length > 500 || !targetUserIds.length) return json({error: 'invalid_delegation'}, 400);
 
-  const recipientMember = await db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?')
-    .bind(sess.team_id, toUserId).first();
-  if (!recipientMember) return json({error: 'not_team_member'}, 403);
+  const {results: teamMemberRows} = await db.prepare('SELECT user_id FROM team_members WHERE team_id = ?')
+    .bind(sess.team_id).all();
+  const memberSet = new Set((teamMemberRows || []).map(r => String(r.user_id)));
+  if (targetUserIds.some(uid => !memberSet.has(uid))) return json({error: 'not_team_member'}, 403);
 
   const note = typeof body.note === 'string' ? body.note.slice(0, 2000) : '';
   const parsedDate = parseValidDate(body.date);
@@ -1963,30 +1982,37 @@ async function handleMeetingCreateActionItem(request, db, env, user, sessionId) 
   if (!subtasksRes.ok) return json({error: subtasksRes.error}, 400);
 
   const publishNow = body.publishNow === true;
-  const id = crypto.randomUUID();
-  await db.prepare(
-    `INSERT INTO delegated_tasks
-     (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, meeting_session_id, carry_over_count, is_published, created_at, updated_at)
-     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?, 0, ?, ?, ?)`
-  ).bind(
-    id, sess.team_id, user.id, toUserId,
-    projectRes.project?.id || null, projectRes.project?.name || null, projectRes.project?.color || null,
-    title, note, parsedDate.value, parsedTime.value, priority, subtasksRes.json, sessionId, publishNow ? 1 : 0, now, now
-  ).run();
-
-  const delegation = formatDelegation(await getDelegationById(db, id));
-  if (publishNow && toUserId !== user.id) {
-    await pushToUserDevices(db, env, [toUserId], {
-      type: 'delegation',
-      id: delegation.id,
-      fromName: delegation.fromName,
-      toName: delegation.toName,
-      title: delegation.title,
-      teamName: delegation.teamName,
-    }).catch(() => {});
+  const batchId = targetUserIds.length > 1 ? crypto.randomUUID() : null;
+  const createdItems = [];
+  for (const recipientId of targetUserIds) {
+    const id = crypto.randomUUID();
+    await db.prepare(
+      `INSERT INTO delegated_tasks
+       (id, team_id, batch_id, from_user_id, to_user_id, project_id, project_name, project_color, title, note, date, time, slot, priority, status, subtasks_json, meeting_session_id, carry_over_count, is_published, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?, 0, ?, ?, ?)`
+    ).bind(
+      id, sess.team_id, batchId, user.id, recipientId,
+      projectRes.project?.id || null, projectRes.project?.name || null, projectRes.project?.color || null,
+      title, note, parsedDate.value, parsedTime.value, priority, subtasksRes.json, sessionId, publishNow ? 1 : 0, now, now
+    ).run();
+    createdItems.push(formatDelegation(await getDelegationById(db, id)));
   }
-  if (publishNow) await syncDelegationsToGoogleCalendar(db, env, [delegation]);
-  return json({item: delegation}, 201);
+
+  if (publishNow) {
+    await Promise.allSettled(
+      createdItems.filter(d => d.toUserId !== user.id).map(d => pushToUserDevices(db, env, [d.toUserId], {
+        type: 'delegation',
+        id: d.id,
+        batchId: d.batchId || null,
+        fromName: d.fromName,
+        toName: d.toName,
+        title: d.title,
+        teamName: d.teamName,
+      }))
+    );
+    await syncDelegationsToGoogleCalendar(db, env, createdItems);
+  }
+  return json({item: createdItems[0], items: createdItems, batchId}, 201);
 }
 
 async function handleMeetingPublishSession(request, db, env, user, sessionId) {
