@@ -1551,7 +1551,7 @@ function applyDetectedAssigneeMention(mention){
   if(mention.status==='matched'){
     S.sheetAssignee=mention.match;S.sheetAssignees=[mention.match];S.sheetAssigneeAmbiguous=null;
     S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
-    S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
+    if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=false;
     return true;
   }
   if(mention.status==='ambiguous'){
@@ -1611,12 +1611,12 @@ function updatePv(){
         if(!S.sheetIncludeSelfManual)S.sheetIncludeSelf=Boolean(tMention.includeSelfHint);
       }else{
         S.sheetAssigneeTeam=null;S.sheetAssigneeTeamAmbiguous=null;
-        S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
         const bareMention=typeof analyzeAssigneeMention==='function'
           ? analyzeAssigneeMention(analysisText,teammates,{allowBare:true})
           : (typeof assigneeMention==='function'?assigneeMention(analysisText,teammates,{allowBare:true}):{status:'none',match:null,candidates:[],matchedText:''});
         if(!applyDetectedAssigneeMention(bareMention)){
           S.sheetAssignee=null;S.sheetAssignees=[];S.sheetAssigneeAmbiguous=null;
+          S.sheetIncludeSelf=false;S.sheetIncludeSelfManual=false;
         }
       }
     }

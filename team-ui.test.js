@@ -4366,4 +4366,36 @@ test('forwarding a delegated task pre-fills only unchecked subtasks and removing
   assert.equal(h.eval('TEAM.inbox[0].subtasks[2].title'), 'تست خودم');
 });
 
+test('clicking خودم هم هستم chip persists after auto-detected teammate mention (با احسان)', async () => {
+  const h = createUiHarness({
+    initialTeam: {
+      user: { id: 'u-me', displayName: 'علیرضا' },
+      token: 'tok-self-chip',
+      teams: [{ id: 't1', name: 'محصول', createdBy: 'u-me', members: [{ userId: 'u-me', displayName: 'علیرضا' }, { userId: 'u-ehsan', displayName: 'احسان شیرین' }] }],
+      teammates: [{ userId: 'u-ehsan', displayName: 'احسان شیرین', teamId: 't1', teamName: 'محصول' }],
+      inbox: [],
+      outbox: [],
+    },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  h.eval(`S.space = 'work'; openSheet();`);
+  const draft = h.doc.getElementById('draft');
+  draft.value = 'جلسه بررسی با احسان';
+  draft.dispatchEvent('input');
+  assert.equal(h.eval('S.sheetAssignee?.displayName'), 'احسان شیرین');
+  assert.equal(h.eval('S.sheetIncludeSelf'), false);
+
+  // Click خودم هم هستم chip -> MUST stay true across updatePv()!
+  h.doc.querySelector('#pvchips [data-f="includeSelf"]').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), true);
+  assert.equal(h.eval('S.sheetIncludeSelfManual'), true);
+  assert.equal(h.doc.querySelector('#pvchips [data-f="includeSelf"]').getAttribute('aria-pressed'), 'true');
+  assert.match(h.doc.querySelector('#pvchips [data-f="includeSelf"]').textContent, /✓ خودم هم هستم/);
+
+  // Second click toggles cleanly back to false
+  h.doc.querySelector('#pvchips [data-f="includeSelf"]').click();
+  assert.equal(h.eval('S.sheetIncludeSelf'), false);
+});
+
+
 
