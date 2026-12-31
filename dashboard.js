@@ -155,7 +155,27 @@
     };
   }
 
-  function enterDemoMode() {
+  let realSnapshot = null;
+
+  function enterDemoMode({ fromReal = false } = {}) {
+    if (fromReal && !state.demo && !realSnapshot) {
+      realSnapshot = {
+        token: state.token,
+        user: state.user,
+        teams: state.teams,
+        teamId: state.teamId,
+        canManage: state.canManage,
+        sessions: state.sessions,
+        selectedSessionId: state.selectedSessionId,
+        activeSessionId: state.activeSessionId,
+        items: state.items,
+        members: state.members,
+        projects: state.projects,
+        topbarUserText: $('topbar-user').textContent,
+        teamSelectHtml: $('team-select').innerHTML,
+        logoutText: $('btn-logout').textContent,
+      };
+    }
     const demo = buildDemoData();
     state.demo = true;
     state.token = 'demo-token';
@@ -169,15 +189,48 @@
     state.activeSessionId = 'demo-s2';
     state.selectedSessionId = 'demo-s2';
     state.items = demo.items;
-    $('topbar-user').textContent = 'حالت نمایشی (دیتای نمونه — روی سرور ذخیره نمی‌شود)';
-    $('team-select').innerHTML = '<option value="demo-team">تیم مدیریت (نمایشی)</option>';
+    state.focusUserId = '';
+    $('topbar-user').textContent = 'حالت پرزنت (دیتای نمونه — روی سرور ذخیره نمی‌شود)';
+    $('team-select').innerHTML = '<option value="demo-team">تیم مدیریت (پرزنت)</option>';
     $('btn-new-session').hidden = false;
     $('btn-new-item').hidden = false;
+    const pdBtn = $('btn-present-demo');
+    if (pdBtn) pdBtn.textContent = realSnapshot ? 'بازگشت به دیتای واقعی' : 'دیتای پرزنت';
     $('btn-logout').textContent = 'خروج از نمایش';
     showBoard();
     renderSessionSelect();
     renderBoard();
-    showToast('دیتای نمونه بارگذاری شد؛ می‌توانید همه امکانات را تست کنید.');
+    showToast('دیتای نمونه برای پرزنت بارگذاری شد (دیتابیس واقعی دست‌نخورده است).');
+  }
+
+  function exitPresentationDemo() {
+    if (!realSnapshot) return;
+    const snap = realSnapshot;
+    realSnapshot = null;
+    state.demo = false;
+    state.token = snap.token;
+    state.user = snap.user;
+    state.teams = snap.teams;
+    state.teamId = snap.teamId;
+    state.canManage = snap.canManage;
+    state.sessions = snap.sessions;
+    state.selectedSessionId = snap.selectedSessionId;
+    state.activeSessionId = snap.activeSessionId;
+    state.items = snap.items;
+    state.members = snap.members;
+    state.projects = snap.projects;
+    state.focusUserId = '';
+    $('topbar-user').textContent = snap.topbarUserText;
+    $('team-select').innerHTML = snap.teamSelectHtml;
+    $('team-select').value = state.teamId;
+    $('btn-new-session').hidden = !state.canManage;
+    $('btn-new-item').hidden = !(state.canManage && state.selectedSessionId);
+    const pdBtn = $('btn-present-demo');
+    if (pdBtn) pdBtn.textContent = 'دیتای پرزنت';
+    $('btn-logout').textContent = snap.logoutText || 'خروج';
+    renderSessionSelect();
+    renderBoard();
+    showToast('به دیتای واقعی جلسه برگشتی.');
   }
 
   const fa = s => String(s).replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
@@ -1428,6 +1481,14 @@
     $('btn-new-session').onclick = openNewSessionModal;
     $('btn-new-item').onclick = () => openNewItemModal();
     $('btn-publish-all').onclick = openPublishModal;
+    const pdBtn = $('btn-present-demo');
+    if (pdBtn) {
+      pdBtn.onclick = () => {
+        if (state.demo && realSnapshot) exitPresentationDemo();
+        else if (!state.demo) enterDemoMode({ fromReal: true });
+        else enterDemoMode({ fromReal: false });
+      };
+    }
     $('btn-focus-mode').onclick = () => {
       if (state.focusUserId) { state.focusUserId = ''; renderBoard(); return; }
       const first = document.querySelector('[data-focus-user]')?.dataset?.focusUser
