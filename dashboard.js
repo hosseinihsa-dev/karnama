@@ -1201,7 +1201,7 @@
         ${canEdit ? `<div class="st-add"><input type="text" id="dm-st-input" placeholder="افزودن زیرتسک جدید..."><button type="button" class="btn-ghost" id="dm-st-add">+</button></div>` : ''}
       </div>
       <div class="modal-actions">
-        ${state.canManage && item.isPublished === false ? '<button type="button" class="btn-danger" id="dm-del">حذف پیش‌نویس</button>' : ''}
+        ${state.canManage ? `<button type="button" class="btn-danger" id="dm-del">${item.isPublished === false ? 'حذف پیش‌نویس' : 'حذف مصوبه'}</button>` : ''}
         ${state.canManage ? '<button type="button" class="btn-ghost" id="dm-edit">ویرایش</button>' : ''}
         ${state.canManage && !isDone ? '<button type="button" class="btn-ghost" id="dm-defer">ارجاع به جلسه بعدی (+۷ روز)</button>' : ''}
         ${canEdit ? `<button type="button" class="btn-primary" id="dm-toggle-done">${isDone ? 'بازگردانی به در انتظار' : '✓ انجام شد'}</button>` : ''}
@@ -1279,18 +1279,38 @@
 
     const delBtn = $('dm-del');
     if (delBtn) {
-      delBtn.onclick = async () => {
-        delBtn.disabled = true;
+      const performDelete = async btn => {
+        if (btn) btn.disabled = true;
         try {
           await api(`/team/delegations/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
           state.items = state.items.filter(x => String(x.id) !== String(item.id));
           closeModal();
           renderBoard();
-          showToast('پیش‌نویس حذف شد.');
+          showToast(item.isPublished === false ? 'پیش‌نویس حذف شد.' : 'مصوبه حذف شد.');
         } catch {
-          delBtn.disabled = false;
+          if (btn) btn.disabled = false;
           showToast('حذف انجام نشد؛ اتصال را بررسی کن.');
         }
+      };
+      delBtn.onclick = () => {
+        if (item.isPublished === false) {
+          performDelete(delBtn);
+          return;
+        }
+        openModal(`
+          <div class="modal-head">
+            <h2>حذف مصوبه؟</h2>
+            <button type="button" class="modal-close" id="m-close" aria-label="بستن">×</button>
+          </div>
+          <div class="muted" style="line-height:1.7">مصوبه <b>«${esc(item.title)}»</b> هم از داشبورد جلسات و هم از گوشی <b>${esc(item.toName || 'مسئول')}</b> حذف می‌شود. این عمل قابل بازگشت نیست.</div>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" id="del-cancel">انصراف</button>
+            <button type="button" class="btn-danger" id="del-confirm">تأیید و حذف</button>
+          </div>
+        `);
+        $('m-close').onclick = () => openItemModal(item.id);
+        $('del-cancel').onclick = () => openItemModal(item.id);
+        $('del-confirm').onclick = () => performDelete($('del-confirm'));
       };
     }
 
