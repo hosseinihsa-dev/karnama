@@ -269,3 +269,100 @@ test('MediaRecorder second voice note appends transcript and items instead of ov
   const viewHtml = vm.runInContext(`dailyReportView()`, ctx);
   assert.match(viewHtml, /افزودن صوت جدید به گزارش/);
 });
+
+test('daily report defaults to TODAY unless explicitly picked, shows warning on past date, and resets cleanly', () => {
+  const { ctx } = createReportHarness();
+  let todayVal = '2026-12-30';
+  ctx.TODAY = () => todayVal;
+  ctx.esc = s => String(s || '');
+  ctx.REPORT_ACTIVE_DATE = '2026-12-29';
+  let html = vm.runInContext(`dailyReportView()`, ctx);
+  assert.equal(vm.runInContext(`REPORT_ACTIVE_DATE`, ctx), '2026-12-30');
+  assert.doesNotMatch(html, /report-date-warn/);
+
+  // Explicit user pick of past date shows warning banner
+  vm.runInContext(`REPORT_ACTIVE_DATE = '2026-12-29'; REPORT_USER_PICKED_DATE = true;`, ctx);
+  html = vm.runInContext(`dailyReportView()`, ctx);
+  assert.equal(vm.runInContext(`REPORT_ACTIVE_DATE`, ctx), '2026-12-29');
+  assert.match(html, /report-date-warn/);
+  assert.match(html, /برگشت به امروز/);
+
+  // Day rollover resets back to new TODAY()
+  todayVal = '2026-12-31';
+  html = vm.runInContext(`dailyReportView()`, ctx);
+  assert.equal(vm.runInContext(`REPORT_ACTIVE_DATE`, ctx), '2026-12-31');
+  assert.equal(vm.runInContext(`REPORT_USER_PICKED_DATE`, ctx), false);
+});
+
+test('empty draft upsert does not emit sync change tombstone and failed voice audio is preserved for retry', async () => {
+  let syncCalls = 0;
+  let shouldFail = true;
+  const h = createReportHarness(async () => {
+    if (shouldFail) return { ok: false, status: 502, async json() { return { ok: false, error: 'ai_unavailable' }; } };
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { ok: true, transcript: '۱ ساعت جلسه', items: [{ title: 'جلسه', category: 'meetings', units: 4 }] };
+      },
+    };
+  });
+  h.ctx.recordDailyReportSyncChange = () => { syncCalls++; };
+  h.ctx.esc = s => String(s || '');
+  h.ctx.render = () => {};
+  h.ctx.toast = () => {};
+
+  vm.runInContext(`upsertDailyReport('2026-12-30', { transcript: '', items: [] })`, h.ctx);
+  assert.equal(syncCalls, 0, 'empty unsaved draft must not emit sync tombstone');
+
+  const ok1 = await vm.runInContext(`processPendingReportAudio('2026-12-30', 'QUJD', 'audio/mp4')`, h.ctx);
+  assert.equal(ok1, false);
+  assert.ok(vm.runInContext(`REPORT_PENDING_AUDIO !== null`, h.ctx));
+  assert.match(vm.runInContext(`dailyReportView()`, h.ctx), /report-retry-box/);
+
+  shouldFail = false;
+  const ok2 = await vm.runInContext(`processPendingReportAudio('2026-12-30', REPORT_PENDING_AUDIO.base64, REPORT_PENDING_AUDIO.mimeType)`, h.ctx);
+  assert.equal(ok2, true);
+  assert.equal(vm.runInContext(`REPORT_PENDING_AUDIO`, h.ctx), null);
+  const saved = JSON.parse(vm.runInContext(`JSON.stringify(getDailyReport('2026-12-30'))`, h.ctx));
+  assert.equal(saved.items.length, 1);
+  assert.equal(syncCalls, 1);
+});
+
+test('analyze button appends parsed items instead of wiping existing manual items', async () => {
+  const analyzeBtn = { onclick: null, disabled: false };
+  const statusEl = { textContent: '', hidden: true };
+  const transcriptEl = { value: '۱ ساعت جلسه فروش', oninput: null };
+  const fakeRoot = {
+    querySelectorAll: () => [],
+    querySelector: sel => {
+      if (sel === '#report-analyze-btn') return analyzeBtn;
+      if (sel === '#report-status') return statusEl;
+      if (sel === '#report-transcript') return transcriptEl;
+      return null;
+    },
+  };
+  const h = createReportHarness(async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return { ok: true, transcript: '۱ ساعت جلسه فروش', items: [{ title: 'جلسه فروش', category: 'meetings', units: 4 }] };
+    },
+  }));
+  h.ctx.S = { tab: 12 };
+  h.ctx.render = () => {};
+  h.ctx.toast = () => {};
+  h.ctx.__root = fakeRoot;
+
+  vm.runInContext(`
+    REPORT_ACTIVE_DATE = '2026-12-30';
+    upsertDailyReport('2026-12-30', { transcript: '', items: [{ id: 'ri-m1', title: 'کار دستی قبلی', category: 'execution', units: 2 }] });
+    bindDailyReportEvents(__root);
+  `, h.ctx);
+
+  await analyzeBtn.onclick();
+  const saved = JSON.parse(vm.runInContext(`JSON.stringify(getDailyReport('2026-12-30'))`, h.ctx));
+  assert.equal(saved.items.length, 2, 'manual item must be preserved when analyzing text');
+  assert.equal(saved.items[0].title, 'کار دستی قبلی');
+  assert.equal(saved.items[1].title, 'جلسه فروش');
+});

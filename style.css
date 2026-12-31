@@ -726,6 +726,12 @@ button.outbox-member-pill{cursor:pointer}
 .report-sync-pill.pending{background:rgba(244,184,96,.12);border-color:rgba(244,184,96,.32);color:#F4B860}
 .report-sync-pill.error{background:rgba(229,115,115,.12);border-color:rgba(229,115,115,.35);color:#FFCDD2}
 .report-sync-pill button{flex:none;min-height:26px;padding:2px 9px;border-radius:7px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);color:inherit;font-family:inherit;font-weight:700;font-size:10.5px;line-height:1.2;cursor:pointer}
+.report-date-warn{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;border-radius:11px;background:rgba(244,184,96,.12);border:1px solid rgba(244,184,96,.38);color:#F6CA83;font-family:inherit;font-size:11.5px;line-height:1.45}
+.report-date-warn button{flex:none;min-height:28px;padding:3px 10px;border-radius:8px;background:rgba(244,184,96,.2);border:1px solid rgba(244,184,96,.42);color:#FFF3DC;font:700 10.5px inherit;cursor:pointer}
+.report-retry-box{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:11px;background:rgba(229,115,115,.12);border:1px solid rgba(229,115,115,.38);color:#FFCDD2;font-family:inherit;font-size:11.5px;line-height:1.45}
+.report-retry-box>div{display:flex;gap:6px}
+.report-retry-box button{min-height:28px;padding:3px 10px;border-radius:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);color:#fff;font:700 10.5px inherit;cursor:pointer}
+.report-retry-box button[data-report-retry-audio]{background:rgba(181,218,50,.22);border-color:rgba(181,218,50,.45);color:#E4FA94}
 /* ---------- subtasks & progress percentage ---------- */
 .subtask-prog{display:flex;align-items:center;gap:8px;margin-top:6px;width:100%}
 .subtask-prog.compact{margin-top:5px;gap:6px}

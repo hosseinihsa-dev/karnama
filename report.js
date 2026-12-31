@@ -127,12 +127,17 @@ function upsertDailyReport(date, report) {
     items: cleanItems,
     updatedAt: new Date().toISOString(),
   };
+  const hadEntry = Object.prototype.hasOwnProperty.call(map, date) && Boolean(map[date]);
   if (!record.transcript && !record.items.length) {
+    if (!hadEntry) return record;
     delete map[date];
   } else {
     map[date] = record;
   }
-  saveDailyReports(map);
+  const saved = saveDailyReports(map);
+  if (!saved && typeof toast === 'function') {
+    toast('ذخیره گزارش روی دستگاه انجام نشد؛ حافظه مرورگر را بررسی کن.', 4200);
+  }
   return record;
 }
 
@@ -469,6 +474,9 @@ async function parseDailyReportWithAi({ text = '', audioBase64 = '', mimeType = 
 
 /* ---- Daily Report UI State & Renderer ---- */
 let REPORT_ACTIVE_DATE = '';
+let REPORT_USER_PICKED_DATE = false;
+let REPORT_LAST_TODAY = '';
+let REPORT_PENDING_AUDIO = null;
 let REPORT_RECORDING = false;
 let REPORT_STATUS = '';
 let reportMediaRec = null;
@@ -477,6 +485,53 @@ let reportMediaChunks = [];
 let reportSpeechRec = null;
 let reportTimerId = null;
 let reportSeconds = 0;
+
+function resetDailyReportToToday() {
+  const today = TODAY();
+  REPORT_ACTIVE_DATE = today;
+  REPORT_USER_PICKED_DATE = false;
+  REPORT_LAST_TODAY = today;
+}
+
+async function processPendingReportAudio(targetDate, base64, mimeType) {
+  REPORT_STATUS = '✨ در حال تبدیل صوت به گزارش ساختاریافته...';
+  const res = await parseDailyReportWithAi({ audioBase64: base64, mimeType });
+  REPORT_STATUS = '';
+  const cur = getDailyReport(targetDate);
+  const addedTr = String(res.transcript || '').trim();
+  const prevTr = String(cur.transcript || '').trim();
+  const hadExisting = Boolean(prevTr || cur.items.length);
+  if (res.items.length || addedTr) {
+    REPORT_PENDING_AUDIO = null;
+    const nextTranscript = addedTr
+      ? (prevTr ? `${prevTr}\n${addedTr}` : addedTr)
+      : prevTr;
+    const existingIds = new Set(cur.items.map(it => it.id));
+    let seq = cur.items.length;
+    const appendedItems = res.items.map(it => {
+      let id = it.id;
+      while (!id || existingIds.has(id)) id = `ri-${Date.now()}-${seq++}`;
+      existingIds.add(id);
+      return { ...it, id };
+    });
+    upsertDailyReport(targetDate, {
+      transcript: nextTranscript,
+      items: [...cur.items, ...appendedItems],
+    });
+    render();
+    toast(
+      res.items.length
+        ? (hadExisting ? 'بخش جدید صوت به گزارش اضافه شد.' : 'گزارش روز از صوت ساخته و دسته‌بندی شد.')
+        : 'متن صوت جدید به گزارش اضافه شد.',
+      3500
+    );
+    return true;
+  }
+  REPORT_PENDING_AUDIO = { base64, mimeType, date: targetDate };
+  render();
+  toast('تبدیل صوت انجام نشد؛ ویس نگه داشته شد تا دوباره تلاش کنی.', 4200);
+  return false;
+}
 
 function stopReportTimers() {
   if (reportTimerId) {
@@ -525,10 +580,16 @@ function renderReportSyncPill() {
 
 function dailyReportView() {
   const today = TODAY();
-  if (!REPORT_ACTIVE_DATE || !/^\d{4}-\d{2}-\d{2}$/.test(REPORT_ACTIVE_DATE)) {
+  if (REPORT_LAST_TODAY && REPORT_LAST_TODAY !== today) {
+    REPORT_ACTIVE_DATE = today;
+    REPORT_USER_PICKED_DATE = false;
+  }
+  REPORT_LAST_TODAY = today;
+  if (!REPORT_ACTIVE_DATE || !/^\d{4}-\d{2}-\d{2}$/.test(REPORT_ACTIVE_DATE) || !REPORT_USER_PICKED_DATE) {
     REPORT_ACTIVE_DATE = today;
   }
   const activeDate = REPORT_ACTIVE_DATE;
+  const isNotToday = activeDate !== today;
   const report = getDailyReport(activeDate);
   const allReports = loadDailyReports();
   const savedDates = [...new Set([today, ...Object.keys(allReports)])]
@@ -579,6 +640,7 @@ function dailyReportView() {
       <span class="report-unit-badge">۱ واحد = ۱۵ دقیقه</span>
     </div>
     <div class="report-dates">${datesHtml}</div>
+    ${isNotToday ? `<div class="report-date-warn"><span>در حال ثبت برای <b>${dateLabel(activeDate)}</b> (امروز نیست)</span><button type="button" data-report-today="1">برگشت به امروز</button></div>` : ''}
 
     <section class="team-card report-capture-card">
       <div class="report-capture-head">
@@ -593,6 +655,7 @@ function dailyReportView() {
         </button>
       </div>
       <div id="report-status" class="ai-split-status" ${REPORT_STATUS ? '' : 'hidden'}>${esc(REPORT_STATUS)}</div>
+      ${REPORT_PENDING_AUDIO ? `<div class="report-retry-box"><span>ارسال ویس ناموفق بود — صوت حفظ شده است.</span><div><button type="button" data-report-retry-audio="1">تلاش مجدد</button><button type="button" data-report-discard-audio="1">انصراف</button></div></div>` : ''}
       <textarea id="report-transcript" class="team-input report-textarea" rows="3" placeholder="یا متن گزارشت را اینجا بنویس / ویرایش کن...">${esc(report.transcript)}</textarea>
       <button type="button" id="report-analyze-btn" class="team-primary report-analyze-btn">✨ تفکیک و محاسبه واحدها</button>
     </section>
@@ -656,11 +719,44 @@ function bindDailyReportEvents(root) {
   root.querySelectorAll('[data-report-date]').forEach(btn => {
     btn.onclick = () => {
       cancelDailyReportVoice();
-      REPORT_ACTIVE_DATE = btn.dataset.reportDate;
+      const picked = btn.dataset.reportDate;
+      REPORT_ACTIVE_DATE = picked;
+      REPORT_USER_PICKED_DATE = picked !== TODAY();
       REPORT_STATUS = '';
       render();
     };
   });
+
+  const todayBtn = root.querySelector('[data-report-today]');
+  if (todayBtn) {
+    todayBtn.onclick = () => {
+      cancelDailyReportVoice();
+      resetDailyReportToToday();
+      REPORT_STATUS = '';
+      render();
+    };
+  }
+
+  const retryAudioBtn = root.querySelector('[data-report-retry-audio]');
+  if (retryAudioBtn) {
+    retryAudioBtn.onclick = async () => {
+      if (!REPORT_PENDING_AUDIO) return;
+      const pending = REPORT_PENDING_AUDIO;
+      retryAudioBtn.disabled = true;
+      const stEl = root.querySelector('#report-status');
+      if (stEl) { stEl.textContent = '✨ در حال ارسال دوبارهٔ صوت...'; stEl.hidden = false; }
+      await processPendingReportAudio(pending.date || activeDate, pending.base64, pending.mimeType);
+    };
+  }
+
+  const discardAudioBtn = root.querySelector('[data-report-discard-audio]');
+  if (discardAudioBtn) {
+    discardAudioBtn.onclick = () => {
+      REPORT_PENDING_AUDIO = null;
+      REPORT_STATUS = '';
+      render();
+    };
+  }
 
   const trEl = root.querySelector('#report-transcript');
   if (trEl) {
@@ -680,9 +776,24 @@ function bindDailyReportEvents(root) {
       analyzeBtn.disabled = false;
       REPORT_STATUS = '';
       if (res.items.length) {
-        upsertDailyReport(activeDate, { transcript: res.transcript || text, items: res.items });
+        const cur = getDailyReport(activeDate);
+        const existingIds = new Set(cur.items.map(it => it.id));
+        let seq = cur.items.length;
+        const appendedItems = res.items.map(it => {
+          let id = it.id;
+          while (!id || existingIds.has(id)) id = `ri-${Date.now()}-${seq++}`;
+          existingIds.add(id);
+          return { ...it, id };
+        });
+        const nextItems = [...cur.items, ...appendedItems];
+        upsertDailyReport(activeDate, { transcript: res.transcript || text, items: nextItems });
         render();
-        toast(res.source === 'ai' ? 'گزارش با هوش مصنوعی دسته‌بندی شد.' : 'گزارش به واحدهای ۱۵ دقیقه‌ای تفکیک شد.', 3200);
+        toast(
+          cur.items.length
+            ? 'موارد جدید به انتهای گزارش اضافه شدند.'
+            : (res.source === 'ai' ? 'گزارش با هوش مصنوعی دسته‌بندی شد.' : 'گزارش به واحدهای ۱۵ دقیقه‌ای تفکیک شد.'),
+          3200
+        );
       } else {
         if (stEl) stEl.hidden = true;
         toast('موردی برای تفکیک پیدا نشد؛ مدت زمان را هم ذکر کن.', 3500);
@@ -730,6 +841,11 @@ function bindDailyReportEvents(root) {
             stopReportStreams();
             const blob = new Blob(chunks, { type: usedMime });
             const reader = new FileReader();
+            reader.onerror = () => {
+              REPORT_STATUS = '';
+              render();
+              toast('خواندن فایل صوتی انجام نشد؛ دوباره تلاش کن.', 3800);
+            };
             reader.onload = async () => {
               const dataUrl = String(reader.result || '');
               const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
@@ -739,39 +855,7 @@ function bindDailyReportEvents(root) {
                 toast('فایل صوتی خالی بود؛ دوباره تلاش کن.', 3500);
                 return;
               }
-              const res = await parseDailyReportWithAi({ audioBase64: base64, mimeType: usedMime });
-              REPORT_STATUS = '';
-              const cur = getDailyReport(activeDate);
-              const addedTr = String(res.transcript || '').trim();
-              const prevTr = String(cur.transcript || '').trim();
-              const hadExisting = Boolean(prevTr || cur.items.length);
-              if (res.items.length || addedTr) {
-                const nextTranscript = addedTr
-                  ? (prevTr ? `${prevTr}\n${addedTr}` : addedTr)
-                  : prevTr;
-                const existingIds = new Set(cur.items.map(it => it.id));
-                let seq = cur.items.length;
-                const appendedItems = res.items.map(it => {
-                  let id = it.id;
-                  while (!id || existingIds.has(id)) id = `ri-${Date.now()}-${seq++}`;
-                  existingIds.add(id);
-                  return { ...it, id };
-                });
-                upsertDailyReport(activeDate, {
-                  transcript: nextTranscript,
-                  items: [...cur.items, ...appendedItems],
-                });
-                render();
-                toast(
-                  res.items.length
-                    ? (hadExisting ? 'بخش جدید صوت به گزارش اضافه شد.' : 'گزارش روز از صوت ساخته و دسته‌بندی شد.')
-                    : 'متن صوت جدید به گزارش اضافه شد.',
-                  3500
-                );
-              } else {
-                render();
-                toast('تبدیل صوت انجام نشد؛ اتصال اینترنت را بررسی کن یا متن را تایپ کن.', 4200);
-              }
+              await processPendingReportAudio(activeDate, base64, usedMime);
             };
             reader.readAsDataURL(blob);
           };
@@ -915,6 +999,7 @@ function bindDailyReportEvents(root) {
   const clearBtn = root.querySelector('#report-clear-day');
   if (clearBtn) {
     clearBtn.onclick = () => {
+      if (typeof confirm === 'function' && !confirm('گزارش این روز کامل پاک شود؟')) return;
       deleteDailyReport(activeDate);
       REPORT_STATUS = '';
       render();

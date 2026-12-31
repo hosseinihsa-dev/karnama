@@ -1303,6 +1303,7 @@ const PERSONAL_SYNC_REPORTS_STORAGE = 'karnama.daily-reports.v1';
 let isApplyingRemotePersonalSync = false;
 let personalSyncPromise = null;
 let personalSyncTimer = null;
+let personalSyncMutationSeq = 0;
 let lastPersonalTaskSigs = null;
 let lastPersonalProjectSigs = null;
 let lastPersonalReportSigs = null;
@@ -1499,6 +1500,7 @@ function recordPersonalSyncChange(tasks, projects) {
   lastPersonalProjectSigs = nextProjects;
 
   if (changed) {
+    personalSyncMutationSeq++;
     PERSONAL_SYNC.dirty = true;
     savePersonalSyncState();
     schedulePersonalSync();
@@ -1537,6 +1539,7 @@ function recordDailyReportSyncChange(reportsMap) {
   lastPersonalReportSigs = nextReports;
 
   if (changed) {
+    personalSyncMutationSeq++;
     PERSONAL_SYNC.dirty = true;
     savePersonalSyncState();
     schedulePersonalSync();
@@ -1747,6 +1750,7 @@ function syncPersonalDataNow() {
       let remoteData = remoteRes?.data || null;
 
       for (let attempt = 0; attempt < 2; attempt++) {
+        const snapshotSeq = personalSyncMutationSeq;
         const localData = buildLocalPersonalSyncPayload();
         const { data: mergedData, changedLocal, needsUpload } = mergePersonalSyncPayload(localData, remoteData);
 
@@ -1763,7 +1767,7 @@ function syncPersonalDataNow() {
 
         if (!needsUpload) {
           PERSONAL_SYNC.version = remoteVersion;
-          PERSONAL_SYNC.dirty = false;
+          PERSONAL_SYNC.dirty = personalSyncMutationSeq !== snapshotSeq;
           PERSONAL_SYNC.lastSyncAt = new Date().toISOString();
           PERSONAL_SYNC.lastError = null;
           savePersonalSyncState();
@@ -1779,7 +1783,7 @@ function syncPersonalDataNow() {
             }),
           });
           PERSONAL_SYNC.version = Number(putRes?.version) || (remoteVersion + 1);
-          PERSONAL_SYNC.dirty = false;
+          PERSONAL_SYNC.dirty = personalSyncMutationSeq !== snapshotSeq;
           PERSONAL_SYNC.lastSyncAt = putRes?.updatedAt || new Date().toISOString();
           PERSONAL_SYNC.lastError = null;
           savePersonalSyncState();
@@ -1805,6 +1809,9 @@ function syncPersonalDataNow() {
       throw err;
     } finally {
       personalSyncPromise = null;
+      if (PERSONAL_SYNC.dirty && !PERSONAL_SYNC.lastError) {
+        schedulePersonalSync(250);
+      }
     }
   })();
 
